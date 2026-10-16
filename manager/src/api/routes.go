@@ -166,6 +166,28 @@ var fleetRoutes = Routes{
 	{"NodeRestart", "POST", "/nodes/{node}/restart", RequireAdmin(NodeRestartHandler), false},
 	{"NodeVersion", "POST", "/nodes/{node}/version", RequireAdmin(NodeVersionHandler), false},
 	{"FleetSync", "POST", "/fleet/sync", RequireAdmin(SyncHandler), false},
+
+	// The world as one object: the controls act on all six servers, a save is six files,
+	// and the settings are one copy they all run.
+	{"FleetStart", "POST", "/fleet/start", RequireAdmin(FleetStartHandler), false},
+	{"FleetStop", "POST", "/fleet/stop", RequireAdmin(FleetStopHandler), false},
+	{"FleetKill", "POST", "/fleet/kill", RequireAdmin(FleetKillHandler), false},
+	{"FleetPause", "POST", "/fleet/pause", RequireAdmin(FleetPauseHandler), false},
+	{"FleetCommand", "POST", "/fleet/command", RequireAdmin(FleetCommandHandler), false},
+	{"FleetLogs", "GET", "/fleet/logs", FleetLogsHandler, false},
+
+	{"FleetSettings", "GET", "/fleet/settings", RequireAdmin(FleetSettingsHandler), false},
+	{"FleetSettingsSave", "PUT", "/fleet/settings", RequireAdmin(FleetSettingsHandler), false},
+	{"FleetGameSettings", "GET", "/fleet/game-settings", RequireAdmin(FleetGameSettingsHandler), false},
+	{"FleetGameSettingsSave", "PUT", "/fleet/game-settings", RequireAdmin(FleetGameSettingsHandler), false},
+
+	// A save is one archive holding every server's save and the facts that make them a
+	// fleet, not six files somebody keeps in step by hand.
+	{"FleetSaves", "GET", "/fleet/saves", FleetSavesHandler, false},
+	{"FleetSaveTake", "POST", "/fleet/saves/take", RequireAdmin(TakeFleetSaveHandler), false},
+	{"FleetSaveDownload", "GET", "/fleet/saves/{save}/download", FleetSaveDownloadHandler, false},
+	{"FleetSaveLoad", "POST", "/fleet/saves/{save}/load", RequireAdmin(LoadFleetSaveHandler), false},
+	{"FleetSaveDelete", "DELETE", "/fleet/saves/{save}", RequireAdmin(FleetSaveDeleteHandler), false},
 	{"FleetBundle", "POST", "/fleet/saves/bundle", RequireAdmin(BundleHandler), false},
 	{"FleetRestore", "POST", "/fleet/saves/restore", RequireAdmin(RestoreHandler), false},
 
