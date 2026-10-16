@@ -46,6 +46,7 @@ type ServerState struct {
 	nodes.Node
 	Reachable    bool           `json:"reachable"`
 	Destinations int            `json:"destinations,omitempty"`
+	Paused       bool           `json:"paused"`
 	ReportedMods []nodes.Mod    `json:"reported_mods,omitempty"`
 	Installed    []nodes.Mod    `json:"installed_mods,omitempty"`
 	Running      bool           `json:"running"`
@@ -114,6 +115,7 @@ func runPoll() {
 			} else {
 				if cached.Telemetry != nil {
 					state.Destinations = cached.Telemetry.Destinations
+					state.Paused = cached.Telemetry.Paused
 					state.Players = cached.Telemetry.Players
 					tick := cached.Telemetry.Tick
 					state.Tick = &tick

@@ -64,6 +64,7 @@ type Telemetry struct {
 	Players      []Player `json:"players"`
 	UPSTarget    float64  `json:"ups_target"`
 	Destinations int      `json:"destinations"`
+	Paused       bool     `json:"paused"`
 }
 
 type Player struct {

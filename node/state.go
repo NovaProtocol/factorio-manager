@@ -41,6 +41,9 @@ type Telemetry struct {
 	// created knows none of them, and this is how the manager sees that rather than having
 	// to catch a restart between two polls.
 	Destinations int `json:"destinations"`
+	// Whether the game is held still. The fleet pauses together when one of its servers
+	// stops answering, and this is how anybody can see that it did.
+	Paused bool `json:"paused"`
 }
 
 // State is the whole picture one node holds about its own server.
@@ -194,6 +197,7 @@ func (n *Node) readTelemetry() (Telemetry, error) {
 		Tick         uint64          `json:"tick"`
 		UPSTarget    float64         `json:"ups_target"`
 		Destinations int             `json:"destinations"`
+		Paused       bool            `json:"paused"`
 		Players      json.RawMessage `json:"players"`
 	}
 	if err := json.Unmarshal([]byte(raw), &report); err != nil {
@@ -208,6 +212,7 @@ func (n *Node) readTelemetry() (Telemetry, error) {
 	return Telemetry{
 		Tick: report.Tick, Players: players,
 		UPSTarget: report.UPSTarget, Destinations: report.Destinations,
+		Paused: report.Paused,
 	}, nil
 }
 
