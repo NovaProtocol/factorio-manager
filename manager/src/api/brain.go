@@ -187,6 +187,13 @@ func harvestEvents(node nodes.Node) {
 		if event.Kind == "joined" && event.Player != "" {
 			go pushBody(event.Player)
 		}
+
+		// A server that has just started a research is a planet saying which research the
+		// fleet should be on. Ordered by the tick the game reported, so when two planets
+		// pick different ones the later choice is the one everybody follows.
+		if event.Kind == "research-started" {
+			noteSelection(event.Tech, event.Tick)
+		}
 	}
 }
 
@@ -294,6 +301,22 @@ type researchMerger struct {
 	known   map[string]map[string]bool // server -> technology -> already marked done there
 	done    map[string]bool            // every technology anyone has finished
 
+	// The fleet's research is a *selection*, and the newest one wins: a player picking a
+	// research on any planet is picking it for the fleet, exactly as one force would
+	// behave. `chosenAt` is the tick of the change that was adopted, so a later change
+	// anywhere replaces it.
+	chosenAt uint64
+
+	// Which level of an infinite research a bar belongs to. An infinite research keeps
+	// its name as it levels and its bar restarts, so without this a level-up looks like a
+	// bar going backwards and the manager would put the old level's progress into the new
+	// one.
+	level map[string]int
+
+	// How many times a server has been told to move onto another research without taking
+	// it, so a server that cannot do it is not told once a poll for good.
+	switchAttempts map[string]int
+
 	last    map[string]nodes.Research // each server's last reading, for the interface
 	written map[string]string         // the last write sent to each server, so it is not repeated
 }
@@ -304,11 +327,41 @@ type researchMerger struct {
 const researchEpsilon = 0.001
 
 var research = researchMerger{
-	shared:  map[string]float64{},
-	pushed:  map[string]map[string]float64{},
-	known:   map[string]map[string]bool{},
-	done:    map[string]bool{},
-	written: map[string]string{},
+	shared:         map[string]float64{},
+	pushed:         map[string]map[string]float64{},
+	known:          map[string]map[string]bool{},
+	done:           map[string]bool{},
+	level:          map[string]int{},
+	switchAttempts: map[string]int{},
+	written:        map[string]string{},
+}
+
+// selection is a research a server has moved onto, as the game reported it.
+type selection struct {
+	tech string
+	tick uint64
+}
+
+// pending is the newest selection the games have reported and the manager has not
+// adopted yet. Written by the event harvest, read by the merge.
+var pendingSelection *selection
+
+// noteSelection records a research a server has just moved onto.
+//
+// Only a change *starting* a research is a selection: a queue edit, a cancellation or a
+// reversal is not a planet saying "the fleet should work on this", and the fleet's
+// research must not follow one of those into nothing.
+func noteSelection(tech string, tick uint64) {
+	if tech == "" {
+		return
+	}
+
+	research.mu.Lock()
+	defer research.mu.Unlock()
+
+	if pendingSelection == nil || tick >= pendingSelection.tick {
+		pendingSelection = &selection{tech: tech, tick: tick}
+	}
 }
 
 func mergeResearch(states map[string]ServerState) {
@@ -341,36 +394,63 @@ func mergeResearch(states map[string]ServerState) {
 	}
 	sort.Strings(order)
 
-	// Every technology anyone has finished is done everywhere. The union is the
-	// backstop: a planet that was offline when a technology finished still gets it.
+	// What is finished is what the servers *report* as finished, recomputed every poll
+	// rather than accumulated. A technology can be reversed -- by a script, by an action,
+	// by a map reset -- and a set that only ever grew would keep telling six servers about
+	// something the games no longer agree on.
+	done := map[string]bool{}
 	for _, reading := range readings {
 		for _, name := range reading.Researched {
-			research.done[name] = true
+			done[name] = true
 		}
 	}
+	research.done = done
 
 	research.chooseCurrent(readings, order)
-
+	research.resetLevels(readings, order)
 	research.bank(readings, order)
-
-	// A technology is finished when a *server* says it is, never because the manager's own
-	// bar reached a full one.
-	//
-	// For a finite research that is the planet which completed it, and it is the only
-	// thing that can know. For an infinite one the game never marks it researched at all --
-	// it levels the research up instead -- so a manager that treated its own full bar as a
-	// finish would tell six servers about something none of them can acknowledge, every
-	// poll, for good.
-	if research.current != "" && research.shared[research.current] >= 1 {
-		log.Printf("research: %s has a full bar; waiting for a server to report it finished",
-			research.current)
-	}
 
 	if research.finish() {
 		research.chooseCurrent(readings, order)
 	}
 
 	pushResearch(readings, order)
+}
+
+// resetLevels starts a new bar when an infinite research levels up.
+//
+// The name is the same, so the only sign is the level the game reports. Without this the
+// manager would see a bar fall from a full one to nothing, count no contribution from it
+// -- which is right -- and then write the finished level's progress back into the new
+// one, completing a level nobody produced.
+func (m *researchMerger) resetLevels(readings map[string]nodes.Research, order []string) {
+	for _, id := range order {
+		reading := readings[id]
+		if reading.Current == "" || reading.Level == 0 {
+			continue
+		}
+
+		known, seen := m.level[reading.Current]
+		if !seen {
+			m.level[reading.Current] = reading.Level
+			continue
+		}
+		if reading.Level == known {
+			continue
+		}
+
+		log.Printf("research: %s is on level %d now, starting its bar again",
+			reading.Current, reading.Level)
+
+		m.level[reading.Current] = reading.Level
+		delete(m.shared, reading.Current)
+
+		// Every server is seeing this level for the first time, so what each of them had
+		// for the last one is not a baseline to measure against.
+		for server := range m.pushed {
+			delete(m.pushed[server], reading.Current)
+		}
+	}
 }
 
 // bank adds each server's contribution to whatever *it* is researching.
@@ -439,21 +519,46 @@ func (m *researchMerger) finish() bool {
 	return true
 }
 
-// chooseCurrent picks the one technology the fleet is on.
+// chooseCurrent decides which single research the fleet is on.
 //
-// Real Space Age has a single research queue, so after the split somebody has to
-// hold the single answer and tell everybody else. The fleet's choice is the
-// technology with the most progress behind it, which is the one a majority of the
-// planets are already working on; ties break on the name so the choice does not
-// wander between polls.
+// Real Space Age has one research, so after the split somebody has to hold the single
+// answer and tell everybody else. A player picking a research is a decision about the
+// fleet, not about the planet they happen to be standing on, so the newest selection --
+// ordered by the tick the game reported it at -- is the one everybody follows. That is
+// what makes "nauvis chose X, vulcanus chose Y" end with all six on the same
+// technology, and it is the same last-click-wins behaviour one force already has.
+//
+// With nothing newer to go on, the fleet stays on what it is on while any server still
+// reports it, and otherwise falls back to the technology with the most progress behind
+// it -- which is what a manager that has just started, with six planets already
+// researching, has to work from.
 func (m *researchMerger) chooseCurrent(readings map[string]nodes.Research, order []string) {
-	if m.current != "" {
+	if pendingSelection != nil {
+		chosen := *pendingSelection
+		pendingSelection = nil
+
+		if chosen.tech != m.current && chosen.tick >= m.chosenAt {
+			log.Printf("research: the fleet is on %s now, chosen at tick %d",
+				chosen.tech, chosen.tick)
+
+			m.current = chosen.tech
+			m.chosenAt = chosen.tick
+			m.switchAttempts = map[string]int{}
+			return
+		}
+	}
+
+	if m.current != "" && !m.done[m.current] {
 		// Still being researched somewhere? Then it is still the fleet's research.
 		for _, id := range order {
 			if readings[id].Current == m.current {
 				return
 			}
 		}
+
+		// Nobody is on it and nobody has chosen anything: it is over, or the planets that
+		// were on it are gone.
+		m.current = ""
 	}
 
 	best, bestProgress := "", -1.0
@@ -476,9 +581,8 @@ func (m *researchMerger) chooseCurrent(readings map[string]nodes.Research, order
 
 	m.current = best
 	if best != "" && m.shared[best] == 0 {
-		// A technology nobody has banked anything for yet starts at the highest
-		// single planet's progress, so the fleet does not visibly lose what one
-		// planet already had.
+		// A technology nobody has banked anything for yet starts at the highest single
+		// planet's progress, so the fleet does not visibly lose what one planet already had.
 		m.shared[best] = bestProgress
 	}
 }
@@ -531,6 +635,18 @@ func pushResearch(readings map[string]nodes.Research, order []string) {
 
 		if !onAnotherResearch && !belowTheBar && len(missing) == 0 {
 			continue
+		}
+
+		// A server that will not take the fleet's research is told a few times and then
+		// left alone, because from here a refused switch and a successful one look the
+		// same and the log would otherwise carry it once a poll, for good.
+		const switchTries = 5
+		if onAnotherResearch {
+			fingerprint := id + "|" + research.current
+			if research.switchAttempts[fingerprint] >= switchTries {
+				continue
+			}
+			research.switchAttempts[fingerprint]++
 		}
 
 		// A pull up to the bar is not repeated for the same reading: it lands, the reading
