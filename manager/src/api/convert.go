@@ -26,9 +26,10 @@ import (
 // cut it down, and six of those at once is six copies of the same world in memory.
 
 type convertResult struct {
-	Name     string              `json:"name"`
-	Servers  map[string]string   `json:"servers"`
-	Surfaces map[string][]string `json:"surfaces,omitempty"`
+	Name     string                    `json:"name"`
+	Servers  map[string]string         `json:"servers"`
+	Surfaces map[string][]string       `json:"surfaces,omitempty"`
+	Emptied  map[string]map[string]int `json:"emptied,omitempty"`
 }
 
 // ConvertSaveHandler takes an uploaded save and writes the fleet's version of it.
@@ -93,6 +94,7 @@ func convertSave(name string, save []byte) (*convertResult, error) {
 		Name:     name,
 		Servers:  map[string]string{},
 		Surfaces: map[string][]string{},
+		Emptied:  map[string]map[string]int{},
 	}
 
 	stripped := map[string][]byte{}
@@ -103,7 +105,7 @@ func convertSave(name string, save []byte) (*convertResult, error) {
 			continue
 		}
 
-		out, surfaces, err := convertOnOne(node, name, save)
+		out, surfaces, emptied, err := convertOnOne(node, name, save)
 		if err != nil {
 			log.Printf("convert: %s: %v", node.ID, err)
 			result.Servers[node.ID] = err.Error()
@@ -113,6 +115,7 @@ func convertSave(name string, save []byte) (*convertResult, error) {
 		stripped[node.ID] = out
 		result.Servers[node.ID] = "ok"
 		result.Surfaces[node.ID] = surfaces
+		result.Emptied[node.ID] = emptied
 		log.Printf("convert: %s now holds %v", node.ID, surfaces)
 	}
 
@@ -143,12 +146,12 @@ func convertSave(name string, save []byte) (*convertResult, error) {
 // before that happens -- commands still work while paused, and a world that is halfway
 // through cutting itself down should not also be running -- and saved on the way out, so
 // what comes back is the world as this server now has it.
-func convertOnOne(node nodes.Node, name string, save []byte) ([]byte, []string, error) {
+func convertOnOne(node nodes.Node, name string, save []byte) ([]byte, []string, map[string]int, error) {
 	// Stopped first: a server that is running holds its own world, and it cannot be
 	// started on another one while it does.
 	if health, err := registry.Health(node); err == nil && health.Running {
 		if err := registry.Post(node, "/stop", map[string]string{}, nil, nodes.LifecycleTimeout); err != nil {
-			return nil, nil, fmt.Errorf("could not stop the running server: %w", err)
+			return nil, nil, nil, fmt.Errorf("could not stop the running server: %w", err)
 		}
 	}
 
@@ -162,15 +165,15 @@ func convertOnOne(node nodes.Node, name string, save []byte) ([]byte, []string, 
 	}()
 
 	if err := registry.Put(node, "/saves/"+fileName, strings.NewReader(string(save)), nil, nodes.WriteTimeout); err != nil {
-		return nil, nil, fmt.Errorf("could not place the save: %w", err)
+		return nil, nil, nil, fmt.Errorf("could not place the save: %w", err)
 	}
 
 	if err := registry.Post(node, "/start", map[string]string{"save": fileName}, nil, nodes.LifecycleTimeout); err != nil {
-		return nil, nil, fmt.Errorf("could not start on the save: %w", err)
+		return nil, nil, nil, fmt.Errorf("could not start on the save: %w", err)
 	}
 
 	if !waitForLoaded(node, 3*time.Minute) {
-		return nil, nil, fmt.Errorf("the server never came up on the save")
+		return nil, nil, nil, fmt.Errorf("the server never came up on the save")
 	}
 
 	if err := registry.Post(node, "/pause", map[string]bool{"paused": true}, nil, nodes.WriteTimeout); err != nil {
@@ -191,37 +194,38 @@ func convertOnOne(node nodes.Node, name string, save []byte) ([]byte, []string, 
 	if err := registry.Post(node, "/call", map[string]any{
 		"fn": "strip_surfaces", "args": []any{keep},
 	}, &envelope, nodes.LifecycleTimeout); err != nil {
-		return nil, nil, fmt.Errorf("could not strip the surfaces: %w", err)
+		return nil, nil, nil, fmt.Errorf("could not strip the surfaces: %w", err)
 	}
 
 	var stripped struct {
-		Removed  []string `json:"removed"`
-		Surfaces []string `json:"surfaces"`
+		Removed  []string       `json:"removed"`
+		Emptied  map[string]int `json:"emptied"`
+		Surfaces []string       `json:"surfaces"`
 	}
 	if err := json.Unmarshal([]byte(envelope.Output), &stripped); err != nil {
 		log.Printf("convert: %s answered %q, which is not readable: %v", node.ID, envelope.Output, err)
 	}
 
 	if err := registry.Post(node, "/save", map[string]string{}, nil, nodes.WriteTimeout); err != nil {
-		return nil, nil, fmt.Errorf("could not save the stripped world: %w", err)
+		return nil, nil, nil, fmt.Errorf("could not save the stripped world: %w", err)
 	}
 
 	if err := registry.Post(node, "/stop", map[string]string{}, nil, nodes.LifecycleTimeout); err != nil {
-		return nil, nil, fmt.Errorf("could not stop afterwards: %w", err)
+		return nil, nil, nil, fmt.Errorf("could not stop afterwards: %w", err)
 	}
 
 	response, err := registry.Stream(node, "/saves/"+fileName, nodes.WriteTimeout)
 	if err != nil {
-		return nil, nil, fmt.Errorf("could not read the stripped save back: %w", err)
+		return nil, nil, nil, fmt.Errorf("could not read the stripped save back: %w", err)
 	}
 	defer response.Body.Close()
 
 	raw, err := io.ReadAll(response.Body)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 
-	return raw, stripped.Surfaces, nil
+	return raw, stripped.Surfaces, stripped.Emptied, nil
 }
 
 // waitForLoaded waits until a server is up and its mod has answered, which is the point at
