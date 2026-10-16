@@ -76,6 +76,16 @@ func LoginUser(w http.ResponseWriter, r *http.Request) {
 
 	log.Printf("User: %s, logged in successfully", user.Username)
 
+	// The account's own record, not the request that authenticated it. The client posts a
+	// username and a password, so a user built from that has no role on it -- and every
+	// session started out read-only, with the admin pages hidden, until a reload read the
+	// stored account back.
+	if stored, err := auth.getUser(user.Username); err == nil {
+		user = stored
+	} else {
+		log.Printf("Error reading %s back after login: %s", user.Username, err)
+	}
+
 	user.Password = ""
 	resp = user
 }
