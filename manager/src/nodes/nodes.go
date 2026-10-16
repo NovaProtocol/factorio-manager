@@ -183,7 +183,12 @@ func (r *Registry) IDs() []string {
 func (r *Registry) Topology() map[string]map[string]string {
 	out := map[string]map[string]string{}
 	for _, node := range r.List() {
-		out[node.ID] = map[string]string{"name": node.Name, "address": node.Address}
+		// The kind travels with the topology because a node has to know which of these
+		// is a planet: only a planet has a surface it can create, and its platforms are
+		// built rather than created.
+		out[node.ID] = map[string]string{
+			"name": node.Name, "address": node.Address, "kind": node.Kind,
+		}
 	}
 	return out
 }
