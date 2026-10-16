@@ -31,6 +31,13 @@ var (
 
 	bodyMu sync.RWMutex
 	body   = map[string]string{}
+
+	// What each server was last *given*, rather than what the fleet's table is: a server
+	// that was not running when a change went out has to be given it when it appears, and
+	// one fleet-wide record would say it already had it.
+	topologyMu   sync.Mutex
+	topologySeen = map[string]string{}
+	wasUp        = map[string]bool{}
 )
 
 // ServerState is one row of the board: what the manager knows about a node, which
@@ -203,44 +210,37 @@ func topologySignature() string {
 // logs with identical commands, and Lua shuffles the key order so they do not even
 // look identical on the way past.
 func pushTopology() {
+	topology := registry.Topology()
 	signature := topologySignature()
 
 	topologyMu.Lock()
-	moved := signature != lastTopology
-	topologyMu.Unlock()
-
-	if !moved {
-		return
-	}
+	defer topologyMu.Unlock()
 
 	pushed := 0
+
 	for _, node := range registry.List() {
-		if !isRunning(node.ID) {
+		running := isRunning(node.ID)
+
+		// A server that has just appeared has been told nothing, whatever the manager
+		// remembers: a container that was recreated, or a save that is new, has no
+		// topology at all until somebody sends it one.
+		fresh := running && !wasUp[node.ID]
+		wasUp[node.ID] = running
+
+		if !running || (!fresh && topologySeen[node.ID] == signature) {
 			continue
 		}
-		if err := registry.Post(node, "/topology", map[string]any{"servers": registry.Topology()}, nil, nodes.WriteTimeout); err == nil {
+
+		if err := registry.Post(node, "/topology", map[string]any{"servers": topology}, nil, nodes.WriteTimeout); err == nil {
+			topologySeen[node.ID] = signature
 			pushed++
 		}
 	}
 
-	// Recorded only when somebody actually took it. A poll where no server was running
-	// is not a push that happened, and treating it as one leaves a stack that starts a
-	// moment later never being told what the others are.
-	if pushed == 0 {
-		return
+	if pushed > 0 {
+		log.Printf("topology: pushed to %d/%d servers", pushed, len(registry.List()))
 	}
-
-	topologyMu.Lock()
-	lastTopology = signature
-	topologyMu.Unlock()
-
-	log.Printf("topology: pushed to %d/%d servers", pushed, len(registry.List()))
 }
-
-var (
-	topologyMu   sync.Mutex
-	lastTopology string
-)
 
 // pushBody tells every node where a player's body is, so each one can decide on
 // join whether that player is at home or only looking.

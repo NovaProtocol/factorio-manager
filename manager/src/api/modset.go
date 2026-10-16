@@ -98,6 +98,10 @@ func ensureModSet() {
 
 var setMu sync.Mutex
 
+// What each server was last given, for the same reason the topology keeps it per server:
+// a set that went out while one node was down has to reach it when it comes up.
+var modSeen = map[string]string{}
+
 // The mods file is written under one lock: two admins adding a mod at the same
 // moment would otherwise each write a set missing the other's change.
 func loadModSet() ModSet {
@@ -180,14 +184,14 @@ func pushFleetMods() {
 
 	signature := fmt.Sprintf("%v|%v", enabled, disabled)
 
-	if signature == lastModSignature {
-		return
-	}
-
 	pushed := 0
 
 	for _, node := range registry.List() {
 		if !isRunning(node.ID) {
+			continue
+		}
+
+		if modSeen[node.ID] == signature {
 			continue
 		}
 
@@ -201,19 +205,13 @@ func pushFleetMods() {
 			_ = registry.Post(node, "/mods/toggle", map[string]any{"name": name, "enabled": false}, nil, nodes.WriteTimeout)
 		}
 
+		modSeen[node.ID] = signature
 		pushed++
 		log.Printf("mods: %s", node.ID)
 	}
 
-	// Recorded only when somebody actually took it, for the same reason the topology is:
-	// a set that arrives while nothing is running has to be sent again, or a stack that
-	// starts afterwards runs whatever it happened to have on disk.
-	if pushed > 0 {
-		lastModSignature = signature
-	}
+	_ = pushed
 }
-
-var lastModSignature string
 
 // fetchInstalled reads one node's installed mods.
 func fetchInstalled(node nodes.Node) ([]nodes.ModEntry, error) {

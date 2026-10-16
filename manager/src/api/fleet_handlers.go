@@ -156,12 +156,16 @@ func waitForRunning(node nodes.Node, attempts int) {
 // SyncHandler pushes the topology and the mod set now, rather than waiting for the
 // poll that would do it anyway.
 func SyncHandler(w http.ResponseWriter, r *http.Request) {
+	// Forgetting what each server was given is what makes this a push rather than a
+	// no-op: everything is sent again, including to a server that is down and will be
+	// caught by the next poll after it appears.
 	topologyMu.Lock()
-	lastTopology = ""
+	topologySeen = map[string]string{}
+	wasUp = map[string]bool{}
 	topologyMu.Unlock()
 
 	setMu.Lock()
-	lastModSignature = ""
+	modSeen = map[string]string{}
 	setMu.Unlock()
 
 	pushTopology()
