@@ -604,9 +604,10 @@ type Health struct {
 	// and which the settings page shows beside the server's.
 	BaseModVersion string `json:"base_mod_version,omitempty"`
 
-	// The mod set this node was last told to run. A node whose state directory is new
-	// has none, and reporting that is how it gets one without waiting for a change.
-	DesiredMods []Mod `json:"desired_mods,omitempty"`
+	// The mods actually on this node's disk, which is not the same as the set it was told
+	// to run: a fetch that failed leaves the node holding the old build while its record
+	// says the new one, and only the disk can tell the difference.
+	InstalledMods []Mod `json:"installed_mods,omitempty"`
 }
 
 func (n *Node) health() Health {
@@ -633,11 +634,25 @@ func (n *Node) health() Health {
 
 	health.BaseModVersion = n.baseModVersion()
 
-	n.mu.Lock()
-	health.DesiredMods = append([]Mod(nil), n.desired...)
-	n.mu.Unlock()
+	health.InstalledMods = n.installedMods()
 
 	return health
+}
+
+// installedMods reads the zips in the mods directory, name and version from the file name
+// the game itself uses.
+func (n *Node) installedMods() []Mod {
+	matches, err := filepath.Glob(filepath.Join(n.modsDir(), "*.zip"))
+	if err != nil {
+		return nil
+	}
+
+	out := make([]Mod, 0, len(matches))
+	for _, match := range matches {
+		name, version := splitModFileName(filepath.Base(match))
+		out = append(out, Mod{Name: name, Version: version})
+	}
+	return out
 }
 
 // baseModVersion reads the version out of the base mod's own info.json, which is

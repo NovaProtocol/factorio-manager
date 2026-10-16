@@ -253,7 +253,7 @@ func reportedModSetMatches(id string, enabled []nodes.Mod) bool {
 	}
 
 	reported := map[string]string{}
-	for _, mod := range state.ReportedMods {
+	for _, mod := range state.Installed {
 		reported[mod.Name] = mod.Version
 	}
 	if len(reported) != len(enabled) {
