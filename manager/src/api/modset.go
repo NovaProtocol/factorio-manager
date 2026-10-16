@@ -307,6 +307,20 @@ func ListInstalledModsHandler(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// What the servers say about each mod, which is what the page shows: a set entry is a
+	// name, a version and a place to get it from, and the title, the author and the game
+	// version it targets are read out of the mod's own info.json on a server.
+	meta := map[string]nodes.ModEntry{}
+	for _, node := range registry.List() {
+		entries, err := fetchInstalled(node)
+		if err != nil {
+			continue
+		}
+		for _, entry := range entries {
+			meta[entry.Name] = entry
+		}
+	}
+
 	mods := []map[string]interface{}{}
 	for _, mod := range set.Mods {
 		where := map[string]bool{}
@@ -314,14 +328,30 @@ func ListInstalledModsHandler(w http.ResponseWriter, r *http.Request) {
 			where[id] = true
 		}
 
+		title, author, gameVersion := mod.Title, mod.Author, mod.FactorioVersion
+		if entry, known := meta[mod.Name]; known {
+			if title == "" {
+				title = entry.Title
+			}
+			if author == "" {
+				author = entry.Author
+			}
+			if gameVersion == "" {
+				gameVersion = entry.FactorioVersion
+			}
+		}
+
 		mods = append(mods, map[string]interface{}{
 			"name":             mod.Name,
-			"title":            mod.Title,
-			"author":           mod.Author,
+			"title":            title,
+			"author":           author,
 			"version":          mod.Version,
-			"factorio_version": mod.FactorioVersion,
-			"enabled":          mod.Enabled,
-			"installed_on":     where,
+			"factorio_version": gameVersion,
+			// A mod whose game version is the one the fleet runs is compatible with it:
+			// "2.1" against the fleet's "2.1.22".
+			"compatibility": compatibleWithFleet(gameVersion),
+			"enabled":       mod.Enabled,
+			"installed_on":  where,
 		})
 	}
 
@@ -1144,4 +1174,21 @@ func ReadFromRequestBody(w http.ResponseWriter, r *http.Request, data interface{
 
 func muxVar(r *http.Request, name string) string {
 	return mux.Vars(r)[name]
+}
+
+// compatibleWithFleet answers whether a mod targets the game version the fleet runs.
+func compatibleWithFleet(modTarget string) bool {
+	if modTarget == "" {
+		return true
+	}
+
+	for _, node := range registry.List() {
+		health, err := registry.Health(node)
+		if err != nil || !health.Running {
+			continue
+		}
+		return strings.HasPrefix(health.Version, modTarget)
+	}
+
+	return true
 }

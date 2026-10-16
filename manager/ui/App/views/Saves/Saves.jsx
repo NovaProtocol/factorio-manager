@@ -1,6 +1,7 @@
 import React, {useEffect, useMemo, useState} from "react";
 import savesResource from "../../../api/resources/saves";
 import Panel from "../../components/Panel";
+import Button from "../../components/Button";
 import UploadSaveForm from "./components/UploadSaveForm";
 import {FontAwesomeIcon} from "@fortawesome/react-fontawesome";
 import {faDownload, faSort, faSortDown, faSortUp, faTrashAlt} from "@fortawesome/free-solid-svg-icons";
@@ -91,7 +92,7 @@ const Saves = ({serverStatus}) => {
     }, [saves, sort]);
 
     const deleteSave = async (save) => {
-        const res = await savesResource.delete(save);
+        const res = await savesResource.remove(save.name);
         if (res) {
             updateList()
         }
