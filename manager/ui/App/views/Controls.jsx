@@ -79,7 +79,8 @@ const Controls = ({board, isAdmin}) => {
                             <th className="pr-4">Server</th>
                             <th className="pr-4">Running</th>
                             <th className="pr-4">Paused</th>
-                            <th className="pr-4">Surface</th>
+                            <th className="pr-4">Kind</th>
+                            <th className="pr-4">Destinations</th>
                             <th className="pr-4">Mod</th>
                         </tr>
                         </thead>
@@ -89,14 +90,15 @@ const Controls = ({board, isAdmin}) => {
                                 <td className="pr-4 py-1">{server.id}</td>
                                 <td className="pr-4 py-1">{server.running ? "yes" : "no"}</td>
                                 <td className="pr-4 py-1">{server.paused ? "yes" : "-"}</td>
-                                <td className="pr-4 py-1">{server.surface || "-"}</td>
+                                <td className="pr-4 py-1">{server.kind || "-"}</td>
+                                <td className="pr-4 py-1">{server.destinations ?? "-"}</td>
                                 <td className="pr-4 py-1">
                                     {(server.installed_mods || []).map(mod => `${mod.name} ${mod.version}`).join(", ") || "-"}
                                 </td>
                             </tr>
                         ))}
                         {(!board || board.length === 0) &&
-                            <tr><td colSpan={5} className="text-gray-light">No server has answered yet.</td></tr>}
+                            <tr><td colSpan={6} className="text-gray-light">No server has answered yet.</td></tr>}
                         </tbody>
                     </table>
                 }

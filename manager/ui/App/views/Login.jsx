@@ -33,7 +33,6 @@ const Login = ({handleLogin}) => {
     // the world.
     const whereYouWere = () => {
         const remembered = window.sessionStorage.getItem("where-you-were");
-        window.sessionStorage.removeItem("where-you-were");
         return remembered && remembered !== '/login' ? remembered : '/';
     };
 
