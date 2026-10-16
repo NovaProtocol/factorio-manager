@@ -31,17 +31,17 @@ type Node struct {
 // Health is what a node says about its own process. It never touches RCON, so it
 // answers even when the game is wedged.
 type Health struct {
-	Instance    string `json:"instance"`
-	Name        string `json:"name"`
-	Running     bool   `json:"running"`
-	Version     string `json:"version"`
-	PID         int    `json:"pid"`
-	UptimeSec   int    `json:"uptime_seconds"`
-	GamePort    int    `json:"game_port"`
-	RCONPort    int    `json:"rcon_port"`
-	Identified  bool   `json:"identified"`
-	CacheAgeSec int    `json:"cache_age_seconds"`
-	DesiredMods []Mod  `json:"desired_mods"`
+	Instance      string `json:"instance"`
+	Name          string `json:"name"`
+	Running       bool   `json:"running"`
+	Version       string `json:"version"`
+	PID           int    `json:"pid"`
+	UptimeSec     int    `json:"uptime_seconds"`
+	GamePort      int    `json:"game_port"`
+	RCONPort      int    `json:"rcon_port"`
+	Identified    bool   `json:"identified"`
+	CacheAgeSec   int    `json:"cache_age_seconds"`
+	InstalledMods []Mod  `json:"installed_mods"`
 
 	// The base game's own version, which the mod portal compares a release against.
 	BaseModVersion string `json:"base_mod_version,omitempty"`
