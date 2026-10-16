@@ -178,6 +178,7 @@ var fleetRoutes = Routes{
 
 	{"FleetSettings", "GET", "/fleet/settings", RequireAdmin(FleetSettingsHandler), false},
 	{"FleetSettingsSave", "PUT", "/fleet/settings", RequireAdmin(FleetSettingsHandler), false},
+	{"FleetSettingsDefaults", "GET", "/fleet/settings/defaults", RequireAdmin(FleetSettingsDefaultsHandler), false},
 	{"FleetGameSettings", "GET", "/fleet/game-settings", RequireAdmin(FleetGameSettingsHandler), false},
 	{"FleetGameSettingsSave", "PUT", "/fleet/game-settings", RequireAdmin(FleetGameSettingsHandler), false},
 

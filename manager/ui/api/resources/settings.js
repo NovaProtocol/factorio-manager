@@ -1,19 +1,21 @@
 import client from "../client";
 
 export default {
+    // One copy for the fleet. A server that is down during an edit is brought into line
+    // when the fleet next starts, rather than the edit being lost on it.
     server: {
         list: async () => {
-            const response = await client.get('/api/settings')
+            const response = await client.get('/api/fleet/settings')
             return response.data;
         },
         update: async data => {
-            const response = await client.post('/api/settings/update', data)
+            const response = await client.put('/api/fleet/settings', data)
             return response.data;
         },
         // The values the game ships in server-settings.example.json, used to mark
         // a field that still holds its default.
         defaults: async () => {
-            const response = await client.get('/api/settings/defaults')
+            const response = await client.get('/api/fleet/settings/defaults')
             return response.data;
         }
     },
