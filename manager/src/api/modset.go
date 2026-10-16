@@ -67,8 +67,8 @@ const (
 	// rather than floating: every server has to run the same build of the mod that
 	// routes between them, or routing behaves differently depending on which planet a
 	// player is standing on.
-	connectorVersion = "0.11.6"
-	connectorRelease = "https://github.com/NovaProtocol/server-connector-mod/releases/download/v0.11.6/server-connector-mod_0.11.6.zip"
+	connectorVersion = "0.11.7"
+	connectorRelease = "https://github.com/NovaProtocol/server-connector-mod/releases/download/v0.11.7/server-connector-mod_0.11.7.zip"
 )
 
 // ensureModSet writes the default set the first time the manager runs.
