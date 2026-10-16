@@ -87,6 +87,12 @@ func DLSave(w http.ResponseWriter, r *http.Request) {
 
 	name := mux.Vars(r)["save"]
 
+	// The node's saves are zip files and it is asked for them by file name, so a link that
+	// leaves off the extension is completed rather than answered with a 404.
+	if !strings.HasSuffix(name, ".zip") {
+		name += ".zip"
+	}
+
 	response, err := registry.Stream(node, "/saves/"+name, nodes.ReadTimeout)
 	if err != nil {
 		fail(w, http.StatusNotFound, "cannot download %s: %s", name, err)
