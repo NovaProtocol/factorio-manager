@@ -2,7 +2,7 @@ import React, {useEffect} from 'react';
 import {useForm} from "react-hook-form";
 import user from "../../api/resources/user";
 import Button from "../components/Button";
-import {useLocation, useNavigate} from "react-router";
+import {useLocation, useNavigate, Navigate, Route, Routes} from "react-router-dom";
 import Panel from "../components/Panel";
 import Input from "../components/Input";
 import Label from "../components/Label";
@@ -19,7 +19,7 @@ const Login = ({handleLogin}) => {
             const loginAttempt = await user.login(data)
             if (loginAttempt?.username) {
                 await handleLogin(loginAttempt);
-                navigate('/');
+                navigate(location?.state?.from || '/');
             }
         } catch (e) {
             console.log(e);
