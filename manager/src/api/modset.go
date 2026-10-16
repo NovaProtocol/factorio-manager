@@ -1,0 +1,1084 @@
+package api
+
+import (
+	"archive/zip"
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/OpenFactorioServerManager/factorio-server-manager/nodes"
+	"github.com/gorilla/mux"
+)
+
+// The fleet's mods.
+//
+// One set for the whole stack, owned here, because no single server knows what the
+// others run -- that was true when the manager managed one server's directory, and
+// it is more true now that it manages six. A node is told what to fetch, remembers
+// it, and applies it before its server starts.
+//
+// A mod pack is a named copy of that set. Loading one makes it the set and pushes
+// it, which is the whole of what "load a pack" can mean when the servers are not
+// this machine's.
+
+type FleetMod struct {
+	Name            string `json:"name"`
+	Version         string `json:"version"`
+	URL             string `json:"url,omitempty"`
+	Title           string `json:"title,omitempty"`
+	Author          string `json:"author,omitempty"`
+	FactorioVersion string `json:"factorio_version,omitempty"`
+	Enabled         bool   `json:"enabled"`
+}
+
+type ModSet struct {
+	Mods []FleetMod `json:"mods"`
+}
+
+type ModPack struct {
+	Name     string     `json:"name"`
+	Created  *time.Time `json:"created,omitempty"`
+	Contents ModSet     `json:"mods"`
+}
+
+type PackList struct {
+	Packs []ModPack `json:"packs"`
+}
+
+const (
+	fleetSetFile = "mods.json"
+	packListFile = "mod-packs.json"
+
+	// The mod the whole stack depends on. Deleting it would leave every server
+	// unable to route anybody, and the interface that would fix it is the interface
+	// that cannot find the servers any more.
+	connectorMod = "server-connector-mod"
+
+	// Its released build, which is what a node with none of its own fetches. Pinned
+	// rather than floating: every server has to run the same build of the mod that
+	// routes between them, or routing behaves differently depending on which planet a
+	// player is standing on.
+	connectorVersion = "0.7.0"
+	connectorRelease = "https://github.com/NovaProtocol/server-connector-mod/releases/download/v0.7.0/server-connector-mod_0.7.0.zip"
+)
+
+// ensureModSet writes the default set the first time the manager runs.
+//
+// Without it a fresh deployment has an empty set, every server comes up without the mod
+// that routes players, and that looks exactly like the mod being broken. Seeding from
+// the release is what makes a first start work with nothing configured by hand.
+func ensureModSet() {
+	if _, err := os.Stat(statePath(fleetSetFile)); err == nil {
+		return
+	}
+
+	set := ModSet{Mods: []FleetMod{{
+		Name:    connectorMod,
+		Version: connectorVersion,
+		URL:     connectorRelease,
+		Enabled: true,
+	}}}
+
+	if err := saveModSet(set); err != nil {
+		log.Printf("mods: could not write the default set: %v", err)
+		return
+	}
+
+	log.Printf("mods: seeded the set with %s %s", connectorMod, connectorVersion)
+}
+
+var setMu sync.Mutex
+
+// The mods file is written under one lock: two admins adding a mod at the same
+// moment would otherwise each write a set missing the other's change.
+func loadModSet() ModSet {
+	var set ModSet
+
+	raw, err := os.ReadFile(statePath(fleetSetFile))
+	if err != nil {
+		return set
+	}
+
+	if err := json.Unmarshal(raw, &set); err != nil {
+		log.Printf("ignoring an unreadable mod set: %v", err)
+		return ModSet{}
+	}
+
+	return set
+}
+
+func saveModSet(set ModSet) error {
+	sort.Slice(set.Mods, func(i, j int) bool { return set.Mods[i].Name < set.Mods[j].Name })
+
+	encoded, err := json.MarshalIndent(set, "", "  ")
+	if err != nil {
+		return err
+	}
+
+	return os.WriteFile(statePath(fleetSetFile), encoded, 0o644)
+}
+
+func loadModPacks() PackList {
+	var packs PackList
+
+	raw, err := os.ReadFile(statePath(packListFile))
+	if err != nil {
+		return packs
+	}
+
+	if err := json.Unmarshal(raw, &packs); err != nil {
+		log.Printf("ignoring an unreadable pack list: %v", err)
+		return PackList{}
+	}
+
+	sort.Slice(packs.Packs, func(i, j int) bool { return packs.Packs[i].Name < packs.Packs[j].Name })
+	return packs
+}
+
+func saveModPacks(packs PackList) error {
+	sort.Slice(packs.Packs, func(i, j int) bool { return packs.Packs[i].Name < packs.Packs[j].Name })
+
+	encoded, err := json.MarshalIndent(packs, "", "  ")
+	if err != nil {
+		return err
+	}
+
+	return os.WriteFile(statePath(packListFile), encoded, 0o644)
+}
+
+// pushFleetMods hands the set to every node.
+//
+// Only when it changed: a node restarts its server to load a set that moved, so
+// re-sending an identical set on every poll would be a restart on every poll.
+// The mutex is held for the whole push, not just for the signature check: two callers
+// arriving together would otherwise both decide the set had moved and push it twice,
+// and one of those pushes restarts every server for nothing.
+func pushFleetMods() {
+	setMu.Lock()
+	defer setMu.Unlock()
+
+	set := loadModSet()
+
+	enabled := []nodes.Mod{}
+	disabled := []string{}
+	for _, mod := range set.Mods {
+		if mod.Enabled {
+			enabled = append(enabled, nodes.Mod{Name: mod.Name, Version: mod.Version, URL: mod.URL})
+		} else {
+			disabled = append(disabled, mod.Name)
+		}
+	}
+
+	signature := fmt.Sprintf("%v|%v", enabled, disabled)
+
+	if signature == lastModSignature {
+		return
+	}
+	lastModSignature = signature
+
+	for _, node := range registry.List() {
+		if !isRunning(node.ID) {
+			continue
+		}
+
+		var result map[string]any
+		if err := registry.Post(node, "/mods", map[string]any{"mods": enabled}, &result, nodes.WriteTimeout); err != nil {
+			log.Printf("mods: %s did not take the set: %v", node.ID, err)
+			continue
+		}
+
+		for _, name := range disabled {
+			_ = registry.Post(node, "/mods/toggle", map[string]any{"name": name, "enabled": false}, nil, nodes.WriteTimeout)
+		}
+
+		log.Printf("mods: %s", node.ID)
+	}
+}
+
+var lastModSignature string
+
+// fetchInstalled reads one node's installed mods.
+func fetchInstalled(node nodes.Node) ([]nodes.ModEntry, error) {
+	var entries []nodes.ModEntry
+	if err := registry.Read(node, "/mods", &entries); err != nil {
+		return nil, err
+	}
+	return entries, nil
+}
+
+// ListInstalledModsHandler reports the fleet's set, with each server's own state
+// alongside it.
+//
+// The response keeps the shape the mods page already renders -- a "mods" array of
+// {name, title, author, version, factorio_version, enabled} -- and adds where each
+// entry stands on each server, because "installed" is now a question with six
+// answers.
+func ListInstalledModsHandler(w http.ResponseWriter, r *http.Request) {
+	var resp interface{}
+	defer func() { WriteResponse(w, resp) }()
+
+	w.Header().Set("Content-Type", "application/json;charset=UTF-8")
+
+	set := loadModSet()
+
+	installed := map[string]map[string]bool{}
+	for _, node := range registry.List() {
+		entries, err := fetchInstalled(node)
+		if err != nil {
+			continue
+		}
+		for _, entry := range entries {
+			if installed[entry.Name] == nil {
+				installed[entry.Name] = map[string]bool{}
+			}
+			installed[entry.Name][node.ID] = true
+		}
+	}
+
+	mods := []map[string]interface{}{}
+	for _, mod := range set.Mods {
+		where := map[string]bool{}
+		for id := range installed[mod.Name] {
+			where[id] = true
+		}
+
+		mods = append(mods, map[string]interface{}{
+			"name":             mod.Name,
+			"title":            mod.Title,
+			"author":           mod.Author,
+			"version":          mod.Version,
+			"factorio_version": mod.FactorioVersion,
+			"enabled":          mod.Enabled,
+			"installed_on":     where,
+		})
+	}
+
+	// A bare array, because the mods page hands this straight to the component that
+	// maps it. Which servers have the mod is carried per entry instead.
+	resp = mods
+}
+
+func ModToggleHandler(w http.ResponseWriter, r *http.Request) {
+	var resp interface{}
+	defer func() { WriteResponse(w, resp) }()
+
+	w.Header().Set("Content-Type", "application/json;charset=UTF-8")
+
+	var request struct {
+		Name string `json:"name"`
+	}
+	if _, err := ReadFromRequestBody(w, r, &request); err != nil {
+		return
+	}
+
+	setMu.Lock()
+	set := loadModSet()
+
+	found := false
+	for i := range set.Mods {
+		if set.Mods[i].Name == request.Name {
+			set.Mods[i].Enabled = !set.Mods[i].Enabled
+			request.Name = set.Mods[i].Name
+			found = true
+			break
+		}
+	}
+
+	if !found {
+		setMu.Unlock()
+		resp = fmt.Sprintf("Mod %s is not in the fleet's set", request.Name)
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+
+	err := saveModSet(set)
+	setMu.Unlock()
+
+	if err != nil {
+		resp = fmt.Sprintf("Error saving the mod set: %s", err)
+		w.WriteHeader(http.StatusInternalServerError)
+		return
+	}
+
+	go pushFleetMods()
+	resp = fmt.Sprintf("Toggled mod: %s", request.Name)
+}
+
+func ModDeleteHandler(w http.ResponseWriter, r *http.Request) {
+	var resp interface{}
+	defer func() { WriteResponse(w, resp) }()
+
+	w.Header().Set("Content-Type", "application/json;charset=UTF-8")
+
+	var request struct {
+		Name string `json:"name"`
+	}
+	if _, err := ReadFromRequestBody(w, r, &request); err != nil {
+		return
+	}
+
+	if request.Name == connectorMod {
+		resp = fmt.Sprintf("%s is what routes players between these servers; it cannot be removed", connectorMod)
+		w.WriteHeader(http.StatusConflict)
+		return
+	}
+
+	setMu.Lock()
+	set := loadModSet()
+
+	kept := make([]FleetMod, 0, len(set.Mods))
+	for _, mod := range set.Mods {
+		if mod.Name != request.Name {
+			kept = append(kept, mod)
+		}
+	}
+	set.Mods = kept
+
+	err := saveModSet(set)
+	setMu.Unlock()
+
+	if err != nil {
+		resp = fmt.Sprintf("Error saving the mod set: %s", err)
+		w.WriteHeader(http.StatusInternalServerError)
+		return
+	}
+
+	// Removing it from the set stops it being installed anywhere again; taking the
+	// zip off each server is what makes the removal real.
+	for _, node := range registry.List() {
+		if err := registry.Delete(node, "/mods/"+request.Name, nodes.WriteTimeout); err != nil {
+			log.Printf("mods: %s could not remove %s: %v", node.ID, request.Name, err)
+		}
+	}
+
+	resp = fmt.Sprintf("Removed mod: %s", request.Name)
+}
+
+func ModDeleteAllHandler(w http.ResponseWriter, r *http.Request) {
+	var resp interface{}
+	defer func() { WriteResponse(w, resp) }()
+
+	w.Header().Set("Content-Type", "application/json;charset=UTF-8")
+
+	setMu.Lock()
+	set := loadModSet()
+
+	// The connector mod survives: without it none of these servers can route
+	// anybody, and the page that would put it back is the page that stops working.
+	kept := []FleetMod{}
+	for _, mod := range set.Mods {
+		if mod.Name == connectorMod {
+			kept = append(kept, mod)
+			continue
+		}
+
+		for _, node := range registry.List() {
+			if err := registry.Delete(node, "/mods/"+mod.Name, nodes.WriteTimeout); err != nil {
+				log.Printf("mods: %s could not remove %s: %v", node.ID, mod.Name, err)
+			}
+		}
+	}
+	set.Mods = kept
+
+	err := saveModSet(set)
+	setMu.Unlock()
+
+	if err != nil {
+		resp = fmt.Sprintf("Error saving the mod set: %s", err)
+		w.WriteHeader(http.StatusInternalServerError)
+		return
+	}
+
+	resp = "All mods removed except the connector"
+}
+
+// ModUpdateHandler moves a fleet mod to a new release.
+func ModUpdateHandler(w http.ResponseWriter, r *http.Request) {
+	var resp interface{}
+	defer func() { WriteResponse(w, resp) }()
+
+	w.Header().Set("Content-Type", "application/json;charset=UTF-8")
+
+	var request struct {
+		ModName     string `json:"modName"`
+		DownloadURL string `json:"downloadUrl"`
+		FileName    string `json:"fileName"`
+	}
+	if _, err := ReadFromRequestBody(w, r, &request); err != nil {
+		return
+	}
+
+	name, version := splitModFileName(request.FileName)
+	if name == "" {
+		name = request.ModName
+	}
+
+	setMu.Lock()
+	set := loadModSet()
+
+	found := false
+	for i := range set.Mods {
+		if set.Mods[i].Name == request.ModName {
+			set.Mods[i].Version = version
+			set.Mods[i].URL = request.DownloadURL
+			found = true
+			break
+		}
+	}
+	if !found {
+		set.Mods = append(set.Mods, FleetMod{Name: name, Version: version, URL: request.DownloadURL, Enabled: true})
+	}
+
+	err := saveModSet(set)
+	setMu.Unlock()
+
+	if err != nil {
+		resp = fmt.Sprintf("Error saving the mod set: %s", err)
+		w.WriteHeader(http.StatusInternalServerError)
+		return
+	}
+
+	go pushFleetMods()
+	resp = fmt.Sprintf("Updated mod %s to %s", name, version)
+}
+
+// ModUploadHandler takes a mod zip and puts it on every server.
+//
+// A mod uploaded rather than fetched from the portal has no URL, so the nodes
+// cannot download it -- so the bytes go to them directly, in the one place the game
+// will look for them, and the set carries the name and version without a source.
+func ModUploadHandler(w http.ResponseWriter, r *http.Request) {
+	var resp interface{}
+	defer func() { WriteResponse(w, resp) }()
+
+	w.Header().Set("Content-Type", "application/json;charset=UTF-8")
+
+	reader, err := r.MultipartReader()
+	if err != nil {
+		resp = fmt.Sprintf("cannot read the upload: %s", err)
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+
+	added := []string{}
+
+	for {
+		part, err := reader.NextPart()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			resp = fmt.Sprintf("cannot read the upload: %s", err)
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+
+		if part.FormName() != "mod_file" {
+			part.Close()
+			continue
+		}
+
+		raw, err := io.ReadAll(part)
+		part.Close()
+		if err != nil {
+			resp = fmt.Sprintf("cannot read the uploaded mod: %s", err)
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+
+		name, version, info, err := readModZip(raw)
+		if err != nil {
+			resp = err.Error()
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+
+		fileName := fmt.Sprintf("%s_%s.zip", name, version)
+		for _, node := range registry.List() {
+			if err := registry.Put(node, "/files/mods/"+fileName, strings.NewReader(string(raw)), nil, nodes.WriteTimeout); err != nil {
+				log.Printf("mods: %s refused %s: %v", node.ID, fileName, err)
+			}
+		}
+
+		setMu.Lock()
+		set := loadModSet()
+
+		replaced := false
+		for i := range set.Mods {
+			if set.Mods[i].Name == name {
+				set.Mods[i].Version = version
+				set.Mods[i].URL = ""
+				replaced = true
+				break
+			}
+		}
+		if !replaced {
+			set.Mods = append(set.Mods, FleetMod{
+				Name:            name,
+				Version:         version,
+				Title:           info.Title,
+				Author:          info.Author,
+				FactorioVersion: info.FactorioVersion,
+				Enabled:         true,
+			})
+		}
+
+		err = saveModSet(set)
+		setMu.Unlock()
+
+		if err != nil {
+			resp = fmt.Sprintf("Error saving the mod set: %s", err)
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+
+		added = append(added, name+" "+version)
+	}
+
+	if len(added) == 0 {
+		resp = "No mod files in the upload"
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+
+	go pushFleetMods()
+	resp = fmt.Sprintf("Uploaded: %s", strings.Join(added, ", "))
+}
+
+func ModDownloadHandler(w http.ResponseWriter, r *http.Request) {
+	node, ok := archiveNode(w, r)
+	if !ok {
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/zip")
+	w.Header().Set("Content-Disposition", `attachment; filename="mods.zip"`)
+
+	response, err := registry.Stream(node, "/mods/archive", nodes.ReadTimeout)
+	if err != nil {
+		fail(w, http.StatusBadGateway, "cannot build the archive: %s", err)
+		return
+	}
+	defer response.Body.Close()
+
+	if _, err := io.Copy(w, response.Body); err != nil {
+		log.Printf("streaming the mod archive failed: %v", err)
+	}
+}
+
+// LoadModsFromSaveHandler reports what a save expects: the version that wrote it
+// and the mods it was played with.
+func LoadModsFromSaveHandler(w http.ResponseWriter, r *http.Request) {
+	var resp interface{}
+	defer func() { WriteResponse(w, resp) }()
+
+	node, ok := mustNode(w, r)
+	if !ok {
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json;charset=UTF-8")
+
+	var request struct {
+		Name string `json:"saveFile"`
+	}
+	if _, err := ReadFromRequestBody(w, r, &request); err != nil {
+		return
+	}
+
+	header, err := readSaveHeader(node, request.Name)
+	if err != nil {
+		resp = err.Error()
+		log.Println(resp)
+		w.WriteHeader(http.StatusInternalServerError)
+		return
+	}
+
+	resp = header
+}
+
+// --- mod packs ---
+
+func ModPackListHandler(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json;charset=UTF-8")
+
+	packs := loadModPacks()
+	if packs.Packs == nil {
+		packs.Packs = []ModPack{}
+	}
+
+	WriteResponse(w, packs.Packs)
+}
+
+// ModPackCreateHandler snapshots the fleet's current set under a name.
+func ModPackCreateHandler(w http.ResponseWriter, r *http.Request) {
+	var resp interface{}
+	defer func() { WriteResponse(w, resp) }()
+
+	w.Header().Set("Content-Type", "application/json;charset=UTF-8")
+
+	var request struct {
+		Name string `json:"name"`
+	}
+	if _, err := ReadFromRequestBody(w, r, &request); err != nil {
+		return
+	}
+
+	if strings.TrimSpace(request.Name) == "" {
+		resp = "A pack needs a name"
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+
+	setMu.Lock()
+	packs := loadModPacks()
+
+	for i := range packs.Packs {
+		if packs.Packs[i].Name == request.Name {
+			setMu.Unlock()
+			resp = fmt.Sprintf("A pack named %s already exists", request.Name)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+	}
+
+	now := time.Now()
+	packs.Packs = append(packs.Packs, ModPack{Name: request.Name, Created: &now, Contents: loadModSet()})
+	err := saveModPacks(packs)
+	setMu.Unlock()
+
+	if err != nil {
+		resp = fmt.Sprintf("Error saving the pack list: %s", err)
+		w.WriteHeader(http.StatusInternalServerError)
+		return
+	}
+
+	resp = fmt.Sprintf("Created mod pack: %s", request.Name)
+}
+
+func ModPackDeleteHandler(w http.ResponseWriter, r *http.Request) {
+	var resp interface{}
+	defer func() { WriteResponse(w, resp) }()
+
+	w.Header().Set("Content-Type", "application/json;charset=UTF-8")
+
+	name := muxVar(r, "modpack")
+
+	setMu.Lock()
+	packs := loadModPacks()
+
+	kept := []ModPack{}
+	for _, pack := range packs.Packs {
+		if pack.Name != name {
+			kept = append(kept, pack)
+		}
+	}
+
+	if len(kept) == len(packs.Packs) {
+		setMu.Unlock()
+		resp = fmt.Sprintf("No pack named %s", name)
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+
+	packs.Packs = kept
+	err := saveModPacks(packs)
+	setMu.Unlock()
+
+	if err != nil {
+		resp = fmt.Sprintf("Error saving the pack list: %s", err)
+		w.WriteHeader(http.StatusInternalServerError)
+		return
+	}
+
+	resp = fmt.Sprintf("Removed mod pack: %s", name)
+}
+
+// ModPackDownloadHandler streams a pack as zips.
+//
+// The pack's entries are a set, not a folder of files, so the archive comes from a
+// server that already has them installed -- which is also the archive a person
+// means when they download "the mods".
+func ModPackDownloadHandler(w http.ResponseWriter, r *http.Request) {
+	node, ok := archiveNode(w, r)
+	if !ok {
+		return
+	}
+
+	if _, found := findPack(muxVar(r, "modpack")); !found {
+		fail(w, http.StatusNotFound, "no such pack")
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/zip")
+	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=\"%s.zip\"", muxVar(r, "modpack")))
+
+	response, err := registry.Stream(node, "/mods/archive", nodes.ReadTimeout)
+	if err != nil {
+		fail(w, http.StatusBadGateway, "cannot build the archive: %s", err)
+		return
+	}
+	defer response.Body.Close()
+
+	if _, err := io.Copy(w, response.Body); err != nil {
+		log.Printf("streaming the pack archive failed: %v", err)
+	}
+}
+
+// ModPackLoadHandler makes a pack the fleet's set. Every server is told, and a
+// running one restarts to load it.
+func ModPackLoadHandler(w http.ResponseWriter, r *http.Request) {
+	var resp interface{}
+	defer func() { WriteResponse(w, resp) }()
+
+	w.Header().Set("Content-Type", "application/json;charset=UTF-8")
+
+	name := muxVar(r, "modpack")
+
+	pack, found := findPack(name)
+	if !found {
+		resp = fmt.Sprintf("No pack named %s", name)
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+
+	setMu.Lock()
+	err := saveModSet(pack.Contents)
+	setMu.Unlock()
+
+	if err != nil {
+		resp = fmt.Sprintf("Error saving the mod set: %s", err)
+		w.WriteHeader(http.StatusInternalServerError)
+		return
+	}
+
+	pushFleetMods()
+	resp = fmt.Sprintf("Loaded mod pack: %s", name)
+}
+
+func ModPackModListHandler(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json;charset=UTF-8")
+
+	pack, found := findPack(muxVar(r, "modpack"))
+	if !found {
+		WriteResponse(w, "no such pack")
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+
+	WriteResponse(w, pack.Contents)
+}
+
+func ModPackModToggleHandler(w http.ResponseWriter, r *http.Request) {
+	var request struct {
+		Name string `json:"name"`
+	}
+	if _, err := ReadFromRequestBody(w, r, &request); err != nil {
+		return
+	}
+
+	editPack(w, muxVar(r, "modpack"), func(set *ModSet) error {
+		for i := range set.Mods {
+			if set.Mods[i].Name == request.Name {
+				set.Mods[i].Enabled = !set.Mods[i].Enabled
+				return nil
+			}
+		}
+		return fmt.Errorf("mod %s is not in this pack", request.Name)
+	})
+}
+
+func ModPackModDeleteHandler(w http.ResponseWriter, r *http.Request) {
+	var request struct {
+		Name string `json:"name"`
+	}
+	if _, err := ReadFromRequestBody(w, r, &request); err != nil {
+		return
+	}
+
+	editPack(w, muxVar(r, "modpack"), func(set *ModSet) error {
+		kept := []FleetMod{}
+		for _, mod := range set.Mods {
+			if mod.Name != request.Name {
+				kept = append(kept, mod)
+			}
+		}
+		if len(kept) == len(set.Mods) {
+			return fmt.Errorf("mod %s is not in this pack", request.Name)
+		}
+		set.Mods = kept
+		return nil
+	})
+}
+
+func ModPackModDeleteAllHandler(w http.ResponseWriter, r *http.Request) {
+	editPack(w, muxVar(r, "modpack"), func(set *ModSet) error {
+		kept := []FleetMod{}
+		for _, mod := range set.Mods {
+			if mod.Name == connectorMod {
+				kept = append(kept, mod)
+			}
+		}
+		set.Mods = kept
+		return nil
+	})
+}
+
+func ModPackModUpdateHandler(w http.ResponseWriter, r *http.Request) {
+	var request struct {
+		ModName     string `json:"modName"`
+		DownloadURL string `json:"downloadUrl"`
+		FileName    string `json:"fileName"`
+	}
+	if _, err := ReadFromRequestBody(w, r, &request); err != nil {
+		return
+	}
+
+	_, version := splitModFileName(request.FileName)
+
+	editPack(w, muxVar(r, "modpack"), func(set *ModSet) error {
+		for i := range set.Mods {
+			if set.Mods[i].Name == request.ModName {
+				set.Mods[i].Version = version
+				set.Mods[i].URL = request.DownloadURL
+				return nil
+			}
+		}
+		return fmt.Errorf("mod %s is not in this pack", request.ModName)
+	})
+}
+
+// ModPackModPortalInstallHandler adds a mod from the portal to a pack.
+func ModPackModPortalInstallHandler(w http.ResponseWriter, r *http.Request) {
+	var request struct {
+		ModName     string `json:"modName"`
+		DownloadURL string `json:"downloadUrl"`
+		FileName    string `json:"fileName"`
+	}
+	if _, err := ReadFromRequestBody(w, r, &request); err != nil {
+		return
+	}
+
+	name, version := splitModFileName(request.FileName)
+	if name == "" {
+		name = request.ModName
+	}
+
+	editPack(w, muxVar(r, "modpack"), func(set *ModSet) error {
+		for i := range set.Mods {
+			if set.Mods[i].Name == name {
+				set.Mods[i].Version = version
+				set.Mods[i].URL = request.DownloadURL
+				return nil
+			}
+		}
+
+		set.Mods = append(set.Mods, FleetMod{Name: name, Version: version, URL: request.DownloadURL, Enabled: true})
+		return nil
+	})
+}
+
+// ModPackModPortalInstallMultipleHandler adds several portal mods to a pack.
+func ModPackModPortalInstallMultipleHandler(w http.ResponseWriter, r *http.Request) {
+	var request []struct {
+		ModName     string `json:"modName"`
+		DownloadURL string `json:"downloadUrl"`
+		FileName    string `json:"fileName"`
+	}
+	if _, err := ReadFromRequestBody(w, r, &request); err != nil {
+		return
+	}
+
+	editPack(w, muxVar(r, "modpack"), func(set *ModSet) error {
+		for _, entry := range request {
+			name, version := splitModFileName(entry.FileName)
+			if name == "" {
+				name = entry.ModName
+			}
+
+			replaced := false
+			for i := range set.Mods {
+				if set.Mods[i].Name == name {
+					set.Mods[i].Version = version
+					set.Mods[i].URL = entry.DownloadURL
+					replaced = true
+					break
+				}
+			}
+			if !replaced {
+				set.Mods = append(set.Mods, FleetMod{Name: name, Version: version, URL: entry.DownloadURL, Enabled: true})
+			}
+		}
+		return nil
+	})
+}
+
+// archiveNode picks the server an archive comes from: the one the interface names,
+// and otherwise any running one. The fleet runs one mod set, so any of them holds
+// the same files, and requiring a choice would make a download link need a page
+// around it.
+func archiveNode(w http.ResponseWriter, r *http.Request) (nodes.Node, bool) {
+	if id := r.URL.Query().Get("node"); id != "" {
+		if node, known := registry.Get(id); known {
+			return node, true
+		}
+	}
+
+	for _, node := range registry.List() {
+		if isRunning(node.ID) {
+			return node, true
+		}
+	}
+
+	fail(w, http.StatusBadGateway, "no running server to take the archive from")
+	return nodes.Node{}, false
+}
+
+func findPack(name string) (ModPack, bool) {
+	packs := loadModPacks()
+	for _, pack := range packs.Packs {
+		if pack.Name == name {
+			return pack, true
+		}
+	}
+	return ModPack{}, false
+}
+
+// editPack applies one change to one pack under the lock, and answers the same way
+// for every pack endpoint.
+func editPack(w http.ResponseWriter, name string, change func(*ModSet) error) {
+	var resp interface{}
+	defer func() { WriteResponse(w, resp) }()
+
+	w.Header().Set("Content-Type", "application/json;charset=UTF-8")
+
+	setMu.Lock()
+
+	packs := loadModPacks()
+	index := -1
+	for i := range packs.Packs {
+		if packs.Packs[i].Name == name {
+			index = i
+			break
+		}
+	}
+
+	if index < 0 {
+		setMu.Unlock()
+		resp = fmt.Sprintf("No pack named %s", name)
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+
+	if err := change(&packs.Packs[index].Contents); err != nil {
+		setMu.Unlock()
+		resp = err.Error()
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+
+	err := saveModPacks(packs)
+	setMu.Unlock()
+
+	if err != nil {
+		resp = fmt.Sprintf("Error saving the pack list: %s", err)
+		w.WriteHeader(http.StatusInternalServerError)
+		return
+	}
+
+	resp = "Pack updated"
+}
+
+// modZipInfo is the part of a mod's info.json the fleet set keeps.
+type modZipInfo struct {
+	Name            string `json:"name"`
+	Version         string `json:"version"`
+	Title           string `json:"title"`
+	Author          string `json:"author"`
+	FactorioVersion string `json:"factorio_version"`
+}
+
+// readModZip reads a mod's name and version out of the archive it is.
+//
+// The archive itself is authoritative: a file called anything_1.2.3.zip can hold a
+// mod named something else, and the game loads what is inside, so trusting the file
+// name would add a mod the servers cannot then find.
+func readModZip(raw []byte) (string, string, modZipInfo, error) {
+	var info modZipInfo
+
+	archive, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
+	if err != nil {
+		return "", "", info, fmt.Errorf("that is not a zip archive: %v", err)
+	}
+
+	for _, file := range archive.File {
+		if !strings.HasSuffix(file.Name, "info.json") || strings.Count(file.Name, "/") > 1 {
+			continue
+		}
+
+		reader, err := file.Open()
+		if err != nil {
+			continue
+		}
+
+		content, err := io.ReadAll(reader)
+		reader.Close()
+		if err != nil {
+			continue
+		}
+
+		if err := json.Unmarshal(content, &info); err != nil {
+			return "", "", info, fmt.Errorf("that zip's info.json is unreadable: %v", err)
+		}
+
+		if info.Name == "" || info.Version == "" {
+			return "", "", info, fmt.Errorf("that zip's info.json names no mod or version")
+		}
+
+		return info.Name, info.Version, info, nil
+	}
+
+	return "", "", info, fmt.Errorf("that zip holds no info.json, so it is not a mod")
+}
+
+// splitModFileName reads name and version out of "name_version.zip".
+func splitModFileName(file string) (string, string) {
+	base := strings.TrimSuffix(filepath.Base(file), ".zip")
+
+	cut := strings.LastIndex(base, "_")
+	if cut < 0 {
+		return base, ""
+	}
+
+	return base[:cut], base[cut+1:]
+}
+
+// ReadFromRequestBody decodes a JSON body, answering the caller on failure.
+func ReadFromRequestBody(w http.ResponseWriter, r *http.Request, data interface{}) (resp interface{}, err error) {
+	body, resp, err := ReadRequestBody(w, r)
+	if err != nil {
+		return resp, err
+	}
+
+	err = json.Unmarshal(body, data)
+	if err != nil {
+		resp = fmt.Sprintf("Unable to parse the request body: %s", err)
+		log.Println(resp)
+		w.WriteHeader(http.StatusBadRequest)
+	}
+
+	return resp, err
+}
+
+func muxVar(r *http.Request, name string) string {
+	return mux.Vars(r)[name]
+}

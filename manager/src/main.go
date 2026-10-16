@@ -1,0 +1,33 @@
+package main
+
+import (
+	"log"
+	"net/http"
+	"os"
+
+	"github.com/OpenFactorioServerManager/factorio-server-manager/api"
+	"github.com/OpenFactorioServerManager/factorio-server-manager/bootstrap"
+	"github.com/OpenFactorioServerManager/factorio-server-manager/nodes"
+)
+
+func main() {
+	// get the all configs based on the flags
+	config := bootstrap.NewConfig(os.Args[1:])
+
+	// The servers this manager runs. Nothing below knows how to start a game: it
+	// asks the node that owns one, over HTTP.
+	api.SetRegistry(nodes.NewRegistry(config.Nodes))
+
+	// Initialize authentication system
+	api.SetupAuth()
+
+	// Initialize HTTP router -- also initializes websocket
+	router := api.NewRouter()
+
+	// Poll the fleet, and stream every node's log into the interface's own rooms.
+	api.StartPoller()
+	api.StartFanIn()
+
+	log.Printf("Starting server on: %s:%s", config.ServerIP, config.ServerPort)
+	log.Fatal(http.ListenAndServe(config.ServerIP+":"+config.ServerPort, router))
+}

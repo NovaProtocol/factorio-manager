@@ -1,0 +1,722 @@
+package api
+
+import (
+	"archive/tar"
+	"compress/gzip"
+	"fmt"
+	"io"
+	"log"
+	"math"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/OpenFactorioServerManager/factorio-server-manager/bootstrap"
+	"github.com/OpenFactorioServerManager/factorio-server-manager/nodes"
+)
+
+// The brain: everything that is true of the fleet rather than of one server.
+//
+// Where each player's body is, which server a player goes to next, the topology
+// every node hands to its mod, the shared tech tree, and the saves as one
+// artefact. None of it can be worked out from inside a single server, which is
+// exactly why it lives here.
+
+var (
+	registry *nodes.Registry
+	interval time.Duration
+
+	boardMu sync.RWMutex
+	board   = map[string]ServerState{}
+
+	bodyMu sync.RWMutex
+	body   = map[string]string{}
+)
+
+// ServerState is one row of the board: what the manager knows about a node, which
+// is its own health plus the state it last cached.
+type ServerState struct {
+	nodes.Node
+	Reachable  bool           `json:"reachable"`
+	Running    bool           `json:"running"`
+	Version    string         `json:"version,omitempty"`
+	Identified bool           `json:"identified"`
+	UptimeSec  int            `json:"uptime_seconds"`
+	Players    []nodes.Player `json:"players,omitempty"`
+	Tick       *uint64        `json:"tick,omitempty"`
+	UPS        *float64       `json:"ups,omitempty"`
+	CacheAge   int            `json:"cache_age_seconds"`
+	Error      string         `json:"error,omitempty"`
+}
+
+// SetRegistry wires the manager to the servers it manages. main calls it before
+// the router exists.
+func SetRegistry(list *nodes.Registry) {
+	registry = list
+	interval = bootstrap.GetConfig().PollEvery()
+
+	// Before anything is pushed anywhere: a manager with no set of its own runs the
+	// connector mod from its release.
+	ensureModSet()
+}
+
+// StartPoller runs the fleet's own loop: refresh the board, push what changed, and
+// merge the research. The manager polls; it never makes a game do work on demand.
+func StartPoller() {
+	go func() {
+		// One pass before the first sleep, so the interface has rows the moment it
+		// is opened rather than a table of "not polled yet".
+		runPoll()
+
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for range ticker.C {
+			runPoll()
+		}
+	}()
+}
+
+func runPoll() {
+	states := map[string]ServerState{}
+
+	for _, node := range registry.List() {
+		state := ServerState{Node: node}
+
+		health, err := registry.Health(node)
+		if err != nil {
+			state.Error = err.Error()
+			states[node.ID] = state
+			continue
+		}
+
+		state.Reachable = true
+		state.Running = health.Running
+		state.Version = health.Version
+		state.Identified = health.Identified
+		state.UptimeSec = health.UptimeSec
+		state.CacheAge = health.CacheAgeSec
+
+		if health.Running {
+			cached, err := registry.State(node)
+			if err != nil {
+				state.Error = err.Error()
+			} else {
+				if cached.Telemetry != nil {
+					state.Players = cached.Telemetry.Players
+					tick := cached.Telemetry.Tick
+					state.Tick = &tick
+					if cached.Telemetry.UPSTarget > 0 {
+						ups := cached.Telemetry.UPSTarget
+						state.UPS = &ups
+					}
+				}
+
+				// A player the mod is not treating as a viewer is one this server
+				// considers at home, which is the only evidence the manager has
+				// about where a body really is.
+				noteBodies(node.ID, cached.Telemetry)
+
+				harvestEvents(node)
+			}
+		}
+
+		states[node.ID] = state
+	}
+
+	boardMu.Lock()
+	board = states
+	boardMu.Unlock()
+
+	pushTopology()
+	mergeResearch(states)
+
+	// The mod set moves on the same guard: it is pushed when it changed, which
+	// includes the first poll after a restart, so a node that is new or has lost its
+	// copy is given the set rather than waiting for somebody to press a button.
+	pushFleetMods()
+}
+
+// noteBodies records where a body is, from the only source that actually knows.
+func noteBodies(serverID string, telemetry *nodes.Telemetry) {
+	if telemetry == nil {
+		return
+	}
+
+	for _, player := range telemetry.Players {
+		if player.Viewing || player.Name == "" {
+			continue
+		}
+
+		bodyMu.Lock()
+		previous, known := body[player.Name]
+		body[player.Name] = serverID
+		bodyMu.Unlock()
+
+		if !known || previous != serverID {
+			log.Printf("body: %s is on %s", player.Name, serverID)
+			pushBody(player.Name)
+		}
+	}
+}
+
+func harvestEvents(node nodes.Node) {
+	events, err := registry.Events(node)
+	if err != nil {
+		return
+	}
+
+	for _, event := range events {
+		// A research event names a technology and no player; a join names a player
+		// and no technology. One line that carried neither would be noise.
+		subject := event.Player
+		if subject == "" {
+			subject = event.Tech
+		}
+		log.Printf("event: %s %s on %s", event.Kind, subject, node.ID)
+
+		// A join is the one event with a decision attached -- whether that player is
+		// at home or only looking is the manager's call, because only the manager
+		// knows where their body is -- so the manager answers it.
+		if event.Kind == "joined" && event.Player != "" {
+			go pushBody(event.Player)
+		}
+	}
+}
+
+// topologySignature renders the topology as a stable string, so "did this change"
+// has an answer that does not depend on map iteration order.
+func topologySignature() string {
+	topology := registry.Topology()
+
+	lines := make([]string, 0, len(topology))
+	for id, entry := range topology {
+		lines = append(lines, fmt.Sprintf("%s=%s@%s", id, entry["name"], entry["address"]))
+	}
+	sort.Strings(lines)
+
+	return strings.Join(lines, ",")
+}
+
+// pushTopology hands every running node the destination table for its mod.
+//
+// Only when it changed: re-sending the same table on every poll fills six servers'
+// logs with identical commands, and Lua shuffles the key order so they do not even
+// look identical on the way past.
+func pushTopology() {
+	signature := topologySignature()
+
+	topologyMu.Lock()
+	moved := signature != lastTopology
+	lastTopology = signature
+	topologyMu.Unlock()
+
+	if !moved {
+		return
+	}
+
+	pushed := 0
+	for _, node := range registry.List() {
+		if !isRunning(node.ID) {
+			continue
+		}
+		if err := registry.Post(node, "/topology", map[string]any{"servers": registry.Topology()}, nil, nodes.WriteTimeout); err == nil {
+			pushed++
+		}
+	}
+
+	log.Printf("topology: pushed to %d/%d servers", pushed, len(registry.List()))
+}
+
+var (
+	topologyMu   sync.Mutex
+	lastTopology string
+)
+
+// pushBody tells every node where a player's body is, so each one can decide on
+// join whether that player is at home or only looking.
+//
+// Through the node's own mod call, never `/c`: a script command marks the save as
+// cheated and echoes into the chat, and this runs on every join.
+func pushBody(player string) {
+	bodyMu.RLock()
+	serverID, known := body[player]
+	bodyMu.RUnlock()
+
+	location := ""
+	if known {
+		location = serverID
+	}
+
+	for _, node := range registry.List() {
+		if !isRunning(node.ID) {
+			continue
+		}
+
+		// An empty location means "not here" on every server: the node turns it into
+		// nil, which the mod reads as "this player has no body on this server".
+		_ = registry.Post(node, "/body", map[string]string{"player": player, "server": location}, nil, nodes.WriteTimeout)
+	}
+}
+
+func isRunning(id string) bool {
+	boardMu.RLock()
+	defer boardMu.RUnlock()
+	return board[id].Reachable && board[id].Running
+}
+
+// The shared tech tree.
+//
+// One tree in Space Age, one copy per save after the split, so without this each
+// planet researches in isolation and a player who moves loses what they earned.
+//
+// Progress is summed, not taken from whichever planet is furthest along. Science
+// produced on a planet is real work by real labs, and discarding it because another
+// planet happened to be ahead is how a split world quietly steals from its players.
+// Each server's contribution is what it has added since the manager last wrote the
+// shared value into it, which is why the value pushed to each server is remembered
+// separately.
+type researchMerger struct {
+	mu sync.Mutex
+
+	current string             // the technology the fleet is on
+	shared  map[string]float64 // technology -> accumulated progress
+	pushed  map[string]map[string]float64
+	known   map[string]map[string]bool // server -> technology -> already marked done there
+	done    map[string]bool            // every technology anyone has finished
+
+	last    map[string]nodes.Research // each server's last reading, for the interface
+	written map[string]string         // the last write sent to each server, so it is not repeated
+}
+
+// researchEpsilon is how close a bar has to be to the shared one to count as equal.
+// Progress is a float the game writes and reads back, so an exact comparison would
+// find a difference that is only rounding.
+const researchEpsilon = 0.001
+
+var research = researchMerger{
+	shared:  map[string]float64{},
+	pushed:  map[string]map[string]float64{},
+	known:   map[string]map[string]bool{},
+	done:    map[string]bool{},
+	written: map[string]string{},
+}
+
+func mergeResearch(states map[string]ServerState) {
+	research.mu.Lock()
+	defer research.mu.Unlock()
+
+	readings := map[string]nodes.Research{}
+	order := []string{}
+
+	for id, state := range states {
+		if !state.Reachable || !state.Running {
+			continue
+		}
+
+		// A node whose cache is empty has nothing to contribute and must not be read
+		// as a progress of zero, which would look like a planet that reset its labs.
+		cached, err := registry.State(state.Node)
+		if err != nil || cached.Research == nil {
+			continue
+		}
+
+		readings[id] = *cached.Research
+		order = append(order, id)
+	}
+
+	research.last = readings
+
+	if len(readings) == 0 {
+		return
+	}
+	sort.Strings(order)
+
+	// Every technology anyone has finished is done everywhere. The union is the
+	// backstop: a planet that was offline when a technology finished still gets it.
+	for _, reading := range readings {
+		for _, name := range reading.Researched {
+			research.done[name] = true
+		}
+	}
+
+	research.chooseCurrent(readings, order)
+
+	research.bank(readings, order)
+
+	// A technology the fleet has finished stops being the current one, and its
+	// accumulated progress goes with it.
+	if research.current != "" && research.shared[research.current] >= 1 {
+		log.Printf("research: %s is finished", research.current)
+		research.done[research.current] = true
+	}
+
+	if research.finish() {
+		research.chooseCurrent(readings, order)
+	}
+
+	pushResearch(readings, order)
+}
+
+// bank adds each server's contribution to whatever *it* is researching.
+//
+// A contribution is what a server has added since the manager last looked at it, not
+// the whole bar. That distinction is the difference between a shared bar and a
+// nonsense one: the manager holds its bookkeeping in memory, so after a restart every
+// server is being seen for the first time, and treating a full bar as fresh science
+// would push the shared value past 100% and finish a technology nobody researched.
+//
+// First sight therefore takes the server's bar as the truth and contributes nothing;
+// only growth after that counts. It is also what a planet joining a research already
+// in progress gets, which is right for the same reason.
+//
+// Banked per technology rather than only against the shared one, which is what makes
+// a forced switch lose nobody's work: a planet moved off a technology has already had
+// its progress counted, so when the fleet gets there the bar starts where the work
+// left it.
+func (m *researchMerger) bank(readings map[string]nodes.Research, order []string) {
+	for _, id := range order {
+		reading := readings[id]
+		if reading.Current == "" || m.done[reading.Current] {
+			continue
+		}
+
+		if m.pushed[id] == nil {
+			m.pushed[id] = map[string]float64{}
+		}
+
+		previous, seen := m.pushed[id][reading.Current]
+		if !seen {
+			m.pushed[id][reading.Current] = reading.Progress
+			if reading.Progress > m.shared[reading.Current] {
+				m.shared[reading.Current] = reading.Progress
+			}
+			continue
+		}
+
+		delta := reading.Progress - previous
+		if delta <= 0 {
+			// Either the manager wrote a higher value into this server that has not
+			// landed yet, or this planet has added nothing since. Neither is a loss:
+			// the work was counted when it was produced.
+			continue
+		}
+
+		m.shared[reading.Current] += delta
+		m.pushed[id][reading.Current] = reading.Progress
+	}
+}
+
+// finish closes off the fleet's current technology when it is done, and reports
+// whether anything actually closed -- a technology already recorded as done, or one
+// still in progress, is not a reason to go looking for the next one.
+func (m *researchMerger) finish() bool {
+	if m.current == "" {
+		return false
+	}
+
+	if !m.done[m.current] && m.shared[m.current] < 1 {
+		return false
+	}
+
+	delete(m.shared, m.current)
+	m.current = ""
+	return true
+}
+
+// chooseCurrent picks the one technology the fleet is on.
+//
+// Real Space Age has a single research queue, so after the split somebody has to
+// hold the single answer and tell everybody else. The fleet's choice is the
+// technology with the most progress behind it, which is the one a majority of the
+// planets are already working on; ties break on the name so the choice does not
+// wander between polls.
+func (m *researchMerger) chooseCurrent(readings map[string]nodes.Research, order []string) {
+	if m.current != "" {
+		// Still being researched somewhere? Then it is still the fleet's research.
+		for _, id := range order {
+			if readings[id].Current == m.current {
+				return
+			}
+		}
+	}
+
+	best, bestProgress := "", -1.0
+
+	for _, id := range order {
+		technology := readings[id].Current
+		if technology == "" || m.done[technology] {
+			continue
+		}
+
+		progress := m.shared[technology]
+		if progress < readings[id].Progress {
+			progress = readings[id].Progress
+		}
+
+		if progress > bestProgress || (progress == bestProgress && technology < best) || best == "" {
+			best, bestProgress = technology, progress
+		}
+	}
+
+	m.current = best
+	if best != "" && m.shared[best] == 0 {
+		// A technology nobody has banked anything for yet starts at the highest
+		// single planet's progress, so the fleet does not visibly lose what one
+		// planet already had.
+		m.shared[best] = bestProgress
+	}
+}
+
+// pushResearch tells each server the shared tree and where the fleet's research
+// stands, sending only what that server is actually out of step about.
+//
+// Two things decide that, and both are about the server rather than about the fleet:
+// technologies it has not been told about, or a bar that is not the shared one. A
+// server already on the shared technology with every technology known is not written
+// to at all, which is what stops a poll that says nothing new from churning six
+// servers' logs -- and, because a receiving node marks its cache stale to take a
+// write, from emptying the very cache the manager is about to read.
+//
+// A server that falls behind is pulled back up even when the shared value has not
+// moved, which is what "a server below the shared value adopts it" has to mean in
+// practice: adopting it takes a write.
+func pushResearch(readings map[string]nodes.Research, order []string) {
+	progress := research.shared[research.current]
+	pushed := 0
+
+	for _, id := range order {
+		node, ok := registry.Get(id)
+		if !ok {
+			continue
+		}
+
+		if research.known[id] == nil {
+			research.known[id] = map[string]bool{}
+		}
+		for _, name := range readings[id].Researched {
+			research.known[id][name] = true
+		}
+
+		// Only the technologies this server has not reported itself: a full tree is
+		// tens of kilobytes of RCON traffic, and most of it is news the server
+		// already had.
+		missing := []string{}
+		for name := range research.done {
+			if !research.known[id][name] {
+				missing = append(missing, name)
+			}
+		}
+		sort.Strings(missing)
+
+		if research.current == "" && len(missing) == 0 {
+			continue
+		}
+
+		outOfStep := false
+		if research.current != "" {
+			outOfStep = readings[id].Current != research.current ||
+				math.Abs(readings[id].Progress-progress) > researchEpsilon
+		}
+
+		if !outOfStep && len(missing) == 0 {
+			continue
+		}
+
+		/* The same write is not repeated on every poll: a server that refuses one
+		 * would otherwise be written to forever, and one that took it does not need
+		 * telling again. Anything changing -- the technology, the bar, the tree --
+		 * makes it a different write and it goes. */
+		key := fmt.Sprintf("%s|%.4f|%d", research.current, progress, len(missing))
+		if research.written[id] == key {
+			continue
+		}
+		research.written[id] = key
+
+		payload := map[string]any{"researched": missing}
+		if research.current != "" {
+			payload["current"] = research.current
+			payload["progress"] = progress
+		}
+
+		if err := registry.Post(node, "/research", payload, nil, nodes.WriteTimeout); err != nil {
+			log.Printf("research: %s did not take the shared state: %v", id, err)
+			continue
+		}
+
+		// Remember what was written, so the server's next reading is measured
+		// against it and not against its own previous value.
+		if research.pushed[id] == nil {
+			research.pushed[id] = map[string]float64{}
+		}
+		if research.current != "" {
+			research.pushed[id][research.current] = progress
+		}
+
+		for _, name := range missing {
+			research.known[id][name] = true
+		}
+
+		pushed++
+	}
+
+	if pushed > 0 {
+		log.Printf("research: %d technologies shared, current=%q at %.0f%%, pushed to %d servers",
+			len(research.done), research.current, progress*100, pushed)
+	}
+}
+
+// researchView is what the interface reads.
+type researchView struct {
+	Current    string             `json:"current,omitempty"`
+	Progress   float64            `json:"progress"`
+	Researched []string           `json:"researched"`
+	Planets    map[string]float64 `json:"planets,omitempty"`
+}
+
+func (m *researchMerger) view() researchView {
+	readings := m.last
+
+	view := researchView{
+		Current:  m.current,
+		Progress: m.shared[m.current],
+		Planets:  map[string]float64{},
+	}
+
+	for name := range m.done {
+		view.Researched = append(view.Researched, name)
+	}
+	sort.Strings(view.Researched)
+
+	for id, reading := range readings {
+		if reading.Current != "" {
+			view.Planets[id] = reading.Progress
+		}
+	}
+
+	return view
+}
+
+// bundle writes every server's save into one archive, named by instance id.
+//
+// A split world is one artefact rather than six files somebody keeps in step by
+// hand, so this is the thing that can be moved, copied or restored as a unit.
+func bundle(w io.Writer) error {
+	gz := gzip.NewWriter(w)
+	defer gz.Close()
+
+	archive := tar.NewWriter(gz)
+	defer archive.Close()
+
+	for _, node := range registry.List() {
+		// Ask the game to write its save now, so the bundle is current rather than
+		// as old as the last autosave. A server that is down is skipped: bundling
+		// five of six beats refusing to bundle at all.
+		if isRunning(node.ID) {
+			if err := registry.Post(node, "/save", map[string]string{}, nil, nodes.WriteTimeout); err != nil {
+				log.Printf("bundle: %s did not take a save request: %v", node.ID, err)
+			}
+		}
+
+		save, err := newestSave(node)
+		if err != nil {
+			log.Printf("bundle: %s: %v", node.ID, err)
+			continue
+		}
+
+		response, err := registry.Stream(node, "/saves/"+save.Name, nodes.ReadTimeout)
+		if err != nil {
+			log.Printf("bundle: %s unreachable: %v", node.ID, err)
+			continue
+		}
+
+		data, err := io.ReadAll(response.Body)
+		response.Body.Close()
+		if err != nil {
+			log.Printf("bundle: reading %s failed: %v", node.ID, err)
+			continue
+		}
+
+		header := &tar.Header{
+			Name:    node.ID + ".zip",
+			Mode:    0o644,
+			Size:    int64(len(data)),
+			ModTime: time.Now(),
+		}
+		if err := archive.WriteHeader(header); err != nil {
+			return err
+		}
+		if _, err := archive.Write(data); err != nil {
+			return err
+		}
+
+		log.Printf("bundle: %s (%d bytes)", node.ID, len(data))
+	}
+
+	return nil
+}
+
+// restore unpacks an archive and puts each save back where its own server expects
+// it. An entry naming a server that is not in the topology is skipped rather than
+// guessed at.
+func restore(source io.Reader) ([]string, error) {
+	gz, err := gzip.NewReader(source)
+	if err != nil {
+		return nil, err
+	}
+	defer gz.Close()
+
+	archive := tar.NewReader(gz)
+	restored := []string{}
+
+	for {
+		header, err := archive.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return restored, err
+		}
+
+		id := strings.TrimSuffix(header.Name, ".zip")
+		node, known := registry.Get(id)
+		if !known {
+			log.Printf("restore: %s is not in the topology, skipping", header.Name)
+			continue
+		}
+
+		if err := registry.Put(node, "/saves/"+id+".zip/restore", archive, nil, nodes.WriteTimeout); err != nil {
+			log.Printf("restore: %s refused it: %v", id, err)
+			continue
+		}
+
+		log.Printf("restore: %s", id)
+		restored = append(restored, id)
+	}
+
+	return restored, nil
+}
+
+// newestSave is the save a node would load if it started now, which is the one worth
+// bundling.
+func newestSave(node nodes.Node) (nodes.FileEntry, error) {
+	var entries []nodes.FileEntry
+	if err := registry.Read(node, "/saves", &entries); err != nil {
+		return nodes.FileEntry{}, err
+	}
+
+	newest := nodes.FileEntry{}
+	for _, entry := range entries {
+		if entry.IsDir {
+			continue
+		}
+		if entry.ModTime.After(newest.ModTime) {
+			newest = entry
+		}
+	}
+
+	if newest.Name == "" {
+		return nodes.FileEntry{}, fmt.Errorf("no save on this server yet")
+	}
+	return newest, nil
+}

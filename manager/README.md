@@ -1,0 +1,163 @@
+# Factorio Server Manager
+
+### The manager for a Factorio world split across several servers.
+
+This is a fork of [OpenFactorioServerManager/factorio-server-manager](https://github.com/OpenFactorioServerManager/factorio-server-manager)
+that turns it into the manager of a **fleet**. The live dashboards, the companion mod
+they ran on and the single local game server have been removed — see the CHANGELOG.
+
+It is one of three parts:
+
+| Part | Is |
+|---|---|
+| **manager** (this) | The interface and the brain. The topology, the shared tech tree, where each player's body is, and the saves as one artefact. |
+| **node** | The API for one Factorio server, in its own container. Six of them: five planets and one for the whole of space. |
+| **server-connector-mod** | Runs inside each server, routes players between them, and reports what only Lua can see. |
+
+**The manager runs no Factorio.** It has no game binary, no saves directory and no
+RCON connection of its own, and it never talks to a game directly — every question
+about a server is answered by that server's node over HTTP. That is what keeps RCON
+in one place per server, and it is why the servers can run on different machines
+from the interface.
+
+The interface is unchanged in shape: pick a server in the sidebar and Controls,
+Saves, Mods, Console, Logs and the settings pages all become about that server.
+What is new is what can only be true of several servers at once:
+
+* **Servers** — every node at a glance with its health, version, players and tick,
+  and the buttons to start, stop, restart or move one to another Factorio build.
+* **Research** — one tech tree across the fleet. A split world gives every save its
+  own copy of the tree, so this is where they are added back together: each planet's
+  science is summed onto one shared bar and the result is pushed back to all of them,
+  which is what stops two planets working on the same technology from losing one of
+  the two contributions.
+* **Saves as one archive** — every server is asked to write its save now and all six
+  arrive as a single `.tar.gz`, named by server, so a whole world moves as one thing.
+* **Routing and the body** — the manager is the only component that knows where each
+  player's body is, so it is the one that tells every server whose body is elsewhere.
+
+## Features
+
+* Control of every server in the fleet: start, stop, restart, and a Factorio version
+  per server rather than per deployment
+* Save files per server — upload, download, delete, create, and a list that sorts by
+  name, date or size on a click of the column
+* The fleet's mod set, owned in one place because no single server knows what the
+  others run, with mod packs as named copies of it
+* The server logs and the current configuration of whichever server is selected
+* Authentication for protecting against unauthorized users
+* Two roles: `admin` has full management, `user` is read-only (console, mod list and
+  server status)
+* Sign the manager in to the Factorio mod portal with a password or a personal token,
+  so gated mods can be downloaded for the whole fleet
+* Available as a Docker container
+
+#### Manage the fleet
+![Factorio Server Manager Screenshot](screenshots/Screenshot_Controls.png)
+
+#### Manage save files
+![Factorio Server Manager Screenshot](screenshots/Screenshot_Saves.png)
+
+## Roles
+
+`admin` can do everything. `user` is read-only: the console, the mod list and the
+help page, and no page that changes a server. The API enforces it — every handler that
+changes something is wrapped in `RequireAdmin` — so hiding a control is presentation,
+not the protection.
+
+## Mod portal credentials
+
+The manager can hold one Factorio mod portal account, signed in with a password or a
+personal token. The token is what makes a gated mod download work, and it is stored
+**once for the fleet**: a mod is added to the set with the URL the portal offers, and
+every node fetches it for itself.
+
+## Configuration
+
+The manager's own settings come from flags, the environment, or `conf.json`, and the
+Docker entrypoint rewrites `conf.json` from the environment on every start so a restart
+re-applies the configured credentials.
+
+| Variable | Required | Default | Note |
+|---|---|---|---|
+| `ADMIN_USER` | yes | — | Username of the manager's own admin account |
+| `ADMIN_PASS` | yes | — | Password of that account |
+| `COOKIE_ENCRYPTION_KEY` | yes | — | Base64 key signing the session cookie; must decode to 16, 24 or 32 bytes (`openssl rand -base64 32`) |
+| `SERVERS_JSON` | yes | — | The topology: a JSON array of `{id, name, api, address, kind}` |
+| `COOKIE_SECURE` | no | `true` | Behind plain HTTP set `false`, or the browser discards the `Secure` cookie and login never sticks |
+| `POLL_SECONDS` | no | `5` | How often every node is polled |
+| `FSM_STATE_DIR` | no | `/opt/fsm-data` | Where the manager keeps its own state: its accounts, the mod set and the packs |
+
+`SERVERS_JSON` is where each server's **api** (the node's address on the stack
+network, e.g. `http://fmp_nauvis:8080`) and **address** (the one a *client* dials, e.g.
+`192.168.18.63:34200`) are stated. The address must be the **game port**: pointing a
+player at an RCON port produces a prompt that reads correctly and a client that sits at
+"connecting" until it gives up, with nothing logged anywhere.
+
+## Launching
+
+```sh
+docker compose up -d
+```
+
+or, against an existing installation:
+
+```sh
+ADMIN_USER=you ADMIN_PASS=... COOKIE_ENCRYPTION_KEY=... \
+SERVERS_JSON='[{"id":"nauvis","name":"Nauvis Server","api":"http://fmp_nauvis:8080","address":"192.168.18.63:34200","kind":"planet"}]' \
+FSM_DATA_DIR=/where/the/state/lives docker compose up -d
+```
+
+The interface answers on port 80 inside the container, which the compose publishes on
+`FSM_WEB_PORT` (7090 by default) bound to `FSM_WEB_BIND`.
+
+## Container
+
+The image is built from two stages: the SPA is compiled with webpack and served from
+`./app/`, and the Go binary is built beside it. There is no Factorio in the image and no
+glibc for one.
+
+## Deploying it
+
+This directory is one part of a single stack. The stack, and the six servers it runs
+beside this manager, are described by `compose.yaml` at the repository root, and
+`README.md` there is where the variables and the layout are written down. What follows is
+only what this part needs:
+
+```
+ADMIN_USER=admin
+ADMIN_PASS=...
+COOKIE_ENCRYPTION_KEY=...
+FMP_ROOT=/path/to/the/fleet/state
+FMP_MANAGER_BIND=192.168.18.63
+FMP_MANAGER_PORT=8090
+SERVERS_JSON=[{"id":"nauvis","name":"Nauvis Server","api":"http://fmp_nauvis:8080","address":"192.168.18.63:34200","kind":"planet"}, ...]
+```
+
+The same six ids appear in `node/`, because a node has to know which planet it is. The
+manager is the one that turns them into a topology.
+
+`FMP_WEB_BIND` and `FMP_WEB_PORT` are what the root compose publishes the interface on.
+
+## Contributing
+1. Fork it!
+2. Checkout the develop branch, only use that as a base: `git checkout develop`
+2. Create your feature branch: `git checkout -b my-new-feature`
+3. Commit your changes: `git commit -am 'Add some feature'`
+4. Add your changes a in human readable way into CHANGELOG.md
+4. Push to the branch: `git push origin my-new-feature`
+5. Submit a pull request, with `develop` as base :D
+
+## Authors
+
+* **Mitch Roote** - [roote.ca](https://roote.ca)
+* **[knoxfighter](https://github.com/knoxfighter)**
+* **[Jannaahs](https://github.com/jannaahs)**
+
+## Special Thanks
+- **[All Contributions](https://github.com/OpenFactorioServerManager/factorio-server-manager/graphs/contributors)**
+- **mickael9** for reverseengineering the factorio-save-file: https://forums.factorio.com/viewtopic.php?f=5&t=8568#
+
+## License
+
+This project is licensed under the MIT License - see the [LICENSE.md](LICENSE.md) file for details

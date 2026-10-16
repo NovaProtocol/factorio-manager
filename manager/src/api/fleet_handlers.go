@@ -1,0 +1,276 @@
+package api
+
+import (
+	"fmt"
+	"log"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/OpenFactorioServerManager/factorio-server-manager/nodes"
+	"github.com/gorilla/mux"
+)
+
+// The calls about the fleet rather than about one server.
+//
+// The board, the lifecycle buttons that act on a named server, where each player's
+// body is, the shared research, and the saves as one artefact.
+
+// ListNodesHandler is the board: what the manager knows about every server.
+func ListNodesHandler(w http.ResponseWriter, r *http.Request) {
+	boardMu.RLock()
+	defer boardMu.RUnlock()
+
+	out := make([]ServerState, 0, len(registry.List()))
+	for _, node := range registry.List() {
+		state, ok := board[node.ID]
+		if !ok {
+			state = ServerState{Node: node, Error: "not polled yet"}
+		}
+		out = append(out, state)
+	}
+
+	w.Header().Set("Content-Type", "application/json;charset=UTF-8")
+	WriteResponse(w, out)
+}
+
+// nodeFor resolves a node named in the path, and answers 404 when it is not one of
+// the servers the manager was told about.
+func nodeFor(w http.ResponseWriter, r *http.Request) (nodes.Node, bool) {
+	id := mux.Vars(r)["node"]
+
+	node, known := registry.Get(id)
+	if !known {
+		fail(w, http.StatusNotFound, "no server %q in the topology", id)
+		return nodes.Node{}, false
+	}
+
+	return node, true
+}
+
+func NodeStartHandler(w http.ResponseWriter, r *http.Request) {
+	node, ok := nodeFor(w, r)
+	if !ok {
+		return
+	}
+
+	var body struct {
+		Save    string `json:"save"`
+		Version string `json:"version"`
+	}
+	if r.Body != nil {
+		_ = decodeBody(r, &body)
+	}
+
+	payload := map[string]string{}
+	if body.Save != "" {
+		payload["save"] = body.Save
+	}
+	if body.Version != "" {
+		payload["version"] = body.Version
+	}
+
+	if err := registry.Post(node, "/start", payload, nil, nodes.LifecycleTimeout); err != nil {
+		fail(w, http.StatusConflict, "could not start %s: %s", node.ID, err)
+		return
+	}
+
+	go pushTopology()
+	WriteResponse(w, fmt.Sprintf("%s started", node.Name))
+}
+
+func NodeStopHandler(w http.ResponseWriter, r *http.Request) {
+	node, ok := nodeFor(w, r)
+	if !ok {
+		return
+	}
+
+	if err := registry.Post(node, "/stop", map[string]string{}, nil, nodes.LifecycleTimeout); err != nil {
+		fail(w, http.StatusConflict, "could not stop %s: %s", node.ID, err)
+		return
+	}
+
+	WriteResponse(w, fmt.Sprintf("%s stopped", node.Name))
+}
+
+func NodeRestartHandler(w http.ResponseWriter, r *http.Request) {
+	node, ok := nodeFor(w, r)
+	if !ok {
+		return
+	}
+
+	if err := registry.Post(node, "/restart", map[string]string{}, nil, nodes.LifecycleTimeout); err != nil {
+		fail(w, http.StatusConflict, "could not restart %s: %s", node.ID, err)
+		return
+	}
+
+	// A server that just came back has no idea who the others are until it is told.
+	go func() {
+		waitForRunning(node, 3)
+		pushTopology()
+		pushBodiesTo(node)
+	}()
+
+	WriteResponse(w, fmt.Sprintf("%s restarted", node.Name))
+}
+
+// NodeVersionHandler moves one server to another Factorio build.
+//
+// Only that server moves: the version is a node's own decision, which is the whole
+// reason a node exists rather than a baked image.
+func NodeVersionHandler(w http.ResponseWriter, r *http.Request) {
+	node, ok := nodeFor(w, r)
+	if !ok {
+		return
+	}
+
+	var body struct {
+		Version string `json:"version"`
+	}
+	if err := decodeBody(r, &body); err != nil || strings.TrimSpace(body.Version) == "" {
+		fail(w, http.StatusBadRequest, "a version is required")
+		return
+	}
+
+	var result map[string]string
+	if err := registry.Post(node, "/version", map[string]string{"version": body.Version}, &result, nodes.LifecycleTimeout); err != nil {
+		fail(w, http.StatusConflict, "could not move %s to %s: %s", node.ID, body.Version, err)
+		return
+	}
+
+	WriteResponse(w, result)
+}
+
+// waitForRunning gives a node a moment to come back before the manager tells it
+// about the world. It is a courtesy, not a requirement: the poll pushes the
+// topology the next time it sees the server running anyway.
+func waitForRunning(node nodes.Node, attempts int) {
+	for i := 0; i < attempts; i++ {
+		if health, err := registry.Health(node); err == nil && health.Running {
+			return
+		}
+		time.Sleep(time.Second)
+	}
+}
+
+// SyncHandler pushes the topology and the mod set now, rather than waiting for the
+// poll that would do it anyway.
+func SyncHandler(w http.ResponseWriter, r *http.Request) {
+	topologyMu.Lock()
+	lastTopology = ""
+	topologyMu.Unlock()
+
+	setMu.Lock()
+	lastModSignature = ""
+	setMu.Unlock()
+
+	pushTopology()
+	pushFleetMods()
+
+	pushed := 0
+	for _, node := range registry.List() {
+		if isRunning(node.ID) {
+			pushed++
+		}
+	}
+
+	WriteResponse(w, map[string]int{"pushed_to": pushed, "of": len(registry.List())})
+}
+
+func PlayersHandler(w http.ResponseWriter, r *http.Request) {
+	bodyMu.RLock()
+	defer bodyMu.RUnlock()
+
+	out := map[string]string{}
+	for name, server := range body {
+		out[name] = server
+	}
+
+	w.Header().Set("Content-Type", "application/json;charset=UTF-8")
+	WriteResponse(w, out)
+}
+
+// SetBodyHandler records where a player's body is and tells every server.
+//
+// The one fact the manager owns that no server can work out for itself: a mod runs
+// inside one save and can see nothing outside it.
+func SetBodyHandler(w http.ResponseWriter, r *http.Request) {
+	var request struct {
+		Server string `json:"server"`
+	}
+	if err := decodeBody(r, &request); err != nil {
+		fail(w, http.StatusBadRequest, "%s", err)
+		return
+	}
+
+	if request.Server != "" {
+		if _, known := registry.Get(request.Server); !known {
+			fail(w, http.StatusNotFound, "no server %q in the topology", request.Server)
+			return
+		}
+	}
+
+	name := mux.Vars(r)["name"]
+
+	bodyMu.Lock()
+	body[name] = request.Server
+	bodyMu.Unlock()
+
+	go pushBody(name)
+
+	WriteResponse(w, map[string]string{"player": name, "body": request.Server})
+}
+
+// ResearchHandler is the shared tech tree, with each planet's own bar alongside it.
+func ResearchHandler(w http.ResponseWriter, r *http.Request) {
+	research.mu.Lock()
+	defer research.mu.Unlock()
+
+	w.Header().Set("Content-Type", "application/json;charset=UTF-8")
+	WriteResponse(w, research.view())
+}
+
+// BundleHandler asks every server to write its save now and packs all of them into
+// one archive, named by instance id.
+func BundleHandler(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/gzip")
+	w.Header().Set("Content-Disposition", `attachment; filename="factorio-fleet-saves.tar.gz"`)
+
+	if err := bundle(w); err != nil {
+		// The body is already streaming, so the only honest thing left is the log.
+		log.Printf("bundle ended early: %v", err)
+	}
+}
+
+func RestoreHandler(w http.ResponseWriter, r *http.Request) {
+	restored, err := restore(r.Body)
+	if err != nil {
+		fail(w, http.StatusBadGateway, "%s", err)
+		return
+	}
+
+	WriteResponse(w, map[string]any{"restored": restored})
+}
+
+func decodeBody(r *http.Request, target any) error {
+	if r.Body == nil {
+		return nil
+	}
+	return ReadJSONBody(r, target)
+}
+
+// pushBodiesTo re-asserts every known body location on one node, which is what a
+// server needs after it restarts and forgets what it was told.
+func pushBodiesTo(node nodes.Node) {
+	bodyMu.RLock()
+	defer bodyMu.RUnlock()
+
+	for player, serverID := range body {
+		location := ""
+		if serverID != node.ID {
+			location = serverID
+		}
+
+		_ = registry.Post(node, "/body", map[string]string{"player": player, "server": location}, nil, nodes.WriteTimeout)
+	}
+}

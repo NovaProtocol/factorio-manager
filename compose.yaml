@@ -1,0 +1,227 @@
+# The whole system, one stack: the manager and the six servers it manages.
+#
+#   manager     one. The interface and the brain -- the topology, the shared research,
+#               where each player's body is, and the saves as one artefact.
+#   nauvis, vulcanus, fulgora, gleba, aquilo, space
+#               six. One Factorio server each: five planets and the whole of space.
+#               Each owns its server's process, version, files, RCON connection and
+#               health, and nothing about the others.
+#
+# The manager runs no Factorio and never opens an RCON connection. It reaches each node
+# over HTTP by container name on this stack's own network, which is the only route
+# between them.
+#
+# Both images are built here, from this repository: `./manager` and `./node`.
+#
+# What a host has to state for itself lives in the stack's environment rather than in
+# this file:
+#
+#   ADMIN_USER / ADMIN_PASS / COOKIE_ENCRYPTION_KEY   the manager's own account and the
+#                                                     key that signs its session cookie
+#   SERVERS_JSON     the topology: one entry per node, with the node's address on this
+#                    network and the address a *client* dials
+#   FMP_ROOT         where this host keeps the fleet's state: the saves, mods, config,
+#                    the shared download cache, and the manager's own state
+#   FMP_BIND         the address the game ports bind, because a Factorio client runs on
+#                    another machine and cannot reach a loopback port
+#   FMP_RCON_PASS    what every node starts its server with
+#   FMP_WEB_BIND / FMP_WEB_PORT   where the interface is published
+#
+# Version: nothing is pinned into the images. A node fetches the build named by
+# FACTORIO_VERSION, so moving a server to another build is an API call at best and a
+# redeploy at worst.
+
+x-node: &node
+  build: ./node
+  image: factorio-node:local
+  restart: unless-stopped
+  environment: &node-env
+    FACTORIO_VERSION: ${FACTORIO_VERSION:-2.1.22}
+    FACTORIO_CACHE: /cache
+    FACTORIO_DIR: /opt/factorio
+    NODE_STATE_DIR: /opt/node-state
+    RCON_PASS: ${FMP_RCON_PASS:?FMP_RCON_PASS is required}
+    AUTOSTART: "true"
+  logging:
+    options:
+      max-size: "10m"
+      max-file: "3"
+
+services:
+  # One shot: warms the shared cache so six nodes starting together do not each pull
+  # 61 MB. A node can fetch for itself, so this is an optimisation, not a requirement.
+  factorio-fetch:
+    <<: *node
+    container_name: fmp_fetch
+    restart: "no"
+    entrypoint: ["/opt/fetch.sh"]
+    volumes:
+      - ${FMP_ROOT:?FMP_ROOT is required}/cache:/cache
+
+  # The brain. The only service that knows all six servers at once.
+  manager:
+    build: ./manager
+    image: factorio-fleet-manager:local
+    container_name: fmp_manager
+    restart: unless-stopped
+
+    ports:
+      # On the LAN, not loopback: this one is meant to be opened in a browser, which
+      # cannot reach a loopback port from another machine.
+      - "${FMP_WEB_BIND:?FMP_WEB_BIND is required}:${FMP_WEB_PORT:-8090}:80"
+
+    environment:
+      # Required: the manager refuses to start if any of these is missing.
+      ADMIN_USER: ${ADMIN_USER:?ADMIN_USER is required}
+      ADMIN_PASS: ${ADMIN_PASS:?ADMIN_PASS is required}
+      COOKIE_ENCRYPTION_KEY: ${COOKIE_ENCRYPTION_KEY:?COOKIE_ENCRYPTION_KEY is required}
+      SERVERS_JSON: ${SERVERS_JSON:?SERVERS_JSON is required}
+      # COOKIE_SECURE=false is what makes login stick over plain HTTP.
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      POLL_SECONDS: ${POLL_SECONDS:-5}
+
+    volumes:
+      - ${FMP_ROOT:?FMP_ROOT is required}/manager:/opt/fsm-data
+
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:80/ >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+    depends_on:
+      factorio-fetch:
+        condition: service_completed_successfully
+
+  nauvis:
+    <<: *node
+    container_name: fmp_nauvis
+    depends_on:
+      factorio-fetch:
+        condition: service_completed_successfully
+    environment:
+      <<: *node-env
+      INSTANCE: nauvis
+      SERVER_NAME: "Nauvis Server"
+      GAME_PORT: "34200"
+      RCON_PORT: "27100"
+    ports:
+      - "${FMP_BIND:?FMP_BIND is required}:34200:34200/udp"
+    volumes:
+      - ${FMP_ROOT:?FMP_ROOT is required}/cache:/cache
+      - ${FMP_ROOT:?FMP_ROOT is required}/nauvis/saves:/opt/factorio/saves
+      - ${FMP_ROOT:?FMP_ROOT is required}/nauvis/config:/opt/factorio/config
+      - ${FMP_ROOT:?FMP_ROOT is required}/nauvis/mods:/opt/factorio/mods
+      - ${FMP_ROOT:?FMP_ROOT is required}/nauvis/state:/opt/node-state
+      - ${FMP_ROOT:?FMP_ROOT is required}/nauvis/server-adminlist.json:/opt/factorio/server-adminlist.json
+
+  vulcanus:
+    <<: *node
+    container_name: fmp_vulcanus
+    depends_on:
+      factorio-fetch:
+        condition: service_completed_successfully
+    environment:
+      <<: *node-env
+      INSTANCE: vulcanus
+      SERVER_NAME: "Vulcanus Server"
+      GAME_PORT: "34201"
+      RCON_PORT: "27101"
+    ports:
+      - "${FMP_BIND:?FMP_BIND is required}:34201:34201/udp"
+    volumes:
+      - ${FMP_ROOT:?FMP_ROOT is required}/cache:/cache
+      - ${FMP_ROOT:?FMP_ROOT is required}/vulcanus/saves:/opt/factorio/saves
+      - ${FMP_ROOT:?FMP_ROOT is required}/vulcanus/config:/opt/factorio/config
+      - ${FMP_ROOT:?FMP_ROOT is required}/vulcanus/mods:/opt/factorio/mods
+      - ${FMP_ROOT:?FMP_ROOT is required}/vulcanus/state:/opt/node-state
+      - ${FMP_ROOT:?FMP_ROOT is required}/vulcanus/server-adminlist.json:/opt/factorio/server-adminlist.json
+
+  fulgora:
+    <<: *node
+    container_name: fmp_fulgora
+    depends_on:
+      factorio-fetch:
+        condition: service_completed_successfully
+    environment:
+      <<: *node-env
+      INSTANCE: fulgora
+      SERVER_NAME: "Fulgora Server"
+      GAME_PORT: "34202"
+      RCON_PORT: "27102"
+    ports:
+      - "${FMP_BIND:?FMP_BIND is required}:34202:34202/udp"
+    volumes:
+      - ${FMP_ROOT:?FMP_ROOT is required}/cache:/cache
+      - ${FMP_ROOT:?FMP_ROOT is required}/fulgora/saves:/opt/factorio/saves
+      - ${FMP_ROOT:?FMP_ROOT is required}/fulgora/config:/opt/factorio/config
+      - ${FMP_ROOT:?FMP_ROOT is required}/fulgora/mods:/opt/factorio/mods
+      - ${FMP_ROOT:?FMP_ROOT is required}/fulgora/state:/opt/node-state
+      - ${FMP_ROOT:?FMP_ROOT is required}/fulgora/server-adminlist.json:/opt/factorio/server-adminlist.json
+
+  gleba:
+    <<: *node
+    container_name: fmp_gleba
+    depends_on:
+      factorio-fetch:
+        condition: service_completed_successfully
+    environment:
+      <<: *node-env
+      INSTANCE: gleba
+      SERVER_NAME: "Gleba Server"
+      GAME_PORT: "34203"
+      RCON_PORT: "27103"
+    ports:
+      - "${FMP_BIND:?FMP_BIND is required}:34203:34203/udp"
+    volumes:
+      - ${FMP_ROOT:?FMP_ROOT is required}/cache:/cache
+      - ${FMP_ROOT:?FMP_ROOT is required}/gleba/saves:/opt/factorio/saves
+      - ${FMP_ROOT:?FMP_ROOT is required}/gleba/config:/opt/factorio/config
+      - ${FMP_ROOT:?FMP_ROOT is required}/gleba/mods:/opt/factorio/mods
+      - ${FMP_ROOT:?FMP_ROOT is required}/gleba/state:/opt/node-state
+      - ${FMP_ROOT:?FMP_ROOT is required}/gleba/server-adminlist.json:/opt/factorio/server-adminlist.json
+
+  aquilo:
+    <<: *node
+    container_name: fmp_aquilo
+    depends_on:
+      factorio-fetch:
+        condition: service_completed_successfully
+    environment:
+      <<: *node-env
+      INSTANCE: aquilo
+      SERVER_NAME: "Aquilo Server"
+      GAME_PORT: "34204"
+      RCON_PORT: "27104"
+    ports:
+      - "${FMP_BIND:?FMP_BIND is required}:34204:34204/udp"
+    volumes:
+      - ${FMP_ROOT:?FMP_ROOT is required}/cache:/cache
+      - ${FMP_ROOT:?FMP_ROOT is required}/aquilo/saves:/opt/factorio/saves
+      - ${FMP_ROOT:?FMP_ROOT is required}/aquilo/config:/opt/factorio/config
+      - ${FMP_ROOT:?FMP_ROOT is required}/aquilo/mods:/opt/factorio/mods
+      - ${FMP_ROOT:?FMP_ROOT is required}/aquilo/state:/opt/node-state
+      - ${FMP_ROOT:?FMP_ROOT is required}/aquilo/server-adminlist.json:/opt/factorio/server-adminlist.json
+
+  space:
+    <<: *node
+    container_name: fmp_space
+    depends_on:
+      factorio-fetch:
+        condition: service_completed_successfully
+    environment:
+      <<: *node-env
+      INSTANCE: space
+      SERVER_NAME: "Space Platforms Server"
+      GAME_PORT: "34205"
+      RCON_PORT: "27105"
+    ports:
+      - "${FMP_BIND:?FMP_BIND is required}:34205:34205/udp"
+    volumes:
+      - ${FMP_ROOT:?FMP_ROOT is required}/cache:/cache
+      - ${FMP_ROOT:?FMP_ROOT is required}/space/saves:/opt/factorio/saves
+      - ${FMP_ROOT:?FMP_ROOT is required}/space/config:/opt/factorio/config
+      - ${FMP_ROOT:?FMP_ROOT is required}/space/mods:/opt/factorio/mods
+      - ${FMP_ROOT:?FMP_ROOT is required}/space/state:/opt/node-state
+      - ${FMP_ROOT:?FMP_ROOT is required}/space/server-adminlist.json:/opt/factorio/server-adminlist.json

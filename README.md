@@ -1,0 +1,85 @@
+# FactorioMultiServer
+
+Running Space Age as **six dedicated servers** — one per planet, one for the whole of
+space — instead of one, with a single interface in front of them.
+
+A player's body lives on one planet. Joining that planet's server puts them in it;
+joining any other puts them into the game's own remote view, so they can look, chart and
+place ghosts but not touch anything. Opening remote view onto another planet and clicking
+it moves them there, because that is the picker the game already has.
+
+## The three parts
+
+| Directory | Is |
+|---|---|
+| `manager/` | The interface and the brain. The topology, the shared tech tree, where each player's body is, and the saves as one artefact. One of it. |
+| `node/` | The API for one Factorio server: its process, version, files, RCON connection and health. Six of them. |
+| `../server-connector-mod/` | Runs inside each server, routes players between them, and reports what only Lua can see. Its own repository, distributed as a release. |
+
+**The manager runs no Factorio.** It has no game binary, no saves directory and no RCON
+connection of its own, and it never talks to a game directly — every question about a
+server is answered by that server's node over HTTP. That is what keeps RCON in one place
+per server, and it is why the six can be restarted, upgraded or moved independently.
+
+The mod is not a directory here: it is a release the manager installs, fetched from
+`NovaProtocol/server-connector-mod`. A manager with no mod set of its own seeds one with
+the connector mod's pinned build, so a first start works with nothing configured.
+
+## What it does that one server cannot
+
+* **Servers** — every node at a glance, with the buttons to start, stop, restart or move
+  one to another Factorio build.
+* **Research** — one tech tree across the fleet. A split world gives every save its own
+  copy of the tree, so this is where they are added back together: each planet's science
+  is summed onto one shared bar and the result is pushed back to all of them.
+* **Saves as one archive** — every server is asked to write its save now, and all six
+  arrive as a single `.tar.gz` named by server, so a whole world moves as one thing.
+* **Routing and the body** — the manager is the only component that knows where each
+  player's body is, so it is the one that tells every server whose body is elsewhere.
+
+## Deploying it
+
+This repository is a **git stack** in Dockhand: it clones it, builds both images on the
+host and runs `compose.yaml`, which is the whole system — the manager plus the six nodes.
+They reach each other over HTTP by container name on the stack's own network, which is the
+only route between them.
+
+The values a host has to state for itself live in the stack's environment, not in
+`compose.yaml`:
+
+| Variable | Required | Note |
+|---|---|---|
+| `ADMIN_USER` | yes | The manager's own admin account |
+| `ADMIN_PASS` | yes | Its password |
+| `COOKIE_ENCRYPTION_KEY` | yes | Base64 signing key; must decode to 16, 24 or 32 bytes (`openssl rand -base64 32`) |
+| `SERVERS_JSON` | yes | The topology: a JSON array of `{id, name, api, address, kind}` |
+| `FMP_ROOT` | yes | Where the fleet's state lives: saves, mods, config, the shared download cache, and the manager's own state |
+| `FMP_BIND` | yes | The address the game ports bind — the one a Factorio client dials |
+| `FMP_RCON_PASS` | yes | What every node starts its server with |
+| `FMP_WEB_BIND` | yes | The address the interface is published on |
+| `FMP_WEB_PORT` | no | `8090` |
+| `FACTORIO_VERSION` | no | `2.1.22` |
+| `COOKIE_SECURE` | no | `false` is what makes login stick over plain HTTP |
+| `POLL_SECONDS` | no | `5` |
+
+`SERVERS_JSON` names each node twice on purpose: **api** is where the manager reaches it
+on this stack's network (`http://fmp_nauvis:8080`), and **address** is what a *client*
+dials (`192.168.18.63:34200`). The address must be the **game port**: pointing a player
+at an RCON port produces a prompt that reads correctly and a client that sits at
+"connecting" until it gives up, with nothing logged anywhere.
+
+## Layout
+
+```
+compose.yaml        the whole stack: manager + six nodes
+manager/            the manager (see manager/README.md)
+node/               the node (see node/README.md)
+```
+
+Each part keeps its own README, and its own Dockerfile, beside its source.
+
+## License
+
+See `manager/LICENSE.md` for the manager, which is a fork of
+[OpenFactorioServerManager/factorio-server-manager](https://github.com/OpenFactorioServerManager/factorio-server-manager),
+and `node/README.md` for the node.
