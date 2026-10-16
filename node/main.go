@@ -326,6 +326,28 @@ func registerProcess(mux *http.ServeMux, node *Node, cfg Config) {
 		writeJSON(w, http.StatusOK, map[string]string{"created": body.Name})
 	})
 
+	// Pausing is the fleet's, not the game's: it is how the manager holds five servers
+	// still when the sixth stops answering, so nothing runs on without it.
+	mux.HandleFunc("POST /pause", func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Paused bool `json:"paused"`
+		}
+		if err := decode(r, &body); err != nil {
+			errorJSON(w, http.StatusBadRequest, err)
+			return
+		}
+
+		value, err := node.submit("pause", time.Minute, func() (any, error) {
+			out, err := node.modCall("set_paused", body.Paused)
+			return map[string]any{"output": out, "paused": body.Paused}, err
+		})
+		if err != nil {
+			errorJSON(w, http.StatusBadGateway, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, value)
+	})
+
 	mux.HandleFunc("GET /log/tail", func(w http.ResponseWriter, r *http.Request) {
 		lines, err := node.logTail(envInt("LOG_TAIL_LINES", 500))
 		if err != nil {

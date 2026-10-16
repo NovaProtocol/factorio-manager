@@ -195,18 +195,21 @@ func (n *Node) fetch(version string) (string, error) {
 // environment can never drift apart.
 func (n *Node) writeSettings() error {
 	settings := map[string]any{
-		"name":                           n.name,
-		"description":                    "managed by the fleet manager",
-		"tags":                           []string{},
-		"max_players":                    20,
-		"visibility":                     map[string]any{"public": false, "lan": true},
-		"username":                       "",
-		"password":                       "",
-		"token":                          "",
-		"game_password":                  "",
-		"require_user_verification":      false,
-		"allow_commands":                 "true",
-		"autosave_interval":              15,
+		"name":                      n.name,
+		"description":               "managed by the fleet manager",
+		"tags":                      []string{},
+		"max_players":               20,
+		"visibility":                map[string]any{"public": false, "lan": true},
+		"username":                  "",
+		"password":                  "",
+		"token":                     "",
+		"game_password":             "",
+		"require_user_verification": false,
+		"allow_commands":            "true",
+		// Autosave off. The fleet is saved on command, all six together, so an autosave
+		// arriving on one server in the middle of that is a save of a world that is not
+		// the fleet's world yet.
+		"autosave_interval":              0,
 		"autosave_slots":                 3,
 		"afk_autokick_interval":          0,
 		"auto_pause":                     false,

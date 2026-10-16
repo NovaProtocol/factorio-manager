@@ -1,0 +1,534 @@
+package api
+
+import (
+	"archive/zip"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/OpenFactorioServerManager/factorio-server-manager/nodes"
+)
+
+// The fleet as one thing.
+//
+// The split world is one world: a save is six files and a set of facts about them, the
+// controls act on all six at once, and the settings are one copy. Nothing here is about a
+// single server, which is why none of it takes a server id.
+
+// FleetSave is one saved world: the six saves and the facts that make them a fleet.
+type FleetSave struct {
+	Name      string    `json:"name"`
+	Size      int64     `json:"size"`
+	CreatedAt time.Time `json:"created_at"`
+	Servers   []string  `json:"servers,omitempty"`
+}
+
+// fleetFacts travels inside the archive. A save is not only six zip files: the manager's
+// own knowledge -- where each player's body was -- is part of the world, and without it a
+// player loads as a stranger on a planet that is not theirs.
+type fleetFacts struct {
+	CreatedAt time.Time         `json:"created_at"`
+	Topology  []nodes.Node      `json:"topology"`
+	Bodies    map[string]string `json:"bodies"`
+	Mods      []FleetMod        `json:"mods"`
+	Versions  map[string]string `json:"versions"`
+}
+
+func fleetSavesDir() string {
+	dir := filepath.Join(statePath("saves"))
+	_ = os.MkdirAll(dir, 0o755)
+	return dir
+}
+
+// fleetAction runs one call against every server that is there, and reports what each
+// said. A server that does not answer is recorded rather than aborting the rest: the
+// fleet's own state is then "partly done", which is what the board is for.
+func fleetAction(path string, payload any, timeout time.Duration, onlyRunning bool) map[string]string {
+	out := map[string]string{}
+
+	for _, node := range registry.List() {
+		if onlyRunning && !isRunning(node.ID) {
+			out[node.ID] = "not running"
+			continue
+		}
+		if !isReachable(node.ID) {
+			out[node.ID] = "unreachable"
+			continue
+		}
+
+		if err := registry.Post(node, path, payload, nil, timeout); err != nil {
+			out[node.ID] = err.Error()
+			continue
+		}
+		out[node.ID] = "ok"
+	}
+
+	return out
+}
+
+// FleetStartHandler brings the whole world up.
+func FleetStartHandler(w http.ResponseWriter, r *http.Request) {
+	results := fleetAction("/start", map[string]string{}, nodes.LifecycleTimeout, false)
+
+	go func() {
+		waitForRunning(registry.List()[0], 5)
+		pushTopology()
+		pushFleetMods()
+	}()
+
+	WriteResponse(w, results)
+}
+
+// FleetStopHandler saves and stops every server.
+//
+// Save-and-stop rather than stop: five servers stopping while the sixth has not saved is
+// the split world's version of losing a session's work.
+func FleetStopHandler(w http.ResponseWriter, r *http.Request) {
+	WriteResponse(w, fleetAction("/stop", map[string]string{}, nodes.LifecycleTimeout, true))
+}
+
+// FleetKillHandler stops every server *without* saving.
+//
+// It exists because the alternative is worse: saving five planets while the sixth is
+// missing is a world that has moved on without one of its parts, and no rollback undoes
+// that. Losing the ticks since the last save is a very long rollback, which is the lesser
+// thing.
+func FleetKillHandler(w http.ResponseWriter, r *http.Request) {
+	WriteResponse(w, fleetAction("/kill", map[string]string{}, nodes.WriteTimeout, true))
+}
+
+func FleetPauseHandler(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Paused bool `json:"paused"`
+	}
+	if err := decodeBody(r, &body); err != nil {
+		fail(w, http.StatusBadRequest, "%s", err)
+		return
+	}
+
+	WriteResponse(w, fleetAction("/pause", map[string]bool{"paused": body.Paused}, nodes.WriteTimeout, true))
+}
+
+// TakeFleetSaveHandler saves every server and writes the six saves into one archive.
+//
+// The servers are asked to write their save first, one after another, so what is in the
+// archive is the world as it is now rather than as it was at each server's last autosave.
+func TakeFleetSaveHandler(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Name string `json:"name"`
+	}
+	_ = decodeBody(r, &body)
+
+	name := strings.TrimSpace(body.Name)
+	if name == "" {
+		name = time.Now().UTC().Format("2006-01-02_150405")
+	}
+	name = strings.TrimSuffix(filepath.Base(name), ".zip")
+
+	if err := takeFleetSave(name); err != nil {
+		fail(w, http.StatusBadGateway, "%s", err)
+		return
+	}
+
+	WriteResponse(w, map[string]string{"saved": name})
+}
+
+func takeFleetSave(name string) error {
+	servers := registry.List()
+
+	// Every server writes its save before anything is copied, so the archive is one
+	// moment of the world rather than six moments an interval apart.
+	saved := map[string]bool{}
+	for _, node := range servers {
+		if !isRunning(node.ID) {
+			continue
+		}
+		if err := registry.Post(node, "/save", map[string]string{}, nil, nodes.WriteTimeout); err != nil {
+			log.Printf("fleet save: %s did not write its save: %v", node.ID, err)
+			continue
+		}
+		saved[node.ID] = true
+	}
+
+	path := filepath.Join(fleetSavesDir(), name+".zip")
+	file, err := os.Create(path)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+
+	archive := zip.NewWriter(file)
+	facts := fleetFacts{
+		CreatedAt: time.Now().UTC(),
+		Topology:  servers,
+		Bodies:    bodySnapshot(),
+		Mods:      loadModSet().Mods,
+		Versions:  map[string]string{},
+	}
+
+	for _, node := range servers {
+		entry, err := newestSave(node)
+		if err != nil {
+			log.Printf("fleet save: %s has no save to take: %v", node.ID, err)
+			continue
+		}
+
+		response, err := registry.Stream(node, "/saves/"+entry.Name, nodes.WriteTimeout)
+		if err != nil {
+			log.Printf("fleet save: %s unreachable: %v", node.ID, err)
+			continue
+		}
+
+		header := &zip.FileHeader{Name: node.ID + ".zip", Method: zip.Deflate, Modified: time.Now()}
+		writer, err := archive.CreateHeader(header)
+		if err != nil {
+			response.Body.Close()
+			return err
+		}
+
+		written, err := io.Copy(writer, response.Body)
+		response.Body.Close()
+		if err != nil {
+			return err
+		}
+
+		if health, err := registry.Health(node); err == nil {
+			facts.Versions[node.ID] = health.Version
+		}
+		log.Printf("fleet save: %s (%d bytes, save %s, wrote its own: %v)", node.ID, written, entry.Name, saved[node.ID])
+	}
+
+	entry, err := archive.Create("fleet.json")
+	if err != nil {
+		archive.Close()
+		return err
+	}
+	encoded, err := json.MarshalIndent(facts, "", "  ")
+	if err != nil {
+		archive.Close()
+		return err
+	}
+	if _, err := entry.Write(encoded); err != nil {
+		archive.Close()
+		return err
+	}
+
+	if err := archive.Close(); err != nil {
+		return err
+	}
+
+	log.Printf("fleet save: wrote %s", path)
+	return nil
+}
+
+func bodySnapshot() map[string]string {
+	bodyMu.RLock()
+	defer bodyMu.RUnlock()
+
+	out := map[string]string{}
+	for player, server := range body {
+		out[player] = server
+	}
+	return out
+}
+
+// FleetSavesHandler lists the saves this fleet has.
+func FleetSavesHandler(w http.ResponseWriter, r *http.Request) {
+	entries, err := os.ReadDir(fleetSavesDir())
+	if err != nil {
+		WriteResponse(w, []FleetSave{})
+		return
+	}
+
+	out := []FleetSave{}
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".zip") {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil {
+			continue
+		}
+		out = append(out, FleetSave{
+			Name:      strings.TrimSuffix(entry.Name(), ".zip"),
+			Size:      info.Size(),
+			CreatedAt: info.ModTime().UTC(),
+		})
+	}
+
+	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.After(out[j].CreatedAt) })
+	WriteResponse(w, out)
+}
+
+func FleetSaveDownloadHandler(w http.ResponseWriter, r *http.Request) {
+	name := strings.TrimSuffix(filepath.Base(muxVar(r, "save")), ".zip")
+	path := filepath.Join(fleetSavesDir(), name+".zip")
+
+	if _, err := os.Stat(path); err != nil {
+		fail(w, http.StatusNotFound, "no save called %q", name)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/zip")
+	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", name+".zip"))
+	http.ServeFile(w, r, path)
+}
+
+func FleetSaveDeleteHandler(w http.ResponseWriter, r *http.Request) {
+	name := strings.TrimSuffix(filepath.Base(muxVar(r, "save")), ".zip")
+	if err := os.Remove(filepath.Join(fleetSavesDir(), name+".zip")); err != nil {
+		fail(w, http.StatusNotFound, "%s", err)
+		return
+	}
+	WriteResponse(w, map[string]string{"removed": name})
+}
+
+// LoadFleetSaveHandler puts a saved world back on every server and starts it.
+//
+// A restore is the whole world, so each save goes back to the server that owns it and the
+// facts inside the archive -- where each body was -- go back to the manager, which is the
+// only thing that knows them.
+func LoadFleetSaveHandler(w http.ResponseWriter, r *http.Request) {
+	name := strings.TrimSuffix(filepath.Base(muxVar(r, "save")), ".zip")
+	path := filepath.Join(fleetSavesDir(), name+".zip")
+
+	archive, err := zip.OpenReader(path)
+	if err != nil {
+		fail(w, http.StatusNotFound, "no save called %q: %s", name, err)
+		return
+	}
+	defer archive.Close()
+
+	restored := []string{}
+
+	for _, entry := range archive.File {
+		if entry.Name == "fleet.json" {
+			continue
+		}
+
+		id := strings.TrimSuffix(filepath.Base(entry.Name), ".zip")
+		node, known := registry.Get(id)
+		if !known {
+			log.Printf("load: %s is not in the topology, skipping", entry.Name)
+			continue
+		}
+
+		save, err := entry.Open()
+		if err != nil {
+			log.Printf("load: %s unreadable: %v", id, err)
+			continue
+		}
+
+		err = registry.Put(node, "/saves/"+id+".zip/restore", save, nil, nodes.WriteTimeout)
+		save.Close()
+		if err != nil {
+			log.Printf("load: %s refused its save: %v", id, err)
+			continue
+		}
+
+		restored = append(restored, id)
+		log.Printf("load: %s", id)
+	}
+
+	// The bodies come back from the archive, because the manager is what knows them and
+	// they are not in any of the saves.
+	facts := readFleetFacts(archive.File)
+	if facts != nil {
+		bodyMu.Lock()
+		body = map[string]string{}
+		for player, server := range facts.Bodies {
+			body[player] = server
+		}
+		bodyMu.Unlock()
+	}
+
+	// Started here rather than left to the caller: a world that has been restored but not
+	// started is a world nobody can join.
+	started := fleetAction("/start", map[string]string{}, nodes.LifecycleTimeout, false)
+
+	WriteResponse(w, map[string]any{"restored": restored, "started": started, "bodies": len(body)})
+}
+
+func readFleetFacts(entries []*zip.File) *fleetFacts {
+	for _, entry := range entries {
+		if entry.Name != "fleet.json" {
+			continue
+		}
+
+		reader, err := entry.Open()
+		if err != nil {
+			return nil
+		}
+		defer reader.Close()
+
+		raw, err := io.ReadAll(reader)
+		if err != nil {
+			return nil
+		}
+
+		var facts fleetFacts
+		if err := json.Unmarshal(raw, &facts); err != nil {
+			log.Printf("load: the archive's fleet.json is unreadable: %v", err)
+			return nil
+		}
+		return &facts
+	}
+
+	return nil
+}
+
+// FleetCommandHandler runs one console line on every server.
+//
+// The fleet is one world, so its console is one console: "save and stop the world" is not
+// six separate decisions.
+func FleetCommandHandler(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Command string `json:"command"`
+	}
+	if err := decodeBody(r, &body); err != nil || strings.TrimSpace(body.Command) == "" {
+		fail(w, http.StatusBadRequest, "a command is required")
+		return
+	}
+
+	out := map[string]string{}
+	for _, node := range registry.List() {
+		if !isRunning(node.ID) {
+			continue
+		}
+
+		var answer map[string]string
+		if err := registry.Post(node, "/command", map[string]string{"command": body.Command}, &answer, nodes.WriteTimeout); err != nil {
+			out[node.ID] = err.Error()
+			continue
+		}
+		out[node.ID] = answer["output"]
+	}
+
+	WriteResponse(w, out)
+}
+
+// FleetSettingsHandler reads and writes the settings the whole fleet shares.
+//
+// One copy, read from whichever server answers and written to all of them: a fleet whose
+// servers disagree about whether to pause when empty, or about which mod settings are in
+// force, is not one world.
+func FleetSettingsHandler(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		for _, node := range registry.List() {
+			if !isRunning(node.ID) {
+				continue
+			}
+			response, err := registry.Stream(node, "/settings", nodes.ReadTimeout)
+			if err != nil {
+				continue
+			}
+			defer response.Body.Close()
+
+			w.Header().Set("Content-Type", "application/json;charset=UTF-8")
+			if _, err := io.Copy(w, response.Body); err != nil {
+				log.Printf("fleet settings: streaming from %s failed: %v", node.ID, err)
+			}
+			return
+		}
+		fail(w, http.StatusBadGateway, "no server is running to read the settings from")
+
+	case http.MethodPut:
+		raw, err := io.ReadAll(io.LimitReader(r.Body, 4<<20))
+		if err != nil {
+			fail(w, http.StatusBadRequest, "%s", err)
+			return
+		}
+
+		out := map[string]string{}
+		for _, node := range registry.List() {
+			if !isReachable(node.ID) {
+				out[node.ID] = "unreachable"
+				continue
+			}
+			if err := registry.Put(node, "/settings", strings.NewReader(string(raw)), nil, nodes.WriteTimeout); err != nil {
+				out[node.ID] = err.Error()
+				continue
+			}
+			out[node.ID] = "ok"
+		}
+		WriteResponse(w, out)
+
+	default:
+		fail(w, http.StatusMethodNotAllowed, "GET or PUT")
+	}
+}
+
+// FleetGameSettingsHandler is the same for the game's own settings file.
+func FleetGameSettingsHandler(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		for _, node := range registry.List() {
+			if !isRunning(node.ID) {
+				continue
+			}
+			response, err := registry.Stream(node, "/game-settings", nodes.ReadTimeout)
+			if err != nil {
+				continue
+			}
+			defer response.Body.Close()
+
+			w.Header().Set("Content-Type", "application/octet-stream")
+			if _, err := io.Copy(w, response.Body); err != nil {
+				log.Printf("fleet game settings: streaming from %s failed: %v", node.ID, err)
+			}
+			return
+		}
+		fail(w, http.StatusBadGateway, "no server is running to read the settings from")
+
+	case http.MethodPut:
+		raw, err := io.ReadAll(io.LimitReader(r.Body, 4<<20))
+		if err != nil {
+			fail(w, http.StatusBadRequest, "%s", err)
+			return
+		}
+
+		out := map[string]string{}
+		for _, node := range registry.List() {
+			if !isReachable(node.ID) {
+				out[node.ID] = "unreachable"
+				continue
+			}
+			if err := registry.Put(node, "/game-settings", strings.NewReader(string(raw)), nil, nodes.WriteTimeout); err != nil {
+				out[node.ID] = err.Error()
+				continue
+			}
+			out[node.ID] = "ok"
+		}
+		WriteResponse(w, out)
+
+	default:
+		fail(w, http.StatusMethodNotAllowed, "GET or PUT")
+	}
+}
+
+// FleetLogsHandler is one tail per server, which is what the grid of panels reads.
+func FleetLogsHandler(w http.ResponseWriter, r *http.Request) {
+	out := map[string][]string{}
+
+	for _, node := range registry.List() {
+		var lines []string
+		if err := registry.Read(node, "/log/tail", &lines); err != nil {
+			out[node.ID] = []string{fmt.Sprintf("(no log: %s)", err)}
+			continue
+		}
+		if len(lines) > 60 {
+			lines = lines[len(lines)-60:]
+		}
+		out[node.ID] = lines
+	}
+
+	WriteResponse(w, out)
+}
