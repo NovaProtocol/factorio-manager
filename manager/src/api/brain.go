@@ -46,7 +46,7 @@ type ServerState struct {
 	nodes.Node
 	Reachable    bool           `json:"reachable"`
 	Destinations int            `json:"destinations,omitempty"`
-	DesiredMods  int            `json:"desired_mods,omitempty"`
+	ReportedMods []nodes.Mod    `json:"reported_mods,omitempty"`
 	Running      bool           `json:"running"`
 	Version      string         `json:"version,omitempty"`
 	Identified   bool           `json:"identified"`
@@ -100,7 +100,7 @@ func runPoll() {
 
 		state.Reachable = true
 		state.Running = health.Running
-		state.DesiredMods = len(health.DesiredMods)
+		state.ReportedMods = health.DesiredMods
 		state.Version = health.Version
 		state.Identified = health.Identified
 		state.UptimeSec = health.UptimeSec

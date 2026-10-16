@@ -194,9 +194,10 @@ func pushFleetMods() {
 			continue
 		}
 
-		// What the node says it was told decides this too: a node with a new state
-		// directory holds no set at all, and a record of what was sent would say otherwise.
-		if modSeen[node.ID] == signature && reportedMods(node.ID) == len(enabled) {
+		// What the node says it holds decides this too, versions included. A count alone
+		// would call a node running an older build of the same mod up to date, which is how
+		// one server ends up a release behind the rest of the fleet.
+		if modSeen[node.ID] == signature && reportedModSetMatches(node.ID, enabled) {
 			continue
 		}
 
@@ -218,11 +219,31 @@ func pushFleetMods() {
 	_ = pushed
 }
 
-// reportedMods is how many mods the last poll saw a node holding.
-func reportedMods(id string) int {
+// reportedModSetMatches is whether a node's last report says it holds exactly this set.
+func reportedModSetMatches(id string, enabled []nodes.Mod) bool {
 	boardMu.RLock()
 	defer boardMu.RUnlock()
-	return board[id].DesiredMods
+
+	state, known := board[id]
+	if !known || !state.Reachable {
+		return false
+	}
+
+	reported := map[string]string{}
+	for _, mod := range state.ReportedMods {
+		reported[mod.Name] = mod.Version
+	}
+	if len(reported) != len(enabled) {
+		return false
+	}
+
+	for _, mod := range enabled {
+		if reported[mod.Name] != mod.Version {
+			return false
+		}
+	}
+
+	return true
 }
 
 // fetchInstalled reads one node's installed mods.
