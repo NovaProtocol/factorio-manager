@@ -1,8 +1,9 @@
 import client from "../client";
 
+// One tail per server, which is what the grid of panels reads.
 export default {
-    tail: async () => {
-        const response = await client.get('/api/log/tail');
+    all: async () => {
+        const response = await client.get('/api/fleet/logs');
         return response.data;
     },
 }
