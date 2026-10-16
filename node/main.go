@@ -587,7 +587,11 @@ func registerSaves(mux *http.ServeMux, node *Node) {
 
 	// A restore is the world, not one more file: it supersedes the others so a newer
 	// autosave left beside it cannot win on the next start.
-	mux.HandleFunc("POST /saves/{save}/restore", func(w http.ResponseWriter, r *http.Request) {
+	// PUT, because it is the save named in the path being put there. It was POST and the
+	// manager sends PUT, so every restore was answered with a 405 and no save was ever put
+	// back: the load looked like it worked because the fleet started, on the world it
+	// already had.
+	mux.HandleFunc("PUT /saves/{save}/restore", func(w http.ResponseWriter, r *http.Request) {
 		if err := node.replaceSave(r.PathValue("save"), r.Body); err != nil {
 			errorJSON(w, http.StatusConflict, err)
 			return
