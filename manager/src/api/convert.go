@@ -183,14 +183,23 @@ func convertOnOne(node nodes.Node, name string, save []byte) ([]byte, []string, 
 		keep["surfaces"] = []string{node.ID}
 	}
 
+	// The mod answers with JSON inside the node's own reply, so it is a string to decode
+	// twice: once out of the envelope, once as what the mod said.
+	var envelope struct {
+		Output string `json:"output"`
+	}
+	if err := registry.Post(node, "/call", map[string]any{
+		"fn": "strip_surfaces", "args": []any{keep},
+	}, &envelope, nodes.LifecycleTimeout); err != nil {
+		return nil, nil, fmt.Errorf("could not strip the surfaces: %w", err)
+	}
+
 	var stripped struct {
 		Removed  []string `json:"removed"`
 		Surfaces []string `json:"surfaces"`
 	}
-	if err := registry.Post(node, "/call", map[string]any{
-		"fn": "strip_surfaces", "args": []any{keep},
-	}, &stripped, nodes.LifecycleTimeout); err != nil {
-		return nil, nil, fmt.Errorf("could not strip the surfaces: %w", err)
+	if err := json.Unmarshal([]byte(envelope.Output), &stripped); err != nil {
+		log.Printf("convert: %s answered %q, which is not readable: %v", node.ID, envelope.Output, err)
 	}
 
 	if err := registry.Post(node, "/save", map[string]string{}, nil, nodes.WriteTimeout); err != nil {
