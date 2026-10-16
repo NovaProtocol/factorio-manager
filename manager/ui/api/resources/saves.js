@@ -1,36 +1,31 @@
 import client from "../client";
 import uploadFiles from "../upload";
 
+// A save is one archive: every server's save and the facts that make them a fleet.
+//
+// Converting is the upload path: one world goes in and comes back as the fleet's version of
+// it, cut down to one surface per server.
 export default {
-    list: async (latest) => {
-        const response = await client.get('/api/saves/list', {
-            params: {
-                latest
-            }
-        });
+    list: async () => {
+        const response = await client.get('/api/fleet/saves');
         return response.data;
     },
-    delete: async (save) => {
-        const response = await client.post(`/api/saves/rm/${save.name}`);
+    take: async name => {
+        const response = await client.post('/api/fleet/saves/take', {name});
         return response.data;
     },
-    create: async (name) => {
-        const response = await client.post(`/api/saves/create/${name}`);
+    load: async name => {
+        const response = await client.post(`/api/fleet/saves/${encodeURIComponent(name)}/load`);
+        return response.data;
+    },
+    remove: async name => {
+        const response = await client.delete(`/api/fleet/saves/${encodeURIComponent(name)}`);
         return response.data;
     },
     upload: async (files, onProgress) => uploadFiles(files, {
-        url: '/api/saves/upload',
+        url: '/api/fleet/saves/convert',
         field: 'savefile',
         onProgress
     }),
-    mods: async save => {
-        const response = await client.post("/api/saves/mods", {
-            saveFile: save
-        });
-        return response.data;
-    },
-    info: async save => {
-        const response = await client.get(`/api/saves/info/${encodeURIComponent(save)}`);
-        return response.data;
-    }
+    downloadURL: name => `/api/fleet/saves/${encodeURIComponent(name)}/download`
 }

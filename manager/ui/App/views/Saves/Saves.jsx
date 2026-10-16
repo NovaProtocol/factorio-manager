@@ -1,8 +1,6 @@
-import {getSelectedNode} from "../../../api/node";
 import React, {useEffect, useMemo, useState} from "react";
 import savesResource from "../../../api/resources/saves";
 import Panel from "../../components/Panel";
-import CreateSaveForm from "./components/CreateSaveForm";
 import UploadSaveForm from "./components/UploadSaveForm";
 import {FontAwesomeIcon} from "@fortawesome/react-fontawesome";
 import {faDownload, faSort, faSortDown, faSortUp, faTrashAlt} from "@fortawesome/free-solid-svg-icons";
@@ -26,21 +24,13 @@ const SortHeader = ({column, sort, onSort, children}) => {
 const Saves = ({serverStatus}) => {
 
     const [saves, setSaves] = useState([]);
-    const [saveInfo, setSaveInfo] = useState({});
     const [sort, setSort] = useState({column: null, ascending: true});
-
-    const loadSaveInfo = (name) => {
-        savesResource.info(name)
-            .then(info => setSaveInfo(current => ({...current, [name]: info})))
-            .catch(() => setSaveInfo(current => ({...current, [name]: null})));
-    };
 
     const updateList = () => {
         savesResource.list()
             .then(res => {
                 if (res) {
                     setSaves(res);
-                    res.forEach(save => loadSaveInfo(save.name));
                 }
             })
 
@@ -71,8 +61,8 @@ const Saves = ({serverStatus}) => {
             if (sort.column === 'size') {
                 return save.size ?? 0;
             }
-            if (sort.column === 'last_mod') {
-                return new Date(save.last_mod ?? 0).getTime();
+            if (sort.column === 'created_at') {
+                return new Date(save.created_at ?? 0).getTime();
             }
             return String(save.name ?? '');
         };
@@ -92,47 +82,27 @@ const Saves = ({serverStatus}) => {
         }
     }
 
-    // What the save header itself says. The header's mod list is a snapshot from
-    // creation time and drifts from what the world runs, so no mod count is shown
-    // here; the build and level are stable facts about the file.
-    const headerFacts = save => {
-        const info = saveInfo[save.name];
-
-        if (info === undefined) {
-            return <span className="text-gray-light">reading header ...</span>;
-        }
-        if (info === null) {
-            return <span className="text-gray-light">header unreadable</span>;
-        }
-
-        return (
-            <>
-                <span className="mr-3">level {info.name}</span>
-                <span className="mr-3">build {info.loaded_from_build}</span>
-                <span>difficulty {info.difficulty}</span>
-            </>
-        );
-    };
-
     return (
         <>
             <div className="lg:flex mb-6">
                 <Panel
-                    title="Create Save"
-                    className="lg:w-1/2 lg:mr-3 mb-6 lg:mb-0"
+                    title="Convert save"
+                    className="w-full"
                     content={
-                        serverStatus.running
-                            ? <p className="text-red-light pt-4 pb-24">
-                                Create a new Save is only possible if the Factorio server is
-                                not running.
+                        <>
+                            <p className="mb-4">
+                                One world in, the fleet's version out. The save is placed on
+                                every server in turn, cut down to the surface that server
+                                keeps -- its planet, or the space server's platforms -- saved,
+                                stopped and taken back, and the six come out as
+                                <span className="text-dirty-white"> &lt;name&gt;_converted.zip</span>.
+                                One server at a time on purpose: each one loads the whole
+                                world to cut it down, and six at once is six copies of it in
+                                memory.
                             </p>
-                            : <CreateSaveForm onSuccess={updateList}/>
+                            <UploadSaveForm onSuccess={updateList}/>
+                        </>
                     }
-                />
-                <Panel
-                    title="Upload Save"
-                    className="lg:w-1/2 lg:ml-3"
-                    content={<UploadSaveForm onSuccess={updateList}/>}
                 />
             </div>
 
@@ -145,34 +115,22 @@ const Saves = ({serverStatus}) => {
                             <thead>
                             <tr className="text-left py-1">
                                 <SortHeader column="name" sort={sort} onSort={clickSort}>Name</SortHeader>
-                                <th className="pr-4">
-                                    Factorio Version
-                                    {/* no sorting here: the version comes from a
-                                        header read that arrives after the list, so
-                                        rows would reorder under the cursor */}
-                                </th>
-                                <SortHeader column="last_mod" sort={sort} onSort={clickSort}>Last Modified At</SortHeader>
+                                <SortHeader column="created_at" sort={sort} onSort={clickSort}>Taken</SortHeader>
                                 <SortHeader column="size" sort={sort} onSort={clickSort}>Size</SortHeader>
                                 <th>Actions</th>
                             </tr>
                             </thead>
                             <tbody>
                             {sortedSaves.map(save => {
-                                const info = saveInfo[save.name];
-
                                 return (
                                     <tr className="py-2 md:py-1" key={save.name}>
                                         <td className="pr-4">
                                             <div>{save.name}</div>
-                                            <div className="text-sm text-gray-light">{headerFacts(save)}</div>
                                         </td>
-                                        <td className="pr-4">
-                                            {info ? info.factorio_version : <span className="text-gray-light">-</span>}
-                                        </td>
-                                        <td className="pr-4">{(new Date(save.last_mod)).toLocaleString()}</td>
+                                        <td className="pr-4">{(new Date(save.created_at || save.last_mod)).toLocaleString()}</td>
                                         <td className="pr-4">{parseFloat(save.size / 1024 / 1024).toFixed(3)} MB</td>
                                         <td>
-                                            <a href={`/api/n/${getSelectedNode()}/saves/dl/${save.name}`} className="mr-2">
+                                            <a href={savesResource.downloadURL(save.name)} className="mr-2">
                                                 <FontAwesomeIcon
                                                     className="text-gray-light cursor-pointer hover:text-orange"
                                                     icon={faDownload}/>
