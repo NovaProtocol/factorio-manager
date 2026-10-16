@@ -311,6 +311,30 @@ func LoadFleetSaveHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	defer archive.Close()
 
+	// Whatever is running is stopped first, and stopped *without* saving: a server holds
+	// its world in memory and writes it back when it stops, so a saving stop would put the
+	// world being replaced straight back over the one being loaded.
+	fleetOperation()
+	for _, node := range registry.List() {
+		if health, err := registry.Health(node); err != nil || !health.Running {
+			continue
+		}
+		if err := registry.Post(node, "/kill", map[string]string{}, nil, nodes.WriteTimeout); err != nil {
+			log.Printf("load: %s would not stop: %v", node.ID, err)
+		}
+	}
+
+	// And waited for, because a file being written while the game is still shutting down
+	// is a file that gets written over.
+	for _, node := range registry.List() {
+		for i := 0; i < 30; i++ {
+			if health, err := registry.Health(node); err != nil || !health.Running {
+				break
+			}
+			time.Sleep(time.Second)
+		}
+	}
+
 	restored := []string{}
 
 	for _, entry := range archive.File {
