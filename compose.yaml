@@ -37,6 +37,10 @@ x-node: &node
   restart: unless-stopped
   environment: &node-env
     FACTORIO_VERSION: ${FACTORIO_VERSION:-2.1.22}
+    # One seed for the whole fleet. Every server's world is generated from it, so a save
+    # moved from one server to another matches the world it came from instead of
+    # generating its own.
+    MAP_SEED: ${MAP_SEED:-123456789}
     FACTORIO_CACHE: /cache
     FACTORIO_DIR: /opt/factorio
     NODE_STATE_DIR: /opt/node-state

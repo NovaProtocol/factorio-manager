@@ -40,6 +40,7 @@ type Config struct {
 	PollEvery   time.Duration
 	LogRingSize int
 	Autostart   bool
+	MapSeed     string
 }
 
 func env(key, fallback string) string {
@@ -67,6 +68,7 @@ func loadConfig() Config {
 		CacheDir:    env("FACTORIO_CACHE", "/cache"),
 		StateDir:    env("NODE_STATE_DIR", "/opt/node-state"),
 		Version:     env("FACTORIO_VERSION", "stable"),
+		MapSeed:     os.Getenv("MAP_SEED"),
 		APIAddr:     env("API_ADDR", "0.0.0.0:8080"),
 		PollEvery:   time.Duration(envInt("POLL_SECONDS", 3)) * time.Second,
 		LogRingSize: envInt("LOG_RING_LINES", 2000),
