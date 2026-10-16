@@ -142,12 +142,23 @@ func main() {
 
 	if cfg.Autostart {
 		go func() {
-			_, err := node.submit("autostart", 10*time.Minute, func() (any, error) {
-				return nil, node.start(cfg.Version, "")
-			})
-			if err != nil {
-				log.Printf("[%s] autostart failed: %v", cfg.Instance, err)
+			// Retried rather than tried once. A node whose first start fails -- a mod set
+			// that has not arrived yet, a build still being fetched -- otherwise sits
+			// stopped for good, and the fleet with it.
+			for attempt := 1; attempt <= 20; attempt++ {
+				_, err := node.submit(fmt.Sprintf("autostart %d", attempt), 10*time.Minute, func() (any, error) {
+					return nil, node.start(cfg.Version, "")
+				})
+
+				if node.processRunning() {
+					return
+				}
+
+				log.Printf("[%s] autostart attempt %d did not take: %v", cfg.Instance, attempt, err)
+				time.Sleep(20 * time.Second)
 			}
+
+			log.Printf("[%s] gave up starting after 20 attempts", cfg.Instance)
 		}()
 	}
 

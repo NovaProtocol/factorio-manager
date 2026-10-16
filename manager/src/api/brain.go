@@ -297,6 +297,13 @@ func isRunning(id string) bool {
 	return board[id].Reachable && board[id].Running
 }
 
+// isReachable is a node that is there, whether or not its game is up.
+func isReachable(id string) bool {
+	boardMu.RLock()
+	defer boardMu.RUnlock()
+	return board[id].Reachable
+}
+
 // The shared tech tree.
 //
 // One tree in Space Age, one copy per save after the split, so without this each
