@@ -19,7 +19,7 @@ const Login = ({handleLogin}) => {
             const loginAttempt = await user.login(data)
             if (loginAttempt?.username) {
                 await handleLogin(loginAttempt);
-                navigate(location?.state?.from || '/');
+                navigate(whereYouWere());
             }
         } catch (e) {
             console.log(e);
@@ -28,13 +28,22 @@ const Login = ({handleLogin}) => {
         }
     };
 
+    // Back where you were: the path is read from where the redirect put it, and a login
+    // that was the whole point of the visit -- opening the manager at /login -- goes to
+    // the world.
+    const whereYouWere = () => {
+        const remembered = window.sessionStorage.getItem("where-you-were");
+        window.sessionStorage.removeItem("where-you-were");
+        return remembered && remembered !== '/login' ? remembered : '/';
+    };
+
     // on mount check if user is authenticated
     useEffect(() => {
         (async () => {
             const status = await user.status();
             if (status?.username) {
                 await handleLogin(status);
-                navigate(location?.state?.from || '/');
+                navigate(whereYouWere());
             }
         })();
     }, [])

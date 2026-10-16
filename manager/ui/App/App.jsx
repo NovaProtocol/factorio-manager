@@ -25,7 +25,11 @@ import socket from "../api/socket";
 // arrives (it ticks every 5 seconds).
 const ProtectedRoute = ({isAuthenticated}) => {
     if (!isAuthenticated) {
-        return <Navigate to="/login" state={{from: window.location.pathname}}/>;
+        // Where you were is kept somewhere that survives the round trip through the login
+        // page. Router state does not: the page is loaded fresh, and a redirect with state
+        // arrives with nothing on it.
+        window.sessionStorage.setItem("where-you-were", window.location.pathname + window.location.search);
+        return <Navigate to="/login" replace/>;
     }
     return <Outlet/>;
 }
