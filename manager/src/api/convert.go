@@ -34,6 +34,7 @@ type convertResult struct {
 
 // ConvertSaveHandler takes an uploaded save and writes the fleet's version of it.
 func ConvertSaveHandler(w http.ResponseWriter, r *http.Request) {
+	fleetOperation()
 	name, save, err := readUploadedSave(r)
 	if err != nil {
 		fail(w, http.StatusBadRequest, "%s", err)
@@ -176,6 +177,15 @@ func convertOnOne(node nodes.Node, name string, save []byte) ([]byte, []string, 
 		return nil, nil, nil, fmt.Errorf("the server never came up on the save")
 	}
 
+	// Every planet this fleet knows about, before anything is taken away. A save may have
+	// been made before a planet existed -- or by a player who never went there -- and a
+	// server without its own surface is the thing this whole conversion exists to avoid.
+	if err := registry.Post(node, "/call", map[string]any{
+		"fn": "create_surfaces", "args": []any{},
+	}, nil, nodes.LifecycleTimeout); err != nil {
+		log.Printf("convert: %s could not create the surfaces, carrying on: %v", node.ID, err)
+	}
+
 	if err := registry.Post(node, "/pause", map[string]bool{"paused": true}, nil, nodes.WriteTimeout); err != nil {
 		log.Printf("convert: %s did not pause, carrying on: %v", node.ID, err)
 	}
@@ -198,7 +208,7 @@ func convertOnOne(node nodes.Node, name string, save []byte) ([]byte, []string, 
 	}
 
 	var stripped struct {
-		Removed  []string       `json:"removed"`
+		Removed  string         `json:"removed"`
 		Emptied  map[string]int `json:"emptied"`
 		Surfaces []string       `json:"surfaces"`
 	}

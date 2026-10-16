@@ -139,6 +139,10 @@ func runPoll() {
 	board = states
 	boardMu.Unlock()
 
+	// The same pass that fills the board decides what the fleet does about a server that
+	// is missing from it.
+	watchdog(states)
+
 	pushTopology()
 	mergeResearch(states)
 
