@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"sync"
 	"time"
 )
@@ -52,6 +53,9 @@ type Node struct {
 
 	desired     []Mod
 	desiredPath string
+
+	// The seed every world this fleet makes is generated from.
+	mapSeed string
 }
 
 func NewNode(cfg Config) *Node {
@@ -71,6 +75,7 @@ func NewNode(cfg Config) *Node {
 		game:        &rconConn{host: "127.0.0.1", port: cfg.RCONPort, pass: cfg.RCONPass},
 		log:         newLogRing(cfg.LogRingSize),
 		desiredPath: filepath.Join(cfg.StateDir, "desired-mods.json"),
+		mapSeed:     cfg.MapSeed,
 	}
 }
 
@@ -474,13 +479,65 @@ func (n *Node) createSave(name string) error {
 		return err
 	}
 
+	args := []string{}
+	if settings, err := n.writeMapGenSettings(); err != nil {
+		log.Printf("[%s] no map generator settings: %v", n.instance, err)
+	} else if settings != "" {
+		args = append(args, "--map-gen-settings", settings)
+	}
+
 	target := filepath.Join(n.dir, "saves", filepath.Base(name))
-	create := exec.Command(n.binary(), "--create", target)
+	args = append(args, "--create", target)
+
+	create := exec.Command(n.binary(), args...)
 	create.Dir = n.dir
 	if out, err := create.CombinedOutput(); err != nil {
 		return fmt.Errorf("creating %s: %w: %s", name, err, out)
 	}
 	return nil
+}
+
+// writeMapGenSettings puts a map generator settings file in place carrying this fleet's
+// seed, so every server's world is generated from the same one.
+//
+// The game ships an example with every field it expects, so that is copied and only the
+// seed is changed: writing a short file of our own would rely on the rest defaulting,
+// which is not something the loader promises.
+func (n *Node) writeMapGenSettings() (string, error) {
+	if n.mapSeed == "" {
+		return "", nil
+	}
+
+	seed, err := strconv.ParseUint(n.mapSeed, 10, 32)
+	if err != nil {
+		return "", fmt.Errorf("MAP_SEED must be a whole number: %w", err)
+	}
+
+	raw, err := os.ReadFile(filepath.Join(n.dir, "data", "map-gen-settings.example.json"))
+	if err != nil {
+		return "", err
+	}
+
+	var settings map[string]any
+	if err := json.Unmarshal(raw, &settings); err != nil {
+		return "", err
+	}
+	settings["seed"] = seed
+
+	encoded, err := json.MarshalIndent(settings, "", "  ")
+	if err != nil {
+		return "", err
+	}
+
+	path := filepath.Join(n.dir, "config", "map-gen-settings.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return "", err
+	}
+	if err := os.WriteFile(path, encoded, 0o644); err != nil {
+		return "", err
+	}
+
+	return path, nil
 }
 
 // replaceSave writes a save in over the newest one, removing the others.
