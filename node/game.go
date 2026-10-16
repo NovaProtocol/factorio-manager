@@ -66,6 +66,7 @@ type Event struct {
 	Player  string `json:"player,omitempty"`
 	Surface string `json:"surface,omitempty"`
 	Body    string `json:"body,omitempty"`
+	Tech    string `json:"tech,omitempty"`
 	Tick    uint64 `json:"tick,omitempty"`
 }
 
