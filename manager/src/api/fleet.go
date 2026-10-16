@@ -81,6 +81,7 @@ func FleetStartHandler(w http.ResponseWriter, r *http.Request) {
 		waitForRunning(registry.List()[0], 5)
 		pushTopology()
 		pushFleetMods()
+		normaliseSettings()
 	}()
 
 	WriteResponse(w, results)
@@ -447,6 +448,10 @@ func FleetSettingsHandler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
+		// The edit becomes the fleet's copy as well as being written out, so a server that
+		// is down during the edit is brought into line when it comes back.
+		canonical.Server = raw
+
 		out := map[string]string{}
 		for _, node := range registry.List() {
 			if !isReachable(node.ID) {
@@ -494,6 +499,8 @@ func FleetGameSettingsHandler(w http.ResponseWriter, r *http.Request) {
 			fail(w, http.StatusBadRequest, "%s", err)
 			return
 		}
+
+		canonical.Game = raw
 
 		out := map[string]string{}
 		for _, node := range registry.List() {

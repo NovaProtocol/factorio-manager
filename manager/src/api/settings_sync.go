@@ -1,0 +1,126 @@
+package api
+
+import (
+	"io"
+	"log"
+	"net/http"
+	"strings"
+
+	"github.com/OpenFactorioServerManager/factorio-server-manager/nodes"
+)
+
+// One copy of the settings for the whole fleet.
+//
+// A fleet whose servers disagree about whether to pause when nobody is connected, or about
+// which mod settings are in force, is not one world. So the manager keeps a copy of each
+// setting and puts it on every server when the fleet starts -- the servers are brought into
+// line with it rather than the manager reading one and hoping the rest match.
+
+type canonicalSettings struct {
+	Server []byte // server-settings.json, as bytes rather than as a struct: it is handed
+	// straight back to the nodes, and every field of it, known or not, is the fleet's.
+	Game []byte // mod-settings.dat, the game's own file
+}
+
+// canonical is read from whichever server answers first and kept for the fleet to be
+// brought into line with. A server being used as the source the first time is deliberate:
+// on a fleet that is already in step, any of them is the fleet's settings.
+var canonical = &canonicalSettings{}
+
+// normaliseSettings puts the fleet's copy of both settings files on every server.
+func normaliseSettings() {
+	fleet := registry.List()
+
+	// Nothing held yet, so take the first server that answers as the fleet's copy.
+	if len(canonical.Server) == 0 || len(canonical.Game) == 0 {
+		for _, node := range fleet {
+			if !isRunning(node.ID) {
+				continue
+			}
+			if err := readCanonical(node); err != nil {
+				log.Printf("settings: could not read them from %s: %v", node.ID, err)
+				continue
+			}
+			log.Printf("settings: took the fleet's copy from %s", node.ID)
+			break
+		}
+	}
+
+	if len(canonical.Server) == 0 && len(canonical.Game) == 0 {
+		log.Print("settings: nothing to compare the fleet against yet")
+		return
+	}
+
+	for _, node := range fleet {
+		if !isReachable(node.ID) {
+			continue
+		}
+
+		if len(canonical.Server) > 0 {
+			if err := put(node, "/settings", canonical.Server); err != nil {
+				log.Printf("settings: %s refused server-settings.json: %v", node.ID, err)
+			}
+		}
+		if len(canonical.Game) > 0 {
+			if err := put(node, "/game-settings", canonical.Game); err != nil {
+				log.Printf("settings: %s refused mod-settings.dat: %v", node.ID, err)
+			}
+		}
+	}
+
+	log.Printf("settings: put the fleet's copy on every server")
+}
+
+func readCanonical(node nodes.Node) error {
+	server, err := readAll(node, "/settings")
+	if err != nil {
+		return err
+	}
+
+	game, err := readAll(node, "/game-settings")
+	if err != nil {
+		return err
+	}
+
+	canonical.Server = server
+	canonical.Game = game
+	return nil
+}
+
+func readAll(node nodes.Node, path string) ([]byte, error) {
+	response, err := registry.Stream(node, path, nodes.ReadTimeout)
+	if err != nil {
+		return nil, err
+	}
+	defer response.Body.Close()
+
+	return io.ReadAll(io.LimitReader(response.Body, 4<<20))
+}
+
+func put(node nodes.Node, path string, body []byte) error {
+	return registry.Put(node, path, strings.NewReader(string(body)), nil, nodes.WriteTimeout)
+}
+
+// FleetSettingsDefaultsHandler serves the defaults the settings page offers, taken from
+// whichever server is running rather than from a file in the manager's image.
+func FleetSettingsDefaultsHandler(w http.ResponseWriter, r *http.Request) {
+	for _, node := range registry.List() {
+		if !isRunning(node.ID) {
+			continue
+		}
+
+		response, err := registry.Stream(node, "/settings/defaults", nodes.ReadTimeout)
+		if err != nil {
+			continue
+		}
+		defer response.Body.Close()
+
+		w.Header().Set("Content-Type", "application/json;charset=UTF-8")
+		if _, err := io.Copy(w, response.Body); err != nil {
+			log.Printf("settings defaults: streaming from %s failed: %v", node.ID, err)
+		}
+		return
+	}
+
+	fail(w, http.StatusBadGateway, "no server is running to read the defaults from")
+}
