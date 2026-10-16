@@ -44,16 +44,18 @@ var (
 // is its own health plus the state it last cached.
 type ServerState struct {
 	nodes.Node
-	Reachable  bool           `json:"reachable"`
-	Running    bool           `json:"running"`
-	Version    string         `json:"version,omitempty"`
-	Identified bool           `json:"identified"`
-	UptimeSec  int            `json:"uptime_seconds"`
-	Players    []nodes.Player `json:"players,omitempty"`
-	Tick       *uint64        `json:"tick,omitempty"`
-	UPS        *float64       `json:"ups,omitempty"`
-	CacheAge   int            `json:"cache_age_seconds"`
-	Error      string         `json:"error,omitempty"`
+	Reachable    bool           `json:"reachable"`
+	Destinations int            `json:"destinations,omitempty"`
+	DesiredMods  int            `json:"desired_mods,omitempty"`
+	Running      bool           `json:"running"`
+	Version      string         `json:"version,omitempty"`
+	Identified   bool           `json:"identified"`
+	UptimeSec    int            `json:"uptime_seconds"`
+	Players      []nodes.Player `json:"players,omitempty"`
+	Tick         *uint64        `json:"tick,omitempty"`
+	UPS          *float64       `json:"ups,omitempty"`
+	CacheAge     int            `json:"cache_age_seconds"`
+	Error        string         `json:"error,omitempty"`
 }
 
 // SetRegistry wires the manager to the servers it manages. main calls it before
@@ -98,6 +100,7 @@ func runPoll() {
 
 		state.Reachable = true
 		state.Running = health.Running
+		state.DesiredMods = len(health.DesiredMods)
 		state.Version = health.Version
 		state.Identified = health.Identified
 		state.UptimeSec = health.UptimeSec
@@ -109,6 +112,7 @@ func runPoll() {
 				state.Error = err.Error()
 			} else {
 				if cached.Telemetry != nil {
+					state.Destinations = cached.Telemetry.Destinations
 					state.Players = cached.Telemetry.Players
 					tick := cached.Telemetry.Tick
 					state.Tick = &tick
@@ -216,6 +220,13 @@ func topologySignature() string {
 // Only when it changed: re-sending the same table on every poll fills six servers'
 // logs with identical commands, and Lua shuffles the key order so they do not even
 // look identical on the way past.
+// reportedDestinations is how many other servers the last poll saw a node's mod holding.
+func reportedDestinations(id string) int {
+	boardMu.RLock()
+	defer boardMu.RUnlock()
+	return board[id].Destinations
+}
+
 func pushTopology() {
 	topology := registry.Topology()
 	signature := topologySignature()
@@ -234,7 +245,12 @@ func pushTopology() {
 		fresh := running && !wasUp[node.ID]
 		wasUp[node.ID] = running
 
-		if !running || (!fresh && topologySeen[node.ID] == signature) {
+		// What the node says it holds decides this, not what the manager remembers
+		// sending it. A world created a moment ago knows none of the others, and catching
+		// that between two polls is not something a poll can promise.
+		expected := len(registry.List()) - 1
+		if !running || (!fresh && topologySeen[node.ID] == signature &&
+			reportedDestinations(node.ID) == expected) {
 			continue
 		}
 
