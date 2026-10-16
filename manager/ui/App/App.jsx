@@ -17,7 +17,6 @@ import GameSettings from "./views/GameSettings";
 import Console from "./views/Console";
 import Help from "./views/Help";
 import Credentials from "./views/Credentials";
-import Servers from "./views/Servers";
 import Research from "./views/Research";
 import socket from "../api/socket";
 
@@ -52,8 +51,8 @@ const App = () => {
         const list = await fleetResource.list();
         setFleet(list);
 
-        // First run, and any run whose remembered server has been renamed out of the
-        // topology: pick one rather than leaving every page without a server.
+        // The few calls that still name a machine name this one. Nobody chooses it: the
+        // interface is about the fleet, and a server is only somewhere to send a file.
         const remembered = getSelectedNode();
         if (!list.some(server => server.id === remembered) && list.length) {
             setSelectedNode(list[0].id);
@@ -85,14 +84,12 @@ const App = () => {
         }
     }, []);
 
-    const handleSelect = useCallback(id => {
-        setSelectedNode(id);
-        setSelected(id);
-    }, []);
-
-    // Every page that asks for a server's status is really asking about the server
-    // the sidebar chose, so it is decided once here and passed down.
-    const serverStatus = fleet.find(server => server.id === selected) || null;
+    // A page that asks about "the server" is asking about the world's state, which is all
+    // six of them: any one disagreeing means the world is not running.
+    const serverStatus = {
+        running: fleet.length > 0 && fleet.every(server => server.running),
+        selected: fleet.find(server => server.id === selected) || null
+    };
 
     return (
         <BrowserRouter>
@@ -101,23 +98,12 @@ const App = () => {
 
                 {/* route with only `element` will cause the proper children to be place in `<Outlet/>` */}
                 <Route element={<ProtectedRoute isAuthenticated={isAuthenticated}/>}>
-                    {/* Keyed on the server, so choosing another one remounts the pages
-                        below and they load its data rather than keeping the old. */}
                     <Route element={<Layout
-                        key={selected}
                         handleLogout={handleLogout}
                         currentUser={currentUser}
                         fleet={fleet}
-                        selected={selected}
-                        onSelect={handleSelect}
                     />}>
-                        <Route index element={<Navigate to="/servers" replace/>}/>
-                        <Route path="servers" element={<Servers
-                            fleet={fleet}
-                            selected={selected}
-                            onSelect={handleSelect}
-                            isAdmin={currentUser?.role === 'admin'}
-                        />}/>
+                        <Route index element={<Navigate to="/controls" replace/>}/>
                         <Route path="research" element={<Research/>}/>
 
                         {/* Read-only for the `user` role: mods, console, help */}
@@ -127,7 +113,10 @@ const App = () => {
 
                         {/* Admin only */}
                         <Route element={<AdminRoute currentUser={currentUser}/>}>
-                            <Route path="controls" element={<Controls serverStatus={serverStatus}/>}/>
+                            <Route path="controls" element={<Controls
+                                board={fleet}
+                                isAdmin={currentUser?.role === 'admin'}
+                            />}/>
                             <Route path="saves" element={<Saves serverStatus={serverStatus}/>}/>
                             <Route path="server-settings" element={<ServerSettings serverStatus={serverStatus}/>}/>
                             <Route path="game-settings" element={<GameSettings serverStatus={serverStatus}/>}/>

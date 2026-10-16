@@ -1,7 +1,6 @@
 import React, {useState} from "react";
 import {NavLink, Outlet} from "react-router-dom";
 import Button from "./Button";
-import NodePicker from "./NodePicker";
 import {FontAwesomeIcon} from "@fortawesome/react-fontawesome";
 import {faBars} from "@fortawesome/free-solid-svg-icons";
 import {Flash} from "./Flash";
@@ -25,7 +24,7 @@ const Link = ({children, to, last, onNavigate}) => {
         >{children}</NavLink>)
 }
 
-const Layout = ({handleLogout, currentUser, fleet, selected, onSelect}) => {
+const Layout = ({handleLogout, currentUser, fleet}) => {
 
     const [isNavCollapsed, setIsNavCollapsed] = useState(true);
 
@@ -50,11 +49,9 @@ const Layout = ({handleLogout, currentUser, fleet, selected, onSelect}) => {
                     </div>
                 </div>
                 <div className={isNavCollapsed ? "hidden md:block" : "block"}>
-                    <NodePicker fleet={fleet} selected={selected} onSelect={onSelect}/>
                     <div className="py-4 px-2 accentuated">
                         <h1 className="text-dirty-white text-lg mb-2 mx-4">The fleet</h1>
                         <div className="text-white text-center rounded-sm bg-black shadow-inner mx-4 p-1">
-                            <Link onNavigate={collapseNav} to="/servers">Servers</Link>
                             <Link onNavigate={collapseNav} to="/research" last={true}>Research</Link>
                         </div>
                     </div>

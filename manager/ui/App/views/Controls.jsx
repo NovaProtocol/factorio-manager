@@ -1,142 +1,121 @@
-import React, {useEffect, useState} from "react";
+import React, {useState} from "react";
 import Panel from "../components/Panel";
 import Button from "../components/Button";
-import server from "../../api/resources/server";
-import savesResource from "../../api/resources/saves";
-import {useForm} from "react-hook-form";
-import Select from "../components/Select";
-import Input from "../components/Input";
-import Error from "../components/Error";
+import ConfirmDialog from "../components/ConfirmDialog";
+import fleet from "../../api/resources/fleet";
 
-const Controls = ({serverStatus}) => {
+// The world's controls.
+//
+// The fleet is one world, so a control is about all of it: saving and stopping the world is
+// six servers stopping together, and killing it is six servers dropping what they have.
+const Controls = ({board, isAdmin}) => {
+    const [busy, setBusy] = useState("");
+    const [confirm, setConfirm] = useState(null);
+    const [result, setResult] = useState(null);
 
-    const factorioVersion = serverStatus.fac_version ? serverStatus.fac_version : 'Unknown';
-    const [saves, setSaves] = useState([]);
-    const [isDisabled, setIsDisabled] = useState(true);
-    const [isStopping, setIsStopping] = useState(false);
-    const [isStarting, setIsStarting] = useState(false);
-    const [isKilling, setIsKilling] = useState(false);
+    const running = (board || []).filter(server => server.running).length;
+    const total = (board || []).length;
+    const paused = (board || []).some(server => server.paused);
 
-    const { handleSubmit, reset, register, formState: {errors} } = useForm();
-
-    const startServer = async (data) => {
-        setIsStarting(true);
-        await server.start(data.ip, parseInt(data.port), data.save);
-    }
-
-    const stopServer = async () => {
-        setIsStopping(true);
-        await server.stop();
-    }
-
-    const killServer = async () => {
-        setIsKilling(true);
-        await server.kill();
-    }
-
-    useEffect(() => {
-        savesResource.list(true)
-            .then(res => {
-                setSaves(res);
-                if (res.length > 0) {
-                    setIsDisabled(undefined);
-                }
-                reset();
-            });
-    }, [])
+    const act = async (label, action) => {
+        setBusy(label);
+        try {
+            setResult({label, servers: await action()});
+        } finally {
+            setBusy("");
+        }
+    };
 
     return (
-        <form onSubmit={handleSubmit(startServer)}>
-        <Panel
-            title="Server Status"
-            content={
-                <div className="lg:flex">
-                    { serverStatus.running
-                        ? <>
-                            <div className="lg:w-1/5 mb-2">
-                                <div className="font-bold">Status</div>
-                                <div>{serverStatus.running ? 'Running' : 'Stopped'}</div>
+        <>
+            <Panel
+                className="mb-6"
+                title="The world"
+                content={
+                    <>
+                        <p className="mb-4">
+                            {running} of {total} servers running{paused ? ", paused" : ""}.
+                            Everything here acts on all of them.
+                        </p>
+
+                        {isAdmin &&
+                            <div className="flex flex-wrap gap-3">
+                                <Button isLoading={busy === "start"} onClick={() => act("start", () => fleet.start())}>
+                                    Start
+                                </Button>
+                                <Button isLoading={busy === "stop"} onClick={() => act("stop", () => fleet.stop())}>
+                                    Save and stop
+                                </Button>
+                                <Button isLoading={busy === "pause"}
+                                        onClick={() => act("pause", () => fleet.pause(!paused))}>
+                                    {paused ? "Resume" : "Pause"}
+                                </Button>
+                                <Button type="danger" onClick={() => setConfirm(true)}>
+                                    Kill without saving
+                                </Button>
                             </div>
-                            <div className="lg:w-1/5 mb-2">
-                                <div className="font-bold">IP</div>
-                                <div>{serverStatus.bindip}</div>
+                        }
+
+                        {result &&
+                            <div className="mt-4 text-sm">
+                                <div className="text-gray-light">{result.label}:</div>
+                                {Object.entries(result.servers || {}).map(([server, answer]) => (
+                                    <div key={server}>
+                                        <span className="text-gray-light">{server}: </span>{answer}
+                                    </div>
+                                ))}
                             </div>
-                            <div className="lg:w-1/5 mb-2">
-                                <div className="font-bold">Port</div>
-                                <div>{serverStatus.port}</div>
-                            </div>
-                            <div className="lg:w-1/5 mb-2">
-                                <div className="font-bold">Factorio Version</div>
-                                <div>{factorioVersion}</div>
-                            </div>
-                            <div className="lg:w-1/5 mb-2">
-                                <div className="font-bold">Save</div>
-                                <div>{serverStatus.savefile}</div>
-                            </div>
-                        </>
-                        : <>
-                            <div className="lg:w-1/5 mb-2">
-                                <div className="font-bold">Status</div>
-                                <div>{serverStatus.running ? 'Running' : 'Stopped'}</div>
-                            </div>
-                            <div className="lg:w-1/5 mb-2 mr-0 lg:mr-4">
-                                <div className="font-bold">IP</div>
-                                <Input
-                                    defaultValue={"0.0.0.0"}
-                                    disabled={isDisabled}
-                                    register={register('ip',{required: true, pattern: /^(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.){3}(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)$/})}
-                                />
-                                <Error error={errors.ip} message="IP is required and must be valid."/>
-                            </div>
-                            <div className="lg:w-1/5 mb-2 mr-0 lg:mr-4">
-                                <div className="font-bold">Port</div>
-                                <Input
-                                    type="number"
-                                    min={1}
-                                    max={65535}
-                                    defaultValue={"34197"}
-                                    disabled={isDisabled}
-                                    register={register('port',{required: true, min: 1, max: 65535})}
-                                />
-                                <Error error={errors.port} message="Port is required within range 1-65535"/>
-                            </div>
-                            <div className="lg:w-1/5 mb-2 mr-0 lg:mr-4">
-                                <div className="font-bold">Factorio Version</div>
-                                <div>{factorioVersion}</div>
-                            </div>
-                            <div className="lg:w-1/5 mb-2">
-                                <div className="font-bold">Save</div>
-                                <div className="relative">
-                                    <Select
-                                        register={register('save',{required: true})}
-                                        defaultValue={saves.find((save) => save.name.startsWith('Load Latest'))?.name}
-                                        disabled={isDisabled}
-                                        options={saves.map(save => new Object({
-                                            value: save.name,
-                                            name: save.name
-                                        }))}
-                                    />
-                                    <Error error={errors.save} message="Save is required and must be valid."/>
-                                </div>
-                            </div>
-                        </>
-                    }
-                </div>
-            }
-            actions={
-                <div className="md:flex">
-                    {serverStatus.running
-                        ? <>
-                            <Button onClick={stopServer} isLoading={isStopping} isDisabled={isKilling} size="sm" className="w-full md:w-auto mb-2 md:mb-0 md:mr-2" type="default">Save & Stop Server</Button>
-                            <Button onClick={killServer} isLoading={isKilling} isDisabled={isStopping} size="sm" type="danger" className="w-full md:w-auto">Kill Server</Button>
-                        </>
-                        : <Button isSubmit={true} isDisabled={isDisabled} isLoading={isStarting} size="sm" type="success" className="w-full md:w-auto">Start Server</Button>
-                    }
-                </div>
-            }
-        />
-        </form>
-    )
+                        }
+                    </>
+                }
+            />
+
+            <Panel
+                title="The servers"
+                content={
+                    <table className="w-full text-left">
+                        <thead>
+                        <tr className="text-gray-light">
+                            <th className="pr-4">Server</th>
+                            <th className="pr-4">Running</th>
+                            <th className="pr-4">Paused</th>
+                            <th className="pr-4">Surface</th>
+                            <th className="pr-4">Mod</th>
+                        </tr>
+                        </thead>
+                        <tbody>
+                        {(board || []).map(server => (
+                            <tr key={server.id}>
+                                <td className="pr-4 py-1">{server.id}</td>
+                                <td className="pr-4 py-1">{server.running ? "yes" : "no"}</td>
+                                <td className="pr-4 py-1">{server.paused ? "yes" : "-"}</td>
+                                <td className="pr-4 py-1">{server.surface || "-"}</td>
+                                <td className="pr-4 py-1">
+                                    {(server.installed_mods || []).map(mod => `${mod.name} ${mod.version}`).join(", ") || "-"}
+                                </td>
+                            </tr>
+                        ))}
+                        {(!board || board.length === 0) &&
+                            <tr><td colSpan={5} className="text-gray-light">No server has answered yet.</td></tr>}
+                        </tbody>
+                    </table>
+                }
+            />
+
+            <ConfirmDialog
+                title="Kill the world without saving?"
+                content={<p>
+                    Every server stops immediately and nothing is saved, deliberately: five
+                    servers saving while one is missing is a world that has moved on without a
+                    part of itself, and losing the ticks since the last save is the lesser thing.
+                </p>}
+                isOpen={confirm === true}
+                close={() => setConfirm(null)}
+                confirmLabel="Kill it"
+                onSuccess={() => act("kill", () => fleet.kill())}
+            />
+        </>
+    );
 };
 
 export default Controls;

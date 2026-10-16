@@ -13,14 +13,13 @@ const client = Axios.create({
 // the node rather than from a directory of its own.
 //
 // It happens here, once, so no page has to know that servers are separate machines.
+// Most of these are the fleet's now, answered once for all six servers. What is left is
+// the few calls that are still about a server's own machine, and they go to a fixed one:
+// the settings are one copy across the fleet, so any of them is the fleet's.
 const NODE_SCOPED = [
-    "/api/saves/",
     "/api/server/",
-    "/api/settings",
     "/api/config",
-    "/api/game-settings",
-    "/api/log/",
-    "/api/command"
+    "/api/game-settings"
 ];
 
 client.interceptors.request.use(config => {

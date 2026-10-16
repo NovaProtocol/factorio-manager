@@ -25,6 +25,21 @@ const Saves = ({serverStatus}) => {
 
     const [saves, setSaves] = useState([]);
     const [sort, setSort] = useState({column: null, ascending: true});
+    const [saveName, setSaveName] = useState("");
+    const [taking, setTaking] = useState(false);
+
+    // Saving the world is asking all six servers to write their save and putting the six
+    // into one archive, so what is in it is one moment rather than six an interval apart.
+    const takeNow = async () => {
+        setTaking(true);
+        try {
+            await savesResource.take(saveName);
+            setSaveName("");
+            updateList();
+        } finally {
+            setTaking(false);
+        }
+    };
 
     const updateList = () => {
         savesResource.list()
@@ -109,6 +124,15 @@ const Saves = ({serverStatus}) => {
             <Panel
                 className="mb-4"
                 title="Saves"
+                actions={<div className="flex items-center gap-2">
+                    <input
+                        className="shadow appearance-none border py-1 px-2 text-black"
+                        placeholder="name (optional)"
+                        value={saveName}
+                        onChange={event => setSaveName(event.target.value)}
+                    />
+                    <Button isLoading={taking} onClick={takeNow}>Save the world now</Button>
+                </div>}
                 content={
                     <div className="overflow-x-auto w-full">
                         <table className="w-full">

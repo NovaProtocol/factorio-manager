@@ -1,8 +1,8 @@
-// Which server the interface is looking at.
+// Which server the few remaining per-machine calls go to.
 //
-// Every page is about one of the fleet's servers, so this is the one piece of state
-// the whole interface shares. It lives in localStorage rather than in memory so a
-// reload -- which a deploy causes -- does not send you back to an arbitrary server.
+// The interface is about the fleet, not about a server, so this is not something anybody
+// chooses. It is set once to whichever server is first and kept, purely so that the calls
+// which still have to name a machine have one to name.
 const STORAGE_KEY = "selected-node";
 
 const listeners = new Set();
