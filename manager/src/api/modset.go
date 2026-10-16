@@ -187,7 +187,10 @@ func pushFleetMods() {
 	pushed := 0
 
 	for _, node := range registry.List() {
-		if !isRunning(node.ID) {
+		// Reachable, not running: a node whose server is stopped is exactly the one that
+		// can take a new mod set -- and a node whose server cannot start because of the
+		// set it already has would otherwise never be given the one that fixes it.
+		if !isReachable(node.ID) {
 			continue
 		}
 
