@@ -25,6 +25,9 @@ const Link = ({children, to, last, onNavigate}) => {
 }
 
 const Layout = ({handleLogout, currentUser, fleet}) => {
+    // The interface is up, so where you were has been used.
+    React.useEffect(() => window.sessionStorage.removeItem("where-you-were"), []);
+
 
     const [isNavCollapsed, setIsNavCollapsed] = useState(true);
 
