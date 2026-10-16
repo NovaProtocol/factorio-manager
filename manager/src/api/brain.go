@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"math"
 	"sort"
 	"strings"
 	"sync"
@@ -469,18 +468,20 @@ func (m *researchMerger) chooseCurrent(readings map[string]nodes.Research, order
 }
 
 // pushResearch tells each server the shared tree and where the fleet's research
-// stands, sending only what that server is actually out of step about.
+// stands.
 //
-// Two things decide that, and both are about the server rather than about the fleet:
-// technologies it has not been told about, or a bar that is not the shared one. A
-// server already on the shared technology with every technology known is not written
-// to at all, which is what stops a poll that says nothing new from churning six
-// servers' logs -- and, because a receiving node marks its cache stale to take a
-// write, from emptying the very cache the manager is about to read.
+// Three rules, each of which came out of watching this lose work or stall:
 //
-// A server that falls behind is pulled back up even when the shared value has not
-// moved, which is what "a server below the shared value adopts it" has to mean in
-// practice: adopting it takes a write.
+//   - A server is told about technologies it has not *reported* as researched, never
+//     about ones this manager believes it has. What a server has is what it says it has;
+//     a write the game refuses would otherwise be believed and never retried, which is
+//     how a finished technology disappears.
+//   - A server is pulled up to the shared bar only from *below* it. A server ahead of the
+//     bar has already had its growth counted, and writing the shared value over it
+//     destroys whatever it has added since the manager read it.
+//   - The same correction is not repeated for the same reading, but it is re-sent as soon
+//     as that reading changes -- a server that fell behind has to be pulled back up, and
+//     a fixed key based only on the shared value would suppress exactly that.
 func pushResearch(readings map[string]nodes.Research, order []string) {
 	progress := research.shared[research.current]
 	pushed := 0
@@ -498,9 +499,8 @@ func pushResearch(readings map[string]nodes.Research, order []string) {
 			research.known[id][name] = true
 		}
 
-		// Only the technologies this server has not reported itself: a full tree is
-		// tens of kilobytes of RCON traffic, and most of it is news the server
-		// already had.
+		// Only the technologies this server has not reported itself: a full tree is tens
+		// of kilobytes of RCON traffic, and most of it is news the server already had.
 		missing := []string{}
 		for name := range research.done {
 			if !research.known[id][name] {
@@ -509,29 +509,22 @@ func pushResearch(readings map[string]nodes.Research, order []string) {
 		}
 		sort.Strings(missing)
 
-		if research.current == "" && len(missing) == 0 {
+		onAnotherResearch := research.current != "" && readings[id].Current != research.current
+		belowTheBar := research.current != "" && readings[id].Current == research.current &&
+			readings[id].Progress < progress-researchEpsilon
+
+		if !onAnotherResearch && !belowTheBar && len(missing) == 0 {
 			continue
 		}
 
-		outOfStep := false
-		if research.current != "" {
-			outOfStep = readings[id].Current != research.current ||
-				math.Abs(readings[id].Progress-progress) > researchEpsilon
+		if len(missing) == 0 {
+			key := fmt.Sprintf("%s|%.4f|%s|%.4f", research.current, progress,
+				readings[id].Current, readings[id].Progress)
+			if research.written[id] == key {
+				continue
+			}
+			research.written[id] = key
 		}
-
-		if !outOfStep && len(missing) == 0 {
-			continue
-		}
-
-		/* The same write is not repeated on every poll: a server that refuses one
-		 * would otherwise be written to forever, and one that took it does not need
-		 * telling again. Anything changing -- the technology, the bar, the tree --
-		 * makes it a different write and it goes. */
-		key := fmt.Sprintf("%s|%.4f|%d", research.current, progress, len(missing))
-		if research.written[id] == key {
-			continue
-		}
-		research.written[id] = key
 
 		payload := map[string]any{"researched": missing}
 		if research.current != "" {
@@ -544,17 +537,13 @@ func pushResearch(readings map[string]nodes.Research, order []string) {
 			continue
 		}
 
-		// Remember what was written, so the server's next reading is measured
-		// against it and not against its own previous value.
+		// Remember what was written, so the server's next reading is measured against it
+		// and not against its own previous value.
 		if research.pushed[id] == nil {
 			research.pushed[id] = map[string]float64{}
 		}
 		if research.current != "" {
 			research.pushed[id][research.current] = progress
-		}
-
-		for _, name := range missing {
-			research.known[id][name] = true
 		}
 
 		pushed++
