@@ -220,11 +220,21 @@ func topologySignature() string {
 // Only when it changed: re-sending the same table on every poll fills six servers'
 // logs with identical commands, and Lua shuffles the key order so they do not even
 // look identical on the way past.
-// reportedDestinations is how many other servers the last poll saw a node's mod holding.
-func reportedDestinations(id string) int {
+// reportedDestinations is how many other servers the last poll saw a node's mod holding,
+// and whether the node said anything at all.
+//
+// A node whose mod does not answer reports nothing, and nothing is not zero: reading it as
+// zero would have the manager send the whole topology again every poll, for as long as the
+// mod is unhappy.
+func reportedDestinations(id string) (int, bool) {
 	boardMu.RLock()
 	defer boardMu.RUnlock()
-	return board[id].Destinations
+
+	state, known := board[id]
+	if !known || !state.Reachable {
+		return 0, false
+	}
+	return state.Destinations, state.Destinations > 0 || state.Running
 }
 
 func pushTopology() {
@@ -249,8 +259,10 @@ func pushTopology() {
 		// sending it. A world created a moment ago knows none of the others, and catching
 		// that between two polls is not something a poll can promise.
 		expected := len(registry.List()) - 1
-		if !running || (!fresh && topologySeen[node.ID] == signature &&
-			reportedDestinations(node.ID) == expected) {
+		reported, saidSomething := reportedDestinations(node.ID)
+		needsIt := !saidSomething || reported != expected
+
+		if !running || (!fresh && topologySeen[node.ID] == signature && !needsIt) {
 			continue
 		}
 
