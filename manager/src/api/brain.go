@@ -533,7 +533,11 @@ func pushResearch(readings map[string]nodes.Research, order []string) {
 			continue
 		}
 
-		if len(missing) == 0 {
+		// A pull up to the bar is not repeated for the same reading: it lands, the reading
+		// changes and the next one is a different write. A move onto another research is
+		// not suppressed, because a planet that stays where it was has to be told again --
+		// and a refused switch looks identical to a successful one from here.
+		if len(missing) == 0 && !onAnotherResearch {
 			key := fmt.Sprintf("%s|%.4f|%s|%.4f", research.current, progress,
 				readings[id].Current, readings[id].Progress)
 			if research.written[id] == key {
