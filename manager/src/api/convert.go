@@ -120,6 +120,12 @@ func convertSave(name string, save []byte) (*convertResult, error) {
 		return nil, fmt.Errorf("no server could take the save")
 	}
 
+	// The fleet is put back on its own worlds. Converting is done on stopped servers and
+	// leaves them stopped, and a world nobody can join is not what anybody asked for.
+	go func() {
+		fleetAction("/start", map[string]string{}, nodes.LifecycleTimeout, false)
+	}()
+
 	path, err := writeConvertedArchive(name, stripped)
 	if err != nil {
 		return nil, err
@@ -138,14 +144,27 @@ func convertSave(name string, save []byte) (*convertResult, error) {
 // through cutting itself down should not also be running -- and saved on the way out, so
 // what comes back is the world as this server now has it.
 func convertOnOne(node nodes.Node, name string, save []byte) ([]byte, []string, error) {
-	fileName := name + ".zip"
+	// Stopped first: a server that is running holds its own world, and it cannot be
+	// started on another one while it does.
+	if health, err := registry.Health(node); err == nil && health.Running {
+		if err := registry.Post(node, "/stop", map[string]string{}, nil, nodes.LifecycleTimeout); err != nil {
+			return nil, nil, fmt.Errorf("could not stop the running server: %w", err)
+		}
+	}
+
+	// Under a name of its own, never the one it arrived with: an upload called
+	// "nauvis.zip" would otherwise land on top of the nauvis server's own world.
+	fileName := name + "-converting.zip"
+	defer func() {
+		if err := registry.Delete(node, "/saves/"+fileName, nodes.WriteTimeout); err != nil {
+			log.Printf("convert: could not remove %s from %s afterwards: %v", fileName, node.ID, err)
+		}
+	}()
 
 	if err := registry.Put(node, "/saves/"+fileName, strings.NewReader(string(save)), nil, nodes.WriteTimeout); err != nil {
 		return nil, nil, fmt.Errorf("could not place the save: %w", err)
 	}
 
-	// Started on this file by name rather than on the newest: the newest on a server that
-	// has been used is its own world, not the one being converted.
 	if err := registry.Post(node, "/start", map[string]string{"save": fileName}, nil, nodes.LifecycleTimeout); err != nil {
 		return nil, nil, fmt.Errorf("could not start on the save: %w", err)
 	}
