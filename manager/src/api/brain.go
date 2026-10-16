@@ -353,11 +353,17 @@ func mergeResearch(states map[string]ServerState) {
 
 	research.bank(readings, order)
 
-	// A technology the fleet has finished stops being the current one, and its
-	// accumulated progress goes with it.
+	// A technology is finished when a *server* says it is, never because the manager's own
+	// bar reached a full one.
+	//
+	// For a finite research that is the planet which completed it, and it is the only
+	// thing that can know. For an infinite one the game never marks it researched at all --
+	// it levels the research up instead -- so a manager that treated its own full bar as a
+	// finish would tell six servers about something none of them can acknowledge, every
+	// poll, for good.
 	if research.current != "" && research.shared[research.current] >= 1 {
-		log.Printf("research: %s is finished", research.current)
-		research.done[research.current] = true
+		log.Printf("research: %s has a full bar; waiting for a server to report it finished",
+			research.current)
 	}
 
 	if research.finish() {
