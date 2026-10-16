@@ -37,6 +37,10 @@ type Telemetry struct {
 	Tick      uint64   `json:"tick"`
 	Players   []Player `json:"players"`
 	UPSTarget float64  `json:"ups_target,omitempty"`
+	// How many other servers this game's mod has been told about. A world that was just
+	// created knows none of them, and this is how the manager sees that rather than having
+	// to catch a restart between two polls.
+	Destinations int `json:"destinations"`
 }
 
 // State is the whole picture one node holds about its own server.
@@ -187,9 +191,10 @@ func (n *Node) readTelemetry() (Telemetry, error) {
 	}
 
 	var report struct {
-		Tick      uint64          `json:"tick"`
-		UPSTarget float64         `json:"ups_target"`
-		Players   json.RawMessage `json:"players"`
+		Tick         uint64          `json:"tick"`
+		UPSTarget    float64         `json:"ups_target"`
+		Destinations int             `json:"destinations"`
+		Players      json.RawMessage `json:"players"`
 	}
 	if err := json.Unmarshal([]byte(raw), &report); err != nil {
 		return Telemetry{}, err
@@ -200,7 +205,10 @@ func (n *Node) readTelemetry() (Telemetry, error) {
 		return Telemetry{}, err
 	}
 
-	return Telemetry{Tick: report.Tick, Players: players, UPSTarget: report.UPSTarget}, nil
+	return Telemetry{
+		Tick: report.Tick, Players: players,
+		UPSTarget: report.UPSTarget, Destinations: report.Destinations,
+	}, nil
 }
 
 // decodePlayers accepts either shape, for the same reason decodeList does: with

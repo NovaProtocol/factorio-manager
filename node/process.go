@@ -543,6 +543,10 @@ type Health struct {
 	// The base game's own version, which the mod portal compares a release against
 	// and which the settings page shows beside the server's.
 	BaseModVersion string `json:"base_mod_version,omitempty"`
+
+	// The mod set this node was last told to run. A node whose state directory is new
+	// has none, and reporting that is how it gets one without waiting for a change.
+	DesiredMods []Mod `json:"desired_mods,omitempty"`
 }
 
 func (n *Node) health() Health {
@@ -568,6 +572,10 @@ func (n *Node) health() Health {
 	}
 
 	health.BaseModVersion = n.baseModVersion()
+
+	n.mu.Lock()
+	health.DesiredMods = append([]Mod(nil), n.desired...)
+	n.mu.Unlock()
 
 	return health
 }

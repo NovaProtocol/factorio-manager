@@ -191,7 +191,9 @@ func pushFleetMods() {
 			continue
 		}
 
-		if modSeen[node.ID] == signature {
+		// What the node says it was told decides this too: a node with a new state
+		// directory holds no set at all, and a record of what was sent would say otherwise.
+		if modSeen[node.ID] == signature && reportedMods(node.ID) == len(enabled) {
 			continue
 		}
 
@@ -211,6 +213,13 @@ func pushFleetMods() {
 	}
 
 	_ = pushed
+}
+
+// reportedMods is how many mods the last poll saw a node holding.
+func reportedMods(id string) int {
+	boardMu.RLock()
+	defer boardMu.RUnlock()
+	return board[id].DesiredMods
 }
 
 // fetchInstalled reads one node's installed mods.

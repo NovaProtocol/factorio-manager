@@ -41,6 +41,7 @@ type Health struct {
 	RCONPort    int    `json:"rcon_port"`
 	Identified  bool   `json:"identified"`
 	CacheAgeSec int    `json:"cache_age_seconds"`
+	DesiredMods []Mod  `json:"desired_mods"`
 
 	// The base game's own version, which the mod portal compares a release against.
 	BaseModVersion string `json:"base_mod_version,omitempty"`
@@ -59,9 +60,10 @@ type State struct {
 }
 
 type Telemetry struct {
-	Tick      uint64   `json:"tick"`
-	Players   []Player `json:"players"`
-	UPSTarget float64  `json:"ups_target"`
+	Tick         uint64   `json:"tick"`
+	Players      []Player `json:"players"`
+	UPSTarget    float64  `json:"ups_target"`
+	Destinations int      `json:"destinations"`
 }
 
 type Player struct {
