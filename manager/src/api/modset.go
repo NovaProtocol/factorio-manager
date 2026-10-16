@@ -76,24 +76,47 @@ const (
 // Without it a fresh deployment has an empty set, every server comes up without the mod
 // that routes players, and that looks exactly like the mod being broken. Seeding from
 // the release is what makes a first start work with nothing configured by hand.
+// ensureModSet keeps the fleet's set carrying the connector mod this manager ships with.
+//
+// Both halves matter. A manager with no set writes one, so a first start runs the mod that
+// routes players. A set that already exists is *reconciled*, because otherwise the file
+// wins over the version in the code: a release would be published, the manager redeployed,
+// and the fleet would go on running the build it already had, with nothing saying why.
 func ensureModSet() {
-	if _, err := os.Stat(statePath(fleetSetFile)); err == nil {
-		return
+	set := loadModSet()
+	changed := false
+
+	found := false
+	for i := range set.Mods {
+		if set.Mods[i].Name != connectorMod {
+			continue
+		}
+
+		found = true
+		if set.Mods[i].Version != connectorVersion || set.Mods[i].URL != connectorRelease {
+			log.Printf("mods: %s moves from %s to %s", connectorMod, set.Mods[i].Version, connectorVersion)
+			set.Mods[i].Version = connectorVersion
+			set.Mods[i].URL = connectorRelease
+			set.Mods[i].Enabled = true
+			changed = true
+		}
 	}
 
-	set := ModSet{Mods: []FleetMod{{
-		Name:    connectorMod,
-		Version: connectorVersion,
-		URL:     connectorRelease,
-		Enabled: true,
-	}}}
+	if !found {
+		log.Printf("mods: seeding the set with %s %s", connectorMod, connectorVersion)
+		set.Mods = append(set.Mods, FleetMod{
+			Name: connectorMod, Version: connectorVersion, URL: connectorRelease, Enabled: true,
+		})
+		changed = true
+	}
+
+	if !changed {
+		return
+	}
 
 	if err := saveModSet(set); err != nil {
-		log.Printf("mods: could not write the default set: %v", err)
-		return
+		log.Printf("mods: could not write the set: %v", err)
 	}
-
-	log.Printf("mods: seeded the set with %s %s", connectorMod, connectorVersion)
 }
 
 var setMu sync.Mutex
