@@ -96,7 +96,9 @@ type Research struct {
 	Researched []string `json:"researched"`
 	Current    string   `json:"current"`
 	Progress   float64  `json:"progress"`
-	Tick       uint64   `json:"tick"`
+	// Level of the current research: an infinite one advances without changing its name.
+	Level int    `json:"level"`
+	Tick  uint64 `json:"tick"`
 }
 
 type Event struct {

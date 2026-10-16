@@ -27,7 +27,10 @@ type Research struct {
 	Researched []string `json:"researched"`
 	Current    string   `json:"current,omitempty"`
 	Progress   float64  `json:"progress"`
-	Tick       uint64   `json:"tick"`
+	// Level of the current research, which an infinite one advances without changing its
+	// name.
+	Level int    `json:"level"`
+	Tick  uint64 `json:"tick"`
 }
 
 type Telemetry struct {
@@ -148,6 +151,7 @@ func readResearchPages(call func(string, ...any) (string, error)) (Research, err
 			Total    int             `json:"total"`
 			Current  string          `json:"current"`
 			Progress float64         `json:"progress"`
+			Level    int             `json:"level"`
 			Tick     uint64          `json:"tick"`
 		}
 		if err := json.Unmarshal([]byte(raw), &chunk); err != nil {
@@ -162,6 +166,7 @@ func readResearchPages(call func(string, ...any) (string, error)) (Research, err
 		research.Researched = append(research.Researched, names...)
 		research.Current = chunk.Current
 		research.Progress = chunk.Progress
+		research.Level = chunk.Level
 		research.Tick = chunk.Tick
 
 		// A page that came back empty is the end even when the count disagrees:
