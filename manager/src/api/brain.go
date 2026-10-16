@@ -207,7 +207,6 @@ func pushTopology() {
 
 	topologyMu.Lock()
 	moved := signature != lastTopology
-	lastTopology = signature
 	topologyMu.Unlock()
 
 	if !moved {
@@ -223,6 +222,17 @@ func pushTopology() {
 			pushed++
 		}
 	}
+
+	// Recorded only when somebody actually took it. A poll where no server was running
+	// is not a push that happened, and treating it as one leaves a stack that starts a
+	// moment later never being told what the others are.
+	if pushed == 0 {
+		return
+	}
+
+	topologyMu.Lock()
+	lastTopology = signature
+	topologyMu.Unlock()
 
 	log.Printf("topology: pushed to %d/%d servers", pushed, len(registry.List()))
 }

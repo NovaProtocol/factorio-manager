@@ -183,7 +183,8 @@ func pushFleetMods() {
 	if signature == lastModSignature {
 		return
 	}
-	lastModSignature = signature
+
+	pushed := 0
 
 	for _, node := range registry.List() {
 		if !isRunning(node.ID) {
@@ -200,7 +201,15 @@ func pushFleetMods() {
 			_ = registry.Post(node, "/mods/toggle", map[string]any{"name": name, "enabled": false}, nil, nodes.WriteTimeout)
 		}
 
+		pushed++
 		log.Printf("mods: %s", node.ID)
+	}
+
+	// Recorded only when somebody actually took it, for the same reason the topology is:
+	// a set that arrives while nothing is running has to be sent again, or a stack that
+	// starts afterwards runs whatever it happened to have on disk.
+	if pushed > 0 {
+		lastModSignature = signature
 	}
 }
 
