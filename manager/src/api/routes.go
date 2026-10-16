@@ -185,6 +185,9 @@ var fleetRoutes = Routes{
 	// fleet, not six files somebody keeps in step by hand.
 	{"FleetSaves", "GET", "/fleet/saves", FleetSavesHandler, false},
 	{"FleetSaveTake", "POST", "/fleet/saves/take", RequireAdmin(TakeFleetSaveHandler), false},
+	// One world in, a fleet out: the save is cut down to one surface per server, one
+	// server at a time, and written back as <name>_converted.zip.
+	{"FleetSaveConvert", "POST", "/fleet/saves/convert", RequireAdmin(ConvertSaveHandler), false},
 	{"FleetSaveDownload", "GET", "/fleet/saves/{save}/download", FleetSaveDownloadHandler, false},
 	{"FleetSaveLoad", "POST", "/fleet/saves/{save}/load", RequireAdmin(LoadFleetSaveHandler), false},
 	{"FleetSaveDelete", "DELETE", "/fleet/saves/{save}", RequireAdmin(FleetSaveDeleteHandler), false},

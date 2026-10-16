@@ -88,7 +88,7 @@ const UploadSaveForm = ({onSuccess}) => {
                 <div className="mb-4">
                     <div className="flex justify-between text-sm mb-1">
                         <span className="text-dirty-white">
-                            {files.length} {files.length === 1 ? 'file' : 'files'} ready to upload
+                            {files.length} {files.length === 1 ? 'save' : 'saves'} ready to convert
                         </span>
                         {!isUploading &&
                             <span
