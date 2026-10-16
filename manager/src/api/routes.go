@@ -1,0 +1,223 @@
+package api
+
+import (
+	"net/http"
+
+	"github.com/OpenFactorioServerManager/factorio-server-manager/api/websocket"
+	"github.com/gorilla/mux"
+)
+
+type Route struct {
+	Name        string
+	Method      string
+	Pattern     string
+	HandlerFunc http.HandlerFunc
+	ServerOff   bool // true when the call changes a server's files and the game must be stopped
+}
+
+type Routes []Route
+
+func NewRouter() *mux.Router {
+	mainRouter := mux.NewRouter().StrictSlash(true)
+
+	// create subrouter for authenticated calls
+	subRouter := mainRouter.NewRoute().Subrouter()
+	subRouter.Use(AuthMiddleware)
+
+	// API subrouter
+	// Serves all JSON REST handlers prefixed with /api
+	apiRouter := mainRouter.PathPrefix("/api").Subrouter()
+	apiRouter.Use(AuthMiddleware)
+
+	// Everything about one server is answered by that server's node, so those routes
+	// carry its id: /api/n/{node}/saves/list is nauvis's saves, and the page that
+	// shows them is the page the switcher chose. The manager resolves the id to a
+	// node and never to a local directory.
+	nodeRouter := apiRouter.PathPrefix("/n/{node}").Subrouter()
+	nodeRouter.Use(NodeMiddleware)
+
+	// A server's files are only its own while it is stopped: a mod toggled, a save
+	// replaced or a setting written while the game is up is overwritten by the game
+	// rather than applied.
+	nodeOffRouter := nodeRouter.NewRoute().Subrouter()
+	nodeOffRouter.Use(ServerOffMiddleware)
+
+	for _, route := range nodeRoutes {
+		target := nodeRouter
+		if route.ServerOff {
+			target = nodeOffRouter
+		}
+		target.Methods(route.Method).
+			Path(route.Pattern).
+			Name(route.Name).
+			Handler(route.HandlerFunc)
+	}
+
+	for _, route := range fleetRoutes {
+		apiRouter.Methods(route.Method).
+			Path(route.Pattern).
+			Name(route.Name).
+			Handler(route.HandlerFunc)
+	}
+
+	// The login handler does not check for authentication.
+	mainRouter.Path("/api/login").
+		Methods("POST").
+		Name("LoginUser").
+		HandlerFunc(LoginUser)
+
+	// Route for initializing websocket connection
+	// Clients connecting to /ws establish websocket connection by upgrading
+	// HTTP session.
+	subRouter.Path("/ws").
+		Methods("GET").
+		Name("Websocket").
+		Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			websocket.ServeWs(w, r)
+		}))
+
+	// Serves the frontend application from the app directory. Uses a basic file
+	// server, and the routes match the ones the React application defines.
+	for _, page := range []struct {
+		name    string
+		pattern string
+	}{
+		{"Login", "/login"},
+		{"Servers", "/servers"},
+		{"Controls", "/controls"},
+		{"Saves", "/saves"},
+		{"Mods", "/mods"},
+		{"ServerSettings", "/server-settings"},
+		{"GameSettings", "/game-settings"},
+		{"Research", "/research"},
+		{"Console", "/console"},
+		{"Logs", "/logs"},
+		{"UserManagement", "/user-management"},
+		{"Credentials", "/credentials"},
+		{"Help", "/help"},
+	} {
+		page := page
+
+		mainRouter.Path(page.pattern).
+			Methods("GET").
+			Name(page.name).
+			Handler(http.StripPrefix(page.pattern, http.FileServer(http.Dir("./app/"))))
+	}
+
+	// catch all route
+	mainRouter.PathPrefix("/").
+		Methods("GET").
+		Name("Index").
+		Handler(http.FileServer(http.Dir("./app/")))
+
+	return mainRouter
+}
+
+// Defines the routes answered by a node, prefixed with /api/n/{node}.
+//
+// A route reads permission from its handler: handlers wrapped in RequireAdmin answer
+// 403 to a non-admin, every other handler is open to any authenticated account. The
+// `user` role is therefore read-only by construction.
+var nodeRoutes = Routes{
+	// Saves — admin only
+	{"ListSaves", "GET", "/saves/list", RequireAdmin(ListSaves), false},
+	{"DlSave", "GET", "/saves/dl/{save}", RequireAdmin(DLSave), false},
+	{"UploadSave", "POST", "/saves/upload", RequireAdmin(UploadSave), false},
+	{"RemoveSave", "POST", "/saves/rm/{save}", RequireAdmin(RemoveSave), false},
+	{"CreateSave", "POST", "/saves/create/{save}", RequireAdmin(CreateSaveHandler), true},
+	{"LoadModsFromSave", "POST", "/saves/mods", RequireAdmin(LoadModsFromSaveHandler), true},
+	{"SaveInfo", "GET", "/saves/info/{save}", RequireAdmin(SaveInfoHandler), false},
+
+	// Logs and the Factorio config — admin only
+	{"LogTail", "GET", "/log/tail", RequireAdmin(LogTail), false},
+	{"LoadConfig", "GET", "/config", RequireAdmin(LoadConfig), false},
+
+	// Server control — admin only
+	{"StartServer", "POST", "/server/start", RequireAdmin(StartServer), true},
+	{"StopServer", "POST", "/server/stop", RequireAdmin(StopServer), false},
+	{"KillServer", "POST", "/server/kill", RequireAdmin(KillServer), false},
+
+	// The console. One command on one server, which is what the Console page drives.
+	{"NodeCommand", "POST", "/command", RequireAdmin(NodeCommandHandler), false},
+
+	// Read-only status, needed by every page
+	{"RunningServer", "GET", "/server/status", CheckServer, false},
+	{"FactorioVersion", "GET", "/server/facVersion", FactorioVersion, false},
+
+	// Server settings — admin only
+	{"GetServerSettings", "GET", "/settings", RequireAdmin(GetServerSettings), false},
+	{"UpdateServerSettings", "POST", "/settings/update", RequireAdmin(UpdateServerSettings), false},
+	{"GetServerSettingsDefaults", "GET", "/settings/defaults", RequireAdmin(GetServerSettingsDefaults), false},
+
+	// Game settings — admin only, and only while the server is stopped: the game
+	// holds mod-settings.dat open while it runs
+	{"GameSettings", "GET", "/game-settings", RequireAdmin(GameSettingsHandler), false},
+	{"SaveGameSettings", "POST", "/game-settings", RequireAdmin(SaveGameSettingsHandler), true},
+	{"DumpGameSettings", "POST", "/game-settings/dump", RequireAdmin(DumpGameSettingsHandler), true},
+}
+
+// Defines the routes about the fleet. None of these belong to a single server.
+var fleetRoutes = Routes{
+	// The board and the lifecycle of a named server — admin only for anything that
+	// changes one
+	{"ListNodes", "GET", "/nodes", ListNodesHandler, false},
+	{"NodeStart", "POST", "/nodes/{node}/start", RequireAdmin(NodeStartHandler), false},
+	{"NodeStop", "POST", "/nodes/{node}/stop", RequireAdmin(NodeStopHandler), false},
+	{"NodeRestart", "POST", "/nodes/{node}/restart", RequireAdmin(NodeRestartHandler), false},
+	{"NodeVersion", "POST", "/nodes/{node}/version", RequireAdmin(NodeVersionHandler), false},
+	{"FleetSync", "POST", "/fleet/sync", RequireAdmin(SyncHandler), false},
+	{"FleetBundle", "POST", "/fleet/saves/bundle", RequireAdmin(BundleHandler), false},
+	{"FleetRestore", "POST", "/fleet/saves/restore", RequireAdmin(RestoreHandler), false},
+
+	// Where a body is, and the shared tech tree
+	{"Players", "GET", "/players", PlayersHandler, false},
+	{"SetPlayerBody", "POST", "/players/{name}/body", RequireAdmin(SetBodyHandler), false},
+	{"Research", "GET", "/research", ResearchHandler, false},
+
+	// The fleet's mods. Listing is open, everything that changes the set is admin
+	// only — and the fleet owns the set, because no single server knows what the
+	// others run.
+	{"ListInstalledMods", "GET", "/mods/list", ListInstalledModsHandler, false},
+	{"ToggleMod", "POST", "/mods/toggle", RequireAdmin(ModToggleHandler), false},
+	{"DeleteMod", "POST", "/mods/delete", RequireAdmin(ModDeleteHandler), false},
+	{"DeleteAllMods", "POST", "/mods/delete/all", RequireAdmin(ModDeleteAllHandler), false},
+	{"UpdateMod", "POST", "/mods/update", RequireAdmin(ModUpdateHandler), false},
+	{"UploadMod", "POST", "/mods/upload", RequireAdmin(ModUploadHandler), false},
+	{"DownloadMods", "GET", "/mods/download", ModDownloadHandler, false},
+
+	// The mod portal. Browsing is open within the manager; installing a mod into the
+	// fleet's set is not.
+	{"ModPortalListAllMods", "GET", "/mods/portal/list", ModPortalListModsHandler, false},
+	{"ModPortalGetModInfo", "GET", "/mods/portal/info/{mod}", ModPortalModInfoHandler, false},
+	{"ModPortalInstallMod", "POST", "/mods/portal/install", RequireAdmin(ModPortalInstallHandler), false},
+	{"ModPortalInstallMultiple", "POST", "/mods/portal/install/multiple", RequireAdmin(ModPortalInstallMultipleHandler), false},
+
+	// Mod packs: a named copy of the fleet's set.
+	{"ModPacksList", "GET", "/mods/packs/list", ModPackListHandler, false},
+	{"ModPackCreate", "POST", "/mods/packs/create", RequireAdmin(ModPackCreateHandler), false},
+	{"ModPackDelete", "POST", "/mods/packs/{modpack}/delete", RequireAdmin(ModPackDeleteHandler), false},
+	{"ModPackDownload", "GET", "/mods/packs/{modpack}/download", ModPackDownloadHandler, false},
+	{"ModPackLoad", "POST", "/mods/packs/{modpack}/load", RequireAdmin(ModPackLoadHandler), false},
+	{"ModPackListMods", "GET", "/mods/packs/{modpack}/list", ModPackModListHandler, false},
+	{"ModPackToggleMod", "POST", "/mods/packs/{modpack}/mod/toggle", RequireAdmin(ModPackModToggleHandler), false},
+	{"ModPackDeleteMod", "POST", "/mods/packs/{modpack}/mod/delete", RequireAdmin(ModPackModDeleteHandler), false},
+	{"ModPackDeleteAllMod", "POST", "/mods/packs/{modpack}/mod/delete/all", RequireAdmin(ModPackModDeleteAllHandler), false},
+	{"ModPackUpdateMod", "POST", "/mods/packs/{modpack}/mod/update", RequireAdmin(ModPackModUpdateHandler), false},
+	{"ModPackModPortalInstallMod", "POST", "/mods/packs/{modpack}/portal/install", RequireAdmin(ModPackModPortalInstallHandler), false},
+	{"ModPackModPortalInstallMultiple", "POST", "/mods/packs/{modpack}/portal/install/multiple", RequireAdmin(ModPackModPortalInstallMultipleHandler), false},
+
+	// Users — admin only, except changing your own password
+	{"ListUsers", "GET", "/user/list", RequireAdmin(ListUsers), false},
+	{"AddUser", "POST", "/user/add", RequireAdmin(AddUser), false},
+	{"RemoveUser", "POST", "/user/remove", RequireAdmin(RemoveUser), false},
+	{"ChangePassword", "POST", "/user/password", ChangePassword, false},
+	{"StatusUser", "GET", "/user/status", GetCurrentLogin, false},
+	{"LogoutUser", "GET", "/logout", LogoutUser, false},
+
+	// Factorio mod portal credentials — admin only. Stored once for the fleet, since
+	// the token downloads mods that every server then runs.
+	{"CredentialsLogin", "POST", "/credentials/login", RequireAdmin(ModPortalLoginHandler), false},
+	{"CredentialsToken", "POST", "/credentials/token", RequireAdmin(ModPortalTokenLoginHandler), false},
+	{"CredentialsStatus", "GET", "/credentials/status", RequireAdmin(ModPortalLoginStatusHandler), false},
+	{"CredentialsLogout", "GET", "/credentials/logout", RequireAdmin(ModPortalLogoutHandler), false},
+}

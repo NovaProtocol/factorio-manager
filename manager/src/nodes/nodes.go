@@ -1,0 +1,373 @@
+package nodes
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+)
+
+// The manager's only way to reach a server.
+//
+// The manager runs no Factorio and opens no RCON connection: everything it knows
+// about a game it learned from a node over HTTP. That is what keeps RCON in one
+// place per server, and it is why this package is the whole of the manager's
+// knowledge that servers exist at all.
+
+type Node struct {
+	ID      string `json:"id"`      // "nauvis"
+	Name    string `json:"name"`    // "Nauvis Server"
+	API     string `json:"api"`     // "http://fmp_nauvis:8080"
+	Address string `json:"address"` // the address a *client* dials
+	Kind    string `json:"kind"`    // "planet" or "space"
+}
+
+// Health is what a node says about its own process. It never touches RCON, so it
+// answers even when the game is wedged.
+type Health struct {
+	Instance    string `json:"instance"`
+	Name        string `json:"name"`
+	Running     bool   `json:"running"`
+	Version     string `json:"version"`
+	PID         int    `json:"pid"`
+	UptimeSec   int    `json:"uptime_seconds"`
+	GamePort    int    `json:"game_port"`
+	RCONPort    int    `json:"rcon_port"`
+	Identified  bool   `json:"identified"`
+	CacheAgeSec int    `json:"cache_age_seconds"`
+
+	// The base game's own version, which the mod portal compares a release against.
+	BaseModVersion string `json:"base_mod_version,omitempty"`
+}
+
+// State is the node's cached picture of the game inside it.
+type State struct {
+	Instance    string     `json:"instance"`
+	Running     bool       `json:"running"`
+	Version     string     `json:"version"`
+	RefreshedAt time.Time  `json:"refreshed_at"`
+	Research    *Research  `json:"research"`
+	Telemetry   *Telemetry `json:"telemetry"`
+	Events      int        `json:"events_pending"`
+	LastError   string     `json:"last_error"`
+}
+
+type Telemetry struct {
+	Tick      uint64   `json:"tick"`
+	Players   []Player `json:"players"`
+	UPSTarget float64  `json:"ups_target"`
+}
+
+type Player struct {
+	Name    string `json:"name"`
+	Admin   bool   `json:"admin"`
+	Viewing bool   `json:"viewing"`
+	Surface string `json:"viewing_surface"`
+}
+
+// FileEntry is one file in a node's saves directory.
+type FileEntry struct {
+	Name    string    `json:"name"`
+	Size    int64     `json:"size"`
+	IsDir   bool      `json:"is_dir"`
+	ModTime time.Time `json:"mod_time"`
+}
+
+// ModEntry is one mod, as its own info.json describes it.
+type ModEntry struct {
+	File            string   `json:"file"`
+	Name            string   `json:"name"`
+	Version         string   `json:"version"`
+	Title           string   `json:"title"`
+	Author          string   `json:"author"`
+	FactorioVersion string   `json:"factorio_version"`
+	Dependencies    []string `json:"dependencies"`
+	Enabled         bool     `json:"enabled"`
+}
+
+type Research struct {
+	Instance   string   `json:"instance"`
+	Researched []string `json:"researched"`
+	Current    string   `json:"current"`
+	Progress   float64  `json:"progress"`
+	Tick       uint64   `json:"tick"`
+}
+
+type Event struct {
+	Kind    string `json:"kind"`
+	Player  string `json:"player"`
+	Surface string `json:"surface"`
+	Body    string `json:"body"`
+	Tech    string `json:"tech"`
+	Tick    uint64 `json:"tick"`
+}
+
+type Mod struct {
+	Name    string `json:"name"`
+	Version string `json:"version"`
+	URL     string `json:"url,omitempty"`
+}
+
+// How long each class of call is allowed to take.
+//
+// A read that cannot answer quickly should be retried by the poller, while a start
+// legitimately takes minutes -- it can include downloading a Factorio build -- so
+// the two cannot share one timeout.
+const (
+	ReadTimeout      = 15 * time.Second
+	WriteTimeout     = 2 * time.Minute
+	LifecycleTimeout = 11 * time.Minute
+)
+
+type Registry struct {
+	mu    sync.RWMutex
+	order []Node
+	index map[string]Node
+	// No client timeout: every call sets its own deadline, because a start and a
+	// state read have nothing in common.
+	client *http.Client
+}
+
+func NewRegistry(list []Node) *Registry {
+	index := make(map[string]Node, len(list))
+	for _, node := range list {
+		index[node.ID] = node
+	}
+
+	sorted := append([]Node(nil), list...)
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i].ID < sorted[j].ID })
+
+	return &Registry{
+		order:  sorted,
+		index:  index,
+		client: &http.Client{},
+	}
+}
+
+func (r *Registry) List() []Node {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return append([]Node(nil), r.order...)
+}
+
+func (r *Registry) Get(id string) (Node, bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	node, ok := r.index[id]
+	return node, ok
+}
+
+// IDs is the node set as a sorted list, which is what a stable signature is built
+// from.
+func (r *Registry) IDs() []string {
+	out := make([]string, 0, len(r.order))
+	for _, node := range r.order {
+		out = append(out, node.ID)
+	}
+	return out
+}
+
+// topology is what a node needs to hand to its mod: every server's id, name and the
+// address a client dials. Addresses come from the manager because no single server
+// knows them.
+func (r *Registry) Topology() map[string]map[string]string {
+	out := map[string]map[string]string{}
+	for _, node := range r.List() {
+		out[node.ID] = map[string]string{"name": node.Name, "address": node.Address}
+	}
+	return out
+}
+
+// call runs one request against a node and hands back the response, untouched, so
+// a caller that is streaming a save does not buffer it first.
+func (r *Registry) call(node Node, method, path string, body io.Reader, contentType string, timeout time.Duration) (*http.Response, error) {
+	url := strings.TrimSuffix(node.API, "/") + path
+
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+
+	request, err := http.NewRequestWithContext(ctx, method, url, body)
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	if contentType != "" {
+		request.Header.Set("Content-Type", contentType)
+	}
+
+	response, err := r.client.Do(request)
+	if err != nil {
+		cancel()
+		return nil, fmt.Errorf("%s %s: %w", node.ID, path, err)
+	}
+
+	// The body closes the context with it, so a caller that streams still releases
+	// the deadline.
+	response.Body = &cancelOnClose{ReadCloser: response.Body, cancel: cancel}
+	return response, nil
+}
+
+type cancelOnClose struct {
+	io.ReadCloser
+	cancel context.CancelFunc
+}
+
+func (c *cancelOnClose) Close() error {
+	err := c.ReadCloser.Close()
+	c.cancel()
+	return err
+}
+
+// Read runs a read-only call and decodes it.
+func (r *Registry) Read(node Node, path string, into any) error {
+	response, err := r.call(node, http.MethodGet, path, nil, "", ReadTimeout)
+	if err != nil {
+		return err
+	}
+	defer response.Body.Close()
+
+	if response.StatusCode >= 300 {
+		return nodeError(response)
+	}
+
+	if into == nil {
+		return nil
+	}
+	return json.NewDecoder(response.Body).Decode(into)
+}
+
+// Post runs a call that changes something, decoding the answer.
+func (r *Registry) Post(node Node, path string, payload any, into any, timeout time.Duration) error {
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+
+	response, err := r.call(node, http.MethodPost, path, bytes.NewReader(body), "application/json", timeout)
+	if err != nil {
+		return err
+	}
+	defer response.Body.Close()
+
+	if response.StatusCode >= 300 {
+		return nodeError(response)
+	}
+
+	if into == nil {
+		return nil
+	}
+
+	raw, err := io.ReadAll(response.Body)
+	if err != nil {
+		return err
+	}
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return nil
+	}
+	return json.Unmarshal(raw, into)
+}
+
+// Put streams a body at a node without holding it in memory.
+func (r *Registry) Put(node Node, path string, body io.Reader, into any, timeout time.Duration) error {
+	response, err := r.call(node, http.MethodPut, path, body, "application/octet-stream", timeout)
+	if err != nil {
+		return err
+	}
+	defer response.Body.Close()
+
+	if response.StatusCode >= 300 {
+		return nodeError(response)
+	}
+	if into == nil {
+		return nil
+	}
+	return json.NewDecoder(response.Body).Decode(into)
+}
+
+// Stream passes a node's response straight through, for a save or an archive that
+// has no business being buffered by the manager on its way past.
+func (r *Registry) Stream(node Node, path string, timeout time.Duration) (*http.Response, error) {
+	response, err := r.call(node, http.MethodGet, path, nil, "", timeout)
+	if err != nil {
+		return nil, err
+	}
+	if response.StatusCode >= 300 {
+		defer response.Body.Close()
+		return nil, nodeError(response)
+	}
+	return response, nil
+}
+
+func (r *Registry) Delete(node Node, path string, timeout time.Duration) error {
+	response, err := r.call(node, http.MethodDelete, path, nil, "", timeout)
+	if err != nil {
+		return err
+	}
+	defer response.Body.Close()
+
+	if response.StatusCode >= 300 {
+		return nodeError(response)
+	}
+	return nil
+}
+
+// nodeError turns a node's own error body into something worth logging.
+func nodeError(response *http.Response) error {
+	raw, _ := io.ReadAll(io.LimitReader(response.Body, 4096))
+
+	var body map[string]string
+	if err := json.Unmarshal(raw, &body); err == nil {
+		if message, ok := body["error"]; ok && message != "" {
+			return fmt.Errorf("%s", message)
+		}
+	}
+
+	return fmt.Errorf("%s: %s", response.Status, strings.TrimSpace(string(raw)))
+}
+
+// Health is the manager's liveness read, and the one call whose failure is
+// expected rather than exceptional: a node with no container behind it is a state
+// the board has to show, not an error to report.
+func (r *Registry) Health(node Node) (Health, error) {
+	var health Health
+	err := r.Read(node, "/health", &health)
+	return health, err
+}
+
+func (r *Registry) State(node Node) (State, error) {
+	var state State
+	err := r.Read(node, "/state", &state)
+	return state, err
+}
+
+func (r *Registry) Events(node Node) ([]Event, error) {
+	var events []Event
+	err := r.Read(node, "/events", &events)
+	return events, err
+}
+
+// Follow opens a stream that is meant never to end, and so carries no deadline of
+// its own: it finishes when the node does, or when the caller closes the body.
+func (r *Registry) Follow(node Node, path string) (*http.Response, error) {
+	request, err := http.NewRequest(http.MethodGet, strings.TrimSuffix(node.API, "/")+path, nil)
+	if err != nil {
+		return nil, err
+	}
+
+	response, err := r.client.Do(request)
+	if err != nil {
+		return nil, fmt.Errorf("%s %s: %w", node.ID, path, err)
+	}
+
+	if response.StatusCode >= 300 {
+		defer response.Body.Close()
+		return nil, nodeError(response)
+	}
+
+	return response, nil
+}

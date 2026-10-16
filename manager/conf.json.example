@@ -1,0 +1,7 @@
+{
+	"sq_lite_database_file": "sqlite.db",
+	"cookie_encryption_key": "",
+	"log_file": "factorio-server-manager.log",
+	"secure": false,
+	"poll_seconds": 5
+}

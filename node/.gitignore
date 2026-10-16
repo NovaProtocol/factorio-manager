@@ -1,0 +1,5 @@
+/server-connector-node
+*.tmp
+*.bak
+*.swp
+scratch/
