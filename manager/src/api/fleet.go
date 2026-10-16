@@ -75,6 +75,7 @@ func fleetAction(path string, payload any, timeout time.Duration, onlyRunning bo
 
 // FleetStartHandler brings the whole world up.
 func FleetStartHandler(w http.ResponseWriter, r *http.Request) {
+	fleetOperation()
 	results := fleetAction("/start", map[string]string{}, nodes.LifecycleTimeout, false)
 
 	go func() {
@@ -92,6 +93,7 @@ func FleetStartHandler(w http.ResponseWriter, r *http.Request) {
 // Save-and-stop rather than stop: five servers stopping while the sixth has not saved is
 // the split world's version of losing a session's work.
 func FleetStopHandler(w http.ResponseWriter, r *http.Request) {
+	fleetOperation()
 	WriteResponse(w, fleetAction("/stop", map[string]string{}, nodes.LifecycleTimeout, true))
 }
 
@@ -102,10 +104,12 @@ func FleetStopHandler(w http.ResponseWriter, r *http.Request) {
 // that. Losing the ticks since the last save is a very long rollback, which is the lesser
 // thing.
 func FleetKillHandler(w http.ResponseWriter, r *http.Request) {
+	fleetOperation()
 	WriteResponse(w, fleetAction("/kill", map[string]string{}, nodes.WriteTimeout, true))
 }
 
 func FleetPauseHandler(w http.ResponseWriter, r *http.Request) {
+	fleetOperation()
 	var body struct {
 		Paused bool `json:"paused"`
 	}
