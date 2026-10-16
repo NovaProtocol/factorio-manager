@@ -436,6 +436,7 @@ func registerModInterface(mux *http.ServeMux, node *Node) {
 			Servers map[string]struct {
 				Name    string `json:"name"`
 				Address string `json:"address"`
+				Kind    string `json:"kind"`
 			} `json:"servers"`
 		}
 		if err := decode(r, &body); err != nil {
@@ -445,7 +446,9 @@ func registerModInterface(mux *http.ServeMux, node *Node) {
 
 		servers := map[string]map[string]string{}
 		for id, server := range body.Servers {
-			servers[id] = map[string]string{"name": server.Name, "address": server.Address}
+			servers[id] = map[string]string{
+				"name": server.Name, "address": server.Address, "kind": server.Kind,
+			}
 		}
 
 		value, err := node.submit("topology", time.Minute, func() (any, error) {

@@ -1,3 +1,4 @@
+import {getSelectedNode} from "../../../api/node";
 import React, {useEffect, useMemo, useState} from "react";
 import savesResource from "../../../api/resources/saves";
 import Panel from "../../components/Panel";
@@ -171,7 +172,7 @@ const Saves = ({serverStatus}) => {
                                         <td className="pr-4">{(new Date(save.last_mod)).toLocaleString()}</td>
                                         <td className="pr-4">{parseFloat(save.size / 1024 / 1024).toFixed(3)} MB</td>
                                         <td>
-                                            <a href={`/api/saves/dl/${save.name}`} className="mr-2">
+                                            <a href={`/api/n/${getSelectedNode()}/saves/dl/${save.name}`} className="mr-2">
                                                 <FontAwesomeIcon
                                                     className="text-gray-light cursor-pointer hover:text-orange"
                                                     icon={faDownload}/>
