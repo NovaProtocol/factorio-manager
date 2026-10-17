@@ -120,7 +120,7 @@ const App = () => {
                                 board={fleet}
                                 isAdmin={currentUser?.role === 'admin'}
                             />}/>
-                            <Route path="saves" element={<Saves serverStatus={serverStatus}/>}/>
+                            <Route path="saves" element={<Saves isAdmin={currentUser?.role === 'admin'} board={fleet}/>}/>
                             <Route path="server-settings" element={<ServerSettings serverStatus={serverStatus}/>}/>
                             <Route path="game-settings" element={<GameSettings serverStatus={serverStatus}/>}/>
                             <Route path="logs" element={<Logs serverStatus={serverStatus}/>}/>
