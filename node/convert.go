@@ -5,8 +5,14 @@ import (
 	"fmt"
 	"log"
 	"strings"
+	"sync/atomic"
 	"time"
 )
+
+// A conversion can be stopped between its steps. The manager blocks on the call that runs
+// this sequence, so it cannot stop it by itself -- the node has to be told, and it checks
+// between surfaces rather than at the end of the world.
+var convertCancel atomic.Bool
 
 // Converting a save into this server's world.
 //
@@ -55,6 +61,11 @@ func (n *Node) convert(save, keep, version string) (any, error) {
 		return nil, fmt.Errorf("the server never came up on %s", save)
 	}
 
+	if convertCancel.Load() {
+		_ = n.kill()
+		return nil, fmt.Errorf("cancelled")
+	}
+
 	surfaces, err := n.modSurfaces()
 	if err != nil {
 		return nil, fmt.Errorf("could not list the surfaces: %w", err)
@@ -70,6 +81,12 @@ func (n *Node) convert(save, keep, version string) (any, error) {
 
 	cleared := map[string]any{}
 	for _, name := range surfaces {
+		if convertCancel.Load() {
+			// Stopped without saving: half a world is not a world anybody should keep.
+			_ = n.kill()
+			return nil, fmt.Errorf("cancelled after clearing %d surface(s)", len(cleared))
+		}
+
 		if name == "" || name == keep {
 			continue
 		}
@@ -85,6 +102,11 @@ func (n *Node) convert(save, keep, version string) (any, error) {
 		}
 		cleared[name] = answer
 		log.Printf("[%s] cleared %s: %s", n.instance, name, answer)
+	}
+
+	if convertCancel.Load() {
+		_ = n.kill()
+		return nil, fmt.Errorf("cancelled before saving")
 	}
 
 	if _, err := n.rconCommand("/save"); err != nil {

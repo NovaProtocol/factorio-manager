@@ -30,6 +30,7 @@ const Saves = ({serverStatus, board}) => {
     const [conversion, setConversion] = useState(null);
     const [selected, setSelected] = useState(null);
     const [detail, setDetail] = useState(null);
+    const [cancelling, setCancelling] = useState(false);
 
     const size = bytes => (bytes || 0) > (1 << 20)
         ? `${((bytes || 0) / (1 << 20)).toFixed(1)} MB`
@@ -139,10 +140,24 @@ const Saves = ({serverStatus, board}) => {
                     title="Convert save"
                 content={
                         conversion && conversion.running
-                            ? <p className="text-gray-light">
-                                A conversion is running. The drop zone comes back when it has
-                                finished with all six servers.
-                            </p>
+                            ? <>
+                                <p className="mb-4 text-gray-light">
+                                    A conversion is running. The drop zone comes back when it
+                                    has finished with all six servers.
+                                </p>
+                                <Button type="danger"
+                                        isLoading={cancelling}
+                                        onClick={async () => {
+                                            setCancelling(true);
+                                            try {
+                                                await savesResource.cancelConvert();
+                                            } finally {
+                                                setCancelling(false);
+                                            }
+                                        }}>
+                                    Cancel the conversion
+                                </Button>
+                            </>
                             : (board || []).some(server => server.running)
                                 ? <p className="text-red-light">
                                     Stop the servers before converting a save.

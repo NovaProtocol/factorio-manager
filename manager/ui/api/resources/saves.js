@@ -31,6 +31,7 @@ export default {
         const response = await client.get(`/api/fleet/saves/${encodeURIComponent(name)}`);
         return response.data;
     },
+    cancelConvert: async () => (await client.post('/api/fleet/saves/convert/cancel')).data,
     convertStatus: async () => (await client.get('/api/fleet/saves/convert/status')).data,
     downloadURL: name => `/api/fleet/saves/${encodeURIComponent(name)}/download`
 }

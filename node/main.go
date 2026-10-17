@@ -390,6 +390,13 @@ func registerProcess(mux *http.ServeMux, node *Node, cfg Config) {
 		_, _ = w.Write([]byte(raw))
 	})
 
+	// Stop a conversion between its steps. The manager cannot stop the call it is blocked on,
+	// so this is how a cancel reaches the node that is working.
+	mux.HandleFunc("POST /convert/cancel", func(w http.ResponseWriter, r *http.Request) {
+		convertCancel.Store(true)
+		writeJSON(w, http.StatusOK, map[string]any{"cancelling": true})
+	})
+
 	// Convert this server's world from a save that has been placed in its saves directory.
 	//
 	// The node runs the whole sequence; the manager's part is to hand the file over and take
