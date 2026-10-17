@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -130,6 +131,21 @@ func convertSave(name string, save []byte) (*convertResult, error) {
 		log.Printf("convert: %s now holds %v", node.ID, surfaces)
 	}
 
+	// Every server or none. A partial archive is worse than a failure: it looks like a
+	// conversion, it loads, and what is missing is discovered in a game. One is what a
+	// 170MB save produced tonight, with three of the six missing and the other three not
+	// stripped at all.
+	var failed []string
+	for _, node := range registry.List() {
+		if result.Servers[node.ID] != "ok" {
+			failed = append(failed, node.ID+": "+result.Servers[node.ID])
+		}
+	}
+	if len(failed) > 0 {
+		sort.Strings(failed)
+		return nil, fmt.Errorf("no archive written, %d of %d servers did not convert: %s",
+			len(failed), len(registry.List()), strings.Join(failed, "; "))
+	}
 	if len(stripped) == 0 {
 		return nil, fmt.Errorf("no server could take the save")
 	}
@@ -232,9 +248,12 @@ func convertOnOne(node nodes.Node, name string, save []byte) ([]byte, []string, 
 	if stripErr != nil {
 		return nil, nil, nil, fmt.Errorf("could not strip the surfaces: %w", stripErr)
 	}
+	if strings.TrimSpace(stripReply) == "" {
+		return nil, nil, nil, fmt.Errorf("the strip was never answered: five attempts, nothing said")
+	}
 	if err := json.Unmarshal([]byte(stripReply), &envelope); err != nil {
-		log.Printf("convert: %s answered %q, which is not readable: %v",
-			node.ID, truncate(stripReply, 60), err)
+		return nil, nil, nil, fmt.Errorf("the strip answered %q, which is not readable: %w",
+			truncate(stripReply, 60), err)
 	}
 
 	var stripped struct {
