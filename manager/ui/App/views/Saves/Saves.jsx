@@ -187,20 +187,7 @@ const Saves = ({serverStatus, board}) => {
                                 <td className="py-1"/>
                             </tr>}
                             {sortedSaves.map(save => {
-                                // A save being converted has no archive yet, so its planets come from the conversion
-    // itself: which server is on, which are done and how big theirs came out, and which
-    // have not started. Asking for the archive is what made this sit on "Reading ...".
-    const converting = conversion && conversion.running && conversion.save
-        && selected === conversion.save + "_converted";
-
-    const stateOf = id => {
-        if (!conversion) return "—";
-        if (conversion.server === id) return <span className="text-orange">converting</span>;
-        if ((conversion.done || []).includes(id)) return <span className="text-green">done</span>;
-        return <span className="text-gray-light">waiting</span>;
-    };
-
-    return (
+                                return (
                                     <tr className="py-2 md:py-1" key={save.name}>
                                         <td className="pr-4">
                                             <div>{save.name}</div>
@@ -229,73 +216,7 @@ const Saves = ({serverStatus, board}) => {
                 className="mb-4"
                 title={selected ? `${selected} — what it holds` : "Save details"}
                 content={
-                    converting
-                        ? <>
-                            <p className="mb-4">
-                                Being converted right now
-                                {conversion.total ? ` — server ${conversion.index || 1} of ${conversion.total}` : ""}.
-                                Each server loads the whole world, keeps its own planet and
-                                hands the result back.
-                            </p>
-                            <table className="w-full text-left">
-                                <thead>
-                                <tr className="text-gray-light">
-                                    <th className="pr-4">Server</th>
-                                    <th className="pr-4">Its save</th>
-                                    <th className="pr-4">Size</th>
-                                    <th>State</th>
-                                </tr>
-                                </thead>
-                                <tbody>
-                                {(board || []).map(server => (
-                                    <tr key={server.id}>
-                                        <td className="pr-4 py-1">{server.id}</td>
-                                        <td className="pr-4 py-1 text-gray-light">{server.id}.zip</td>
-                                        <td className="pr-4 py-1">
-                                            {(conversion.sizes || {})[server.id]
-                                                ? size(conversion.sizes[server.id])
-                                                : <span className="text-gray-light">—</span>}
-                                        </td>
-                                        <td className="py-1">{stateOf(server.id)}</td>
-                                    </tr>
-                                ))}
-                                </tbody>
-                            </table>
-                          </>
-                    converting
-                        ? <>
-                            <p className="mb-4">
-                                Being converted right now
-                                {conversion.total ? ` — server ${conversion.index || 1} of ${conversion.total}` : ""}.
-                                Each server loads the whole world, keeps its own planet, and
-                                hands the result back.
-                            </p>
-                            <table className="w-full text-left">
-                                <thead>
-                                <tr className="text-gray-light">
-                                    <th className="pr-4">Server</th>
-                                    <th className="pr-4">Its save</th>
-                                    <th className="pr-4">Size</th>
-                                    <th>State</th>
-                                </tr>
-                                </thead>
-                                <tbody>
-                                {(board || []).map(server => (
-                                    <tr key={server.id}>
-                                        <td className="pr-4 py-1">{server.id}</td>
-                                        <td className="pr-4 py-1 text-gray-light">{server.id}.zip</td>
-                                        <td className="pr-4 py-1">
-                                            {(conversion.sizes || {})[server.id]
-                                                ? size(conversion.sizes[server.id])
-                                                : <span className="text-gray-light">—</span>}
-                                        </td>
-                                        <td className="py-1">{stateOf(server.id)}</td>
-                                    </tr>
-                                ))}
-                                </tbody>
-                            </table>
-                          </>
-                        : !selected
+                    !selected
                         ? <p className="text-gray-light">Click a save above to see what it holds.</p>
                         : !detail
                             ? <p className="text-gray-light">Reading {selected} …</p>
