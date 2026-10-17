@@ -27,6 +27,7 @@ const Saves = ({serverStatus, board}) => {
     const [saves, setSaves] = useState([]);
     const [sort, setSort] = useState({column: null, ascending: true});
     const [saveName, setSaveName] = useState("");
+    const [conversion, setConversion] = useState(null);
     const [taking, setTaking] = useState(false);
 
     // Saving the world is asking all six servers to write their save and putting the six
@@ -54,6 +55,22 @@ const Saves = ({serverStatus, board}) => {
 
     useEffect(() => {
         updateList();
+    }, []);
+
+    // Six servers, one after another, so this is asked about separately from the upload: an
+    // upload bar finishing says nothing about whether a world was cut down.
+    useEffect(() => {
+        let timer;
+        const poll = async () => {
+            try {
+                setConversion(await savesResource.convertStatus());
+            } catch (error) {
+                setConversion(null);
+            }
+            timer = setTimeout(poll, 3000);
+        };
+        poll();
+        return () => timer && clearTimeout(timer);
     }, []);
 
     // A header sorts by its column, and clicking it again reverses the order.
@@ -127,6 +144,21 @@ const Saves = ({serverStatus, board}) => {
                     }
                 />
             </div>
+
+            {conversion && conversion.running &&
+                <Panel
+                    className="mb-4"
+                    title="Converting"
+                    content={
+                        <p>
+                            <span className="text-orange">{conversion.server || "starting"}</span>
+                            {conversion.total ? ` — server ${conversion.index || 1} of ${conversion.total}` : ""}
+                            . One server at a time; the next starts when this one has finished.
+                            {(conversion.done || []).length > 0 &&
+                                <span className="text-gray-light"> done: {(conversion.done || []).join(", ")}</span>}
+                        </p>
+                    }
+                />}
 
             <Panel
                 className="mb-4"
