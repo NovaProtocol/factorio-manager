@@ -633,21 +633,33 @@ func pushPlatforms() {
 	// is leaving is a copy everybody should lose now rather than in a tick or two. The
 	// decision is made here because it is a decision, and this is the thing that decides.
 	var entries []struct {
-		Name       string `json:"name"`
-		Location   string `json:"location"`
-		DeletingIn uint32 `json:"deleting_in"`
+		Name       string   `json:"name"`
+		Location   string   `json:"location"`
+		Connection string   `json:"connection"`
+		Distance   *float64 `json:"distance"`
+		Paused     bool     `json:"paused"`
+		DeletingIn uint32   `json:"deleting_in"`
 	}
 	if err := json.Unmarshal(reply.Platforms, &entries); err != nil {
 		// An empty list leaves Lua as an object rather than an array.
 		entries = nil
 	}
 
-	keeping := make([]map[string]string, 0, len(entries))
+	// Where each platform is, is part of what is pushed: a copy that stands still while the
+	// real platform flies is a copy that says the wrong thing. All of it goes into the list,
+	// so a change to any of it is what makes the fleet be told again.
+	keeping := make([]map[string]any, 0, len(entries))
 	for _, entry := range entries {
 		if entry.DeletingIn > 0 || entry.Name == "" {
 			continue
 		}
-		keeping = append(keeping, map[string]string{"name": entry.Name, "location": entry.Location})
+		keeping = append(keeping, map[string]any{
+			"name":       entry.Name,
+			"location":   entry.Location,
+			"connection": entry.Connection,
+			"distance":   entry.Distance,
+			"paused":     entry.Paused,
+		})
 	}
 
 	encoded, err := json.Marshal(keeping)
