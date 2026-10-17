@@ -121,6 +121,10 @@ func convertSave(name string, save []byte) (*convertResult, error) {
 			continue
 		}
 
+		if conversion.cancelled() {
+			return nil, fmt.Errorf("cancelled")
+		}
+
 		// Said out loud while it runs: a conversion is tens of minutes per server and the
 		// page has to be able to say which one, and which are done.
 		conversion.at(node.ID, "", "converting", i+1, 0, 0)

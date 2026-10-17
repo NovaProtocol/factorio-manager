@@ -1,9 +1,12 @@
 package api
 
 import (
+	"log"
 	"net/http"
 	"sync"
 	"time"
+
+	"github.com/OpenFactorioServerManager/factorio-server-manager/nodes"
 )
 
 // The conversion, while it is running.
@@ -108,6 +111,14 @@ func (j *convertJob) cancelled() bool {
 	return j.cancel
 }
 
+// server is which server the conversion is on, for telling it to stop.
+func (j *convertJob) server() string {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+
+	return j.Server
+}
+
 func (j *convertJob) cancelRun() {
 	j.mu.Lock()
 	defer j.mu.Unlock()
@@ -150,6 +161,16 @@ func ConvertStatusHandler(w http.ResponseWriter, r *http.Request) {
 // ConvertCancelHandler stops it. The flag is read between the strip's steps, so it lands
 // within a tick rather than at the end of the world.
 func ConvertCancelHandler(w http.ResponseWriter, r *http.Request) {
+	// The manager is blocked on the node, so the node is told as well: one flag stops the
+	// loop before the next server, the other stops the server that is working now.
+	if id := conversion.server(); id != "" {
+		if node, known := registry.Get(id); known {
+			if err := registry.Post(node, "/convert/cancel", map[string]string{}, nil, nodes.WriteTimeout); err != nil {
+				log.Printf("convert: %s could not be told to stop: %v", id, err)
+			}
+		}
+	}
+
 	conversion.cancelRun()
 	WriteResponse(w, map[string]any{"cancelling": true})
 }
