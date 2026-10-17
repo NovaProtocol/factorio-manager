@@ -59,6 +59,12 @@ type State struct {
 	Telemetry   *Telemetry `json:"telemetry,omitempty"`
 	Events      int        `json:"events_pending"`
 	LastError   string     `json:"last_error,omitempty"`
+
+	// The fleet's platform list, as the mod last reported it. Held here rather than read
+	// on request: the manager polls this every few seconds, and a live RCON round trip on
+	// that path is slower than the manager's own read timeout -- which is how this came to
+	// be an empty body every poll.
+	Platforms json.RawMessage `json:"platforms,omitempty"`
 }
 
 type stateStore struct {
@@ -86,6 +92,7 @@ func (n *Node) housekeep() {
 		n.state.state.Running = false
 		n.state.state.Research = nil
 		n.state.state.Telemetry = nil
+		n.state.state.Platforms = nil
 		n.state.state.LastError = ""
 		n.state.mu.Unlock()
 		return
@@ -116,6 +123,13 @@ func (n *Node) housekeep() {
 		log.Printf("[%s] housekeeping could not read telemetry: %v", n.instance, err)
 	} else {
 		state.Telemetry = &telemetry
+	}
+
+	platforms, err := n.readPlatforms()
+	if err != nil {
+		log.Printf("[%s] housekeeping could not read platforms: %v", n.instance, err)
+	} else {
+		state.Platforms = platforms
 	}
 
 	n.drainIntoEvents()
@@ -316,4 +330,24 @@ func decodeList(raw json.RawMessage) ([]string, error) {
 	}
 
 	return nil, nil
+}
+
+// readPlatforms is what this server's platforms are, straight from the mod.
+//
+// The reply is the node's own envelope with the mod's JSON inside it, so the envelope
+// comes off here and what is cached is the mod's answer.
+func (n *Node) readPlatforms() (json.RawMessage, error) {
+	raw, err := n.modCall("platforms")
+	if err != nil {
+		return nil, err
+	}
+
+	var envelope struct {
+		Output string `json:"output"`
+	}
+	if err := json.Unmarshal([]byte(raw), &envelope); err == nil && envelope.Output != "" {
+		raw = envelope.Output
+	}
+
+	return json.RawMessage(raw), nil
 }
