@@ -704,3 +704,53 @@ func pushPlatforms() {
 		platformsMu.Unlock()
 	}
 }
+
+// FleetSaveDetailHandler is what one fleet save holds.
+//
+// A fleet save is six servers' saves and the facts about them, so this answers with each
+// server's file and its size, plus what the archive remembers: the mods it was made with,
+// the builds, and when. It is what the page shows when somebody clicks a save.
+func FleetSaveDetailHandler(w http.ResponseWriter, r *http.Request) {
+	name := strings.TrimSuffix(filepath.Base(muxVar(r, "save")), ".zip")
+	path := filepath.Join(fleetSavesDir(), name+".zip")
+
+	archive, err := zip.OpenReader(path)
+	if err != nil {
+		fail(w, http.StatusNotFound, "no save called %q: %s", name, err)
+		return
+	}
+	defer archive.Close()
+
+	type entry struct {
+		Server string    `json:"server"`
+		Size   int64     `json:"size"`
+		Time   time.Time `json:"time"`
+	}
+
+	out := struct {
+		Name    string      `json:"name"`
+		Size    int64       `json:"size"`
+		Entries []entry     `json:"entries"`
+		Facts   *fleetFacts `json:"facts,omitempty"`
+	}{Name: name, Entries: []entry{}}
+
+	if info, err := os.Stat(path); err == nil {
+		out.Size = info.Size()
+	}
+
+	for _, file := range archive.File {
+		if file.Name == "fleet.json" {
+			continue
+		}
+		out.Entries = append(out.Entries, entry{
+			Server: strings.TrimSuffix(filepath.Base(file.Name), ".zip"),
+			Size:   int64(file.UncompressedSize64),
+			Time:   file.Modified,
+		})
+	}
+
+	sort.Slice(out.Entries, func(i, j int) bool { return out.Entries[i].Server < out.Entries[j].Server })
+	out.Facts = readFleetFacts(archive.File)
+
+	WriteResponse(w, out)
+}

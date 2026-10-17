@@ -27,6 +27,10 @@ export default {
         field: 'savefile',
         onProgress
     }),
+    detail: async name => {
+        const response = await client.get(`/api/fleet/saves/${encodeURIComponent(name)}`);
+        return response.data;
+    },
     convertStatus: async () => (await client.get('/api/fleet/saves/convert/status')).data,
     downloadURL: name => `/api/fleet/saves/${encodeURIComponent(name)}/download`
 }

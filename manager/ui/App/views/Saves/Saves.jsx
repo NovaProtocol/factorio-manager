@@ -28,6 +28,12 @@ const Saves = ({serverStatus, board}) => {
     const [sort, setSort] = useState({column: null, ascending: true});
     const [saveName, setSaveName] = useState("");
     const [conversion, setConversion] = useState(null);
+    const [selected, setSelected] = useState(null);
+    const [detail, setDetail] = useState(null);
+
+    const size = bytes => (bytes || 0) > (1 << 20)
+        ? `${((bytes || 0) / (1 << 20)).toFixed(1)} MB`
+        : `${Math.round((bytes || 0) / 1024)} KB`;
     const [taking, setTaking] = useState(false);
 
     // Saving the world is asking all six servers to write their save and putting the six
@@ -59,6 +65,17 @@ const Saves = ({serverStatus, board}) => {
 
     // Six servers, one after another, so this is asked about separately from the upload: an
     // upload bar finishing says nothing about whether a world was cut down.
+    // Clicking a save shows what it holds: one file per server, and how big each one is.
+    useEffect(() => {
+        if (!selected) {
+            setDetail(null);
+            return;
+        }
+        let live = true;
+        savesResource.detail(selected).then(d => live && setDetail(d)).catch(() => live && setDetail(null));
+        return () => { live = false; };
+    }, [selected]);
+
     useEffect(() => {
         let timer;
         const poll = async () => {
@@ -117,49 +134,22 @@ const Saves = ({serverStatus, board}) => {
 
     return (
         <>
-            <div className="lg:flex mb-6">
+            
                 <Panel
                     title="Convert save"
-                    className="w-full"
-                    content={
-                        <>
-                            <p className="mb-4">
-                                One world in, the fleet's version out. The save is placed on
-                                every server in turn, cut down to the surface that server
-                                keeps -- its planet, or the space server's platforms -- saved,
-                                stopped and taken back, and the six come out as
-                                <span className="text-dirty-white"> &lt;name&gt;_converted.zip</span>.
-                                One server at a time on purpose: each one loads the whole
-                                world to cut it down, and six at once is six copies of it in
-                                memory.
+                content={
+                        conversion && conversion.running
+                            ? <p className="text-gray-light">
+                                A conversion is running. The drop zone comes back when it has
+                                finished with all six servers.
                             </p>
-                            {(board || []).some(server => server.running)
+                            : (board || []).some(server => server.running)
                                 ? <p className="text-red-light">
-                                    Stop the servers before converting a save. A conversion
-                                    changes a world, and a world cannot be changed while
-                                    anybody could be connected to it.
+                                    Stop the servers before converting a save.
                                 </p>
-                                : <UploadSaveForm onSuccess={updateList}/>}
-                        </>
+                                : <UploadSaveForm onSuccess={updateList}/>
                     }
                 />
-            </div>
-
-            {conversion && conversion.running &&
-                <Panel
-                    className="mb-4"
-                    title="Converting"
-                    content={
-                        <p>
-                            <span className="text-orange">{conversion.server || "starting"}</span>
-                            {conversion.total ? ` — server ${conversion.index || 1} of ${conversion.total}` : ""}
-                            . One server at a time; the next starts when this one has finished.
-                            {(conversion.done || []).length > 0 &&
-                                <span className="text-gray-light"> done: {(conversion.done || []).join(", ")}</span>}
-                        </p>
-                    }
-                />}
-
             <Panel
                 className="mb-4"
                 title="Saves"
@@ -184,6 +174,18 @@ const Saves = ({serverStatus, board}) => {
                             </tr>
                             </thead>
                             <tbody>
+                        {conversion && conversion.running && conversion.save &&
+                            <tr className="cursor-pointer hover:text-orange"
+                                onClick={() => setSelected(conversion.save + "_converted")}>
+                                <td className="pr-4 py-1 text-orange">
+                                    {conversion.save + "_converted.zip (Converting)"}
+                                </td>
+                                <td className="pr-4 py-1 text-gray-light">
+                                    {conversion.server ? `on ${conversion.server}` : "starting"}
+                                </td>
+                                <td className="pr-4 py-1 text-gray-light">—</td>
+                                <td className="py-1"/>
+                            </tr>}
                             {sortedSaves.map(save => {
                                 return (
                                     <tr className="py-2 md:py-1" key={save.name}>
@@ -207,6 +209,69 @@ const Saves = ({serverStatus, board}) => {
                             </tbody>
                         </table>
                     </div>
+                }
+            />
+
+            <Panel
+                className="mb-4"
+                title={selected ? `${selected} — what it holds` : "Save details"}
+                content={
+                    !selected
+                        ? <p className="text-gray-light">Click a save above to see what it holds.</p>
+                        : !detail
+                            ? <p className="text-gray-light">Reading {selected} …</p>
+                            : <>
+                                <p className="mb-4">
+                                    <span className="text-dirty-white">{size(detail.size)}</span> in total
+                                    {detail.facts && detail.facts.created_at &&
+                                        ` · taken ${new Date(detail.facts.created_at).toLocaleString()}`}
+                                    {detail.facts && detail.facts.mods && detail.facts.mods.length > 0 &&
+                                        ` · mods: ${detail.facts.mods.map(mod => `${mod.name} ${mod.version}`).join(", ")}`}
+                                </p>
+
+                                <table className="w-full text-left">
+                                    <thead>
+                                    <tr className="text-gray-light">
+                                        <th className="pr-4">Server</th>
+                                        <th className="pr-4">Its save</th>
+                                        <th className="pr-4">Size</th>
+                                        <th className="pr-4">Share</th>
+                                        <th>State</th>
+                                    </tr>
+                                    </thead>
+                                    <tbody>
+                                    {(detail.entries || []).map(entry => (
+                                        <tr key={entry.server}>
+                                            <td className="pr-4 py-1">{entry.server}</td>
+                                            <td className="pr-4 py-1 text-gray-light">{entry.server}.zip</td>
+                                            <td className="pr-4 py-1">{size(entry.size)}</td>
+                                            <td className="pr-4 py-1 text-gray-light">
+                                                {detail.size ? `${Math.round(100 * entry.size / detail.size)}%` : "—"}
+                                            </td>
+                                            <td className="py-1">
+                                                {conversion && conversion.running && conversion.server === entry.server
+                                                    ? <span className="text-orange">converting</span>
+                                                    : <span className="text-gray-light">—</span>}
+                                            </td>
+                                        </tr>
+                                    ))}
+                                    {(board || [])
+                                        .filter(server => !(detail.entries || []).some(entry => entry.server === server.id))
+                                        .map(server => (
+                                            <tr key={server.id}>
+                                                <td className="pr-4 py-1">{server.id}</td>
+                                                <td className="pr-4 py-1 text-gray-light">—</td>
+                                                <td className="pr-4 py-1 text-gray-light">—</td>
+                                                <td className="pr-4 py-1 text-gray-light">—</td>
+                                                <td className="py-1 text-red-light">
+                                                    {conversion && conversion.running && conversion.server === server.id
+                                                        ? "converting" : "not in this save"}
+                                                </td>
+                                            </tr>
+                                        ))}
+                                    </tbody>
+                                </table>
+                            </>
                 }
             />
         </>
