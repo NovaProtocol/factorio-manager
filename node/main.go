@@ -362,6 +362,34 @@ func registerProcess(mux *http.ServeMux, node *Node, cfg Config) {
 		_, _ = w.Write(state.Platforms)
 	})
 
+	// An order rather than a question: the manager pushes the fleet's platform list and this
+	// server's copies are made to match it.
+	mux.HandleFunc("POST /platforms/mirror", func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Platforms []json.RawMessage `json:"platforms"`
+		}
+		if err := decode(r, &body); err != nil {
+			errorJSON(w, http.StatusBadRequest, err)
+			return
+		}
+
+		raw, err := node.modCall("mirror_platforms", body.Platforms)
+		if err != nil {
+			errorJSON(w, http.StatusConflict, err)
+			return
+		}
+
+		var envelope struct {
+			Output string `json:"output"`
+		}
+		if err := json.Unmarshal([]byte(raw), &envelope); err == nil && envelope.Output != "" {
+			raw = envelope.Output
+		}
+
+		w.Header().Set("Content-Type", "application/json;charset=UTF-8")
+		_, _ = w.Write([]byte(raw))
+	})
+
 	mux.HandleFunc("GET /log/tail", func(w http.ResponseWriter, r *http.Request) {
 		lines, err := node.logTail(envInt("LOG_TAIL_LINES", 500))
 		if err != nil {
