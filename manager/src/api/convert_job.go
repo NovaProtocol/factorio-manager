@@ -1,0 +1,137 @@
+package api
+
+import (
+	"net/http"
+	"sync"
+	"time"
+)
+
+// The conversion, while it is running.
+//
+// It takes tens of minutes on a real world, so the page has to be able to ask how far it has
+// got and to stop it. Both of those need the state to live somewhere the request that
+// started it does not: the conversion runs in one goroutine, and the questions come in on
+// others.
+type convertJob struct {
+	mu sync.Mutex
+
+	Running  bool              `json:"running"`
+	Save     string            `json:"save"`
+	Server   string            `json:"server,omitempty"`
+	Index    int               `json:"index"`
+	Total    int               `json:"total"`
+	Surface  string            `json:"surface,omitempty"`
+	Phase    string            `json:"phase,omitempty"`
+	Entities int               `json:"entities"`
+	Chunks   int               `json:"chunks"`
+	Done     []string          `json:"done"`
+	Failed   map[string]string `json:"failed,omitempty"`
+	Error    string            `json:"error,omitempty"`
+	Started  time.Time         `json:"started,omitempty"`
+	Finished time.Time         `json:"finished,omitempty"`
+
+	cancel bool
+}
+
+var conversion = &convertJob{}
+
+func (j *convertJob) start(save string, total int) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+
+	*j = convertJob{
+		Running: true, Save: save, Total: total,
+		Done: []string{}, Failed: map[string]string{}, Started: time.Now(),
+	}
+}
+
+func (j *convertJob) at(node, surface, phase string, index int, entities, chunks int) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+
+	j.Server, j.Surface, j.Phase = node, surface, phase
+	j.Index, j.Entities, j.Chunks = index, entities, chunks
+}
+
+func (j *convertJob) converted(node string) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+
+	j.Done = append(j.Done, node)
+}
+
+func (j *convertJob) failed(node string, err error) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+
+	if j.Failed == nil {
+		j.Failed = map[string]string{}
+	}
+	j.Failed[node] = err.Error()
+}
+
+func (j *convertJob) finish(err error) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+
+	j.Running = false
+	j.Finished = time.Now()
+	j.Server, j.Surface, j.Phase = "", "", ""
+	if err != nil {
+		j.Error = err.Error()
+	}
+}
+
+// cancelled is asked between steps: a conversion of a real world is long enough that being
+// unable to stop it is its own defect.
+func (j *convertJob) cancelled() bool {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+
+	return j.cancel
+}
+
+func (j *convertJob) cancelRun() {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+
+	j.cancel = true
+}
+
+// snapshot is what the status endpoint answers with.
+func (j *convertJob) snapshot() map[string]any {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+
+	done := make([]string, len(j.Done))
+	copy(done, j.Done)
+
+	return map[string]any{
+		"running":  j.Running,
+		"save":     j.Save,
+		"server":   j.Server,
+		"surface":  j.Surface,
+		"phase":    j.Phase,
+		"index":    j.Index,
+		"total":    j.Total,
+		"entities": j.Entities,
+		"chunks":   j.Chunks,
+		"done":     done,
+		"failed":   j.Failed,
+		"error":    j.Error,
+		"started":  j.Started,
+		"finished": j.Finished,
+	}
+}
+
+// ConvertStatusHandler answers how far the conversion has got, and whether it is still going.
+func ConvertStatusHandler(w http.ResponseWriter, r *http.Request) {
+	WriteResponse(w, conversion.snapshot())
+}
+
+// ConvertCancelHandler stops it. The flag is read between the strip's steps, so it lands
+// within a tick rather than at the end of the world.
+func ConvertCancelHandler(w http.ResponseWriter, r *http.Request) {
+	conversion.cancelRun()
+	WriteResponse(w, map[string]any{"cancelling": true})
+}

@@ -191,6 +191,10 @@ var fleetRoutes = Routes{
 	// One world in, a fleet out: the save is cut down to one surface per server, one
 	// server at a time, and written back as <name>_converted.zip.
 	{"FleetSaveConvert", "POST", "/fleet/saves/convert", RequireAdmin(ConvertSaveHandler), false},
+	// A conversion of a real world runs for tens of minutes: how far it has got, and the
+	// ability to stop it, are part of the feature rather than courtesies.
+	{"FleetSaveConvertStatus", "GET", "/fleet/saves/convert/status", RequireAdmin(ConvertStatusHandler), false},
+	{"FleetSaveConvertCancel", "POST", "/fleet/saves/convert/cancel", RequireAdmin(ConvertCancelHandler), false},
 	{"FleetSaveDownload", "GET", "/fleet/saves/{save}/download", FleetSaveDownloadHandler, false},
 	{"FleetSaveLoad", "POST", "/fleet/saves/{save}/load", RequireAdmin(LoadFleetSaveHandler), false},
 	{"FleetSaveDelete", "DELETE", "/fleet/saves/{save}", RequireAdmin(FleetSaveDeleteHandler), false},

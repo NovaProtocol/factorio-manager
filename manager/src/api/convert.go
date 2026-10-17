@@ -52,7 +52,10 @@ func ConvertSaveHandler(w http.ResponseWriter, r *http.Request) {
 		}()
 	}()
 
+	conversion.start(name, len(registry.List()))
+
 	result, err := convertSave(name, save)
+	conversion.finish(err)
 	if err != nil {
 		fail(w, http.StatusBadGateway, "%s", err)
 		return
@@ -223,47 +226,65 @@ func convertOnOne(node nodes.Node, name string, save []byte) ([]byte, []string, 
 		keep["surfaces"] = []string{node.ID}
 	}
 
-	// The mod answers with JSON inside the node's own reply, so it is a string to decode
-	// twice: once out of the envelope, once as what the mod said.
-	var envelope struct {
-		Output string `json:"output"`
-	}
-	// Answered nothing the first time, on a world this size: the game is still busy and the
-	// RCON reply it has not sent yet arrives as an empty string. That is a retry, not a
-	// refusal, and it is exactly the difference that made a conversion look finished and
-	// produce nothing.
-	// The name is not `raw`: this function reads the world's bytes into a variable of that
-	// name further down, and one of the two would silently eat the other.
-	var stripReply string
-	var stripErr error
-	for attempt := 1; attempt <= 5; attempt++ {
-		stripReply, stripErr = modCallRaw(node, "strip_surfaces", keep)
-		if stripErr == nil && strings.TrimSpace(stripReply) != "" {
-			break
-		}
-		log.Printf("convert: %s strip_surfaces attempt %d answered %q (%v)",
-			node.ID, attempt, truncate(stripReply, 60), stripErr)
-		time.Sleep(10 * time.Second)
-	}
-	if stripErr != nil {
-		return nil, nil, nil, fmt.Errorf("could not strip the surfaces: %w", stripErr)
-	}
-	if strings.TrimSpace(stripReply) == "" {
-		return nil, nil, nil, fmt.Errorf("the strip was never answered: five attempts, nothing said")
-	}
-	if err := json.Unmarshal([]byte(stripReply), &envelope); err != nil {
-		return nil, nil, nil, fmt.Errorf("the strip answered %q, which is not readable: %w",
-			truncate(stripReply, 60), err)
+	// The strip is a job on the server, not a call: a 170MB world cannot be stripped inside
+	// an RCON round trip, which is what made the work vanish while the conversion reported
+	// success. Begun here, watched while it runs, and stopped if somebody asks.
+	if err := callMod(node, "strip_begin", keep); err != nil {
+		return nil, nil, nil, fmt.Errorf("could not begin the strip: %w", err)
 	}
 
-	var stripped struct {
-		Removed  string         `json:"removed"`
-		Emptied  map[string]int `json:"emptied"`
-		Surfaces []string       `json:"surfaces"`
+	deadline := time.Now().Add(90 * time.Minute)
+	for {
+		if conversion.cancelled() {
+			if _, err := modCallRaw(node, "strip_cancel"); err != nil {
+				log.Printf("convert: %s did not stop cleanly: %v", node.ID, err)
+			}
+			return nil, nil, nil, fmt.Errorf("cancelled")
+		}
+
+		raw, err := modCallRaw(node, "strip_status")
+		if err == nil && strings.TrimSpace(raw) != "" {
+			var status struct {
+				Done     bool   `json:"done"`
+				Surface  string `json:"surface"`
+				Phase    string `json:"phase"`
+				Index    int    `json:"index"`
+				Total    int    `json:"total"`
+				Entities int    `json:"entities"`
+				Chunks   int    `json:"chunks"`
+			}
+			if json.Unmarshal([]byte(raw), &status) == nil {
+				conversion.at(node.ID, status.Surface, status.Phase, status.Index, status.Entities, status.Chunks)
+
+				if status.Done {
+					log.Printf("convert: %s stripped: %d entities, %d chunks",
+						node.ID, status.Entities, status.Chunks)
+					break
+				}
+			}
+		}
+
+		if time.Now().After(deadline) {
+			return nil, nil, nil, fmt.Errorf("the strip never finished")
+		}
+
+		time.Sleep(5 * time.Second)
 	}
-	if err := json.Unmarshal([]byte(envelope.Output), &stripped); err != nil {
-		log.Printf("convert: %s answered %q, which is not readable: %v", node.ID, truncate(envelope.Output, 60), err)
+
+	var summary struct {
+		Entities int    `json:"entities"`
+		Chunks   int    `json:"chunks"`
+		Removed  string `json:"removed"`
 	}
+	if raw, err := modCallRaw(node, "strip_finish"); err == nil {
+		if err := json.Unmarshal([]byte(raw), &summary); err != nil {
+			log.Printf("convert: %s strip summary was %q", node.ID, truncate(raw, 80))
+		}
+	} else {
+		return nil, nil, nil, fmt.Errorf("the strip could not be finished: %w", err)
+	}
+
+	log.Printf("convert: %s holds %q after the strip", node.ID, summary.Removed)
 
 	if err := registry.Post(node, "/save", map[string]string{}, nil, nodes.WriteTimeout); err != nil {
 		return nil, nil, nil, fmt.Errorf("could not save the stripped world: %w", err)
@@ -284,7 +305,12 @@ func convertOnOne(node nodes.Node, name string, save []byte) ([]byte, []string, 
 		return nil, nil, nil, err
 	}
 
-	return raw, stripped.Surfaces, stripped.Emptied, nil
+	var removed []string
+	if summary.Removed != "" {
+		removed = strings.Split(summary.Removed, ",")
+	}
+
+	return raw, removed, nil, nil
 }
 
 // waitForLoaded waits until a server is up and its mod has answered, which is the point at
