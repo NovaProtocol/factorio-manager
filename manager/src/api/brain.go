@@ -145,6 +145,10 @@ func runPoll() {
 	// is missing from it.
 	watchdog(states)
 
+	// And the platform list, from the one server that really has them, pushed on only when
+	// it changes.
+	pushPlatforms()
+
 	pushTopology()
 	mergeResearch(states)
 

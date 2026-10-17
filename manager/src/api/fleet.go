@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/OpenFactorioServerManager/factorio-server-manager/nodes"
@@ -591,4 +592,72 @@ func FleetPlatformsHandler(w http.ResponseWriter, r *http.Request) {
 	if _, err := w.Write(raw); err != nil {
 		log.Printf("platforms: writing the answer failed: %v", err)
 	}
+}
+
+// The fleet's platform list, as last pushed, so an order is only sent when it changed.
+var (
+	platformsMu   sync.RWMutex
+	platformsLast string
+)
+
+// pushPlatforms sends the fleet's platform list to every server.
+//
+// The space server is where the platforms really are; every other server holds a copy so
+// its players can see the fleet's platforms and launch to them. Reading from where they are
+// and pushing to all six is the whole of the synchronisation -- what to do with the list is
+// each server's own business, and the mod does it as an order rather than on its own.
+//
+// Only a change is sent. The list is the same on almost every poll, and an RCON round trip
+// per server per poll to say "still nothing" is a cost with no answer to it.
+func pushPlatforms() {
+	space, known := registry.Get("space")
+	if !known {
+		return
+	}
+
+	raw, err := readAll(space, "/platforms")
+	if err != nil {
+		return
+	}
+
+	var reply struct {
+		Platforms json.RawMessage `json:"platforms"`
+	}
+	if err := json.Unmarshal(raw, &reply); err != nil {
+		log.Printf("platforms: the space server's answer is unreadable: %v", err)
+		return
+	}
+
+	// An empty list leaves Lua as an object rather than as an array, so it is normalised
+	// here: a list with nothing in it is still a list.
+	list := string(reply.Platforms)
+	var asArray []json.RawMessage
+	if err := json.Unmarshal(reply.Platforms, &asArray); err != nil {
+		list = "[]"
+	}
+
+	platformsMu.RLock()
+	unchanged := platformsLast == list
+	platformsMu.RUnlock()
+
+	if unchanged {
+		return
+	}
+
+	for _, node := range registry.List() {
+		if !isReachable(node.ID) {
+			continue
+		}
+		if err := registry.Post(node, "/platforms/mirror", map[string]any{
+			"platforms": json.RawMessage(list),
+		}, nil, nodes.WriteTimeout); err != nil {
+			log.Printf("platforms: %s did not take the list: %v", node.ID, err)
+			continue
+		}
+		log.Printf("platforms: %s has the list", node.ID)
+	}
+
+	platformsMu.Lock()
+	platformsLast = list
+	platformsMu.Unlock()
 }
