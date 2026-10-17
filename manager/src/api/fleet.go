@@ -567,3 +567,28 @@ func FleetLogsHandler(w http.ResponseWriter, r *http.Request) {
 
 	WriteResponse(w, out)
 }
+
+// FleetPlatformsHandler is what the fleet's platforms are.
+//
+// One server holds them -- the space server -- and every other server holds a copy of them,
+// so the manager reads the list from where they really are. It is the only thing that has to
+// know which server that is, and what to do with the list is its decision rather than any
+// one server's.
+func FleetPlatformsHandler(w http.ResponseWriter, r *http.Request) {
+	space, known := registry.Get("space")
+	if !known {
+		fail(w, http.StatusBadGateway, "the fleet has no space server")
+		return
+	}
+
+	raw, err := readAll(space, "/platforms")
+	if err != nil {
+		fail(w, http.StatusBadGateway, "the space server did not answer: %s", err)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json;charset=UTF-8")
+	if _, err := w.Write(raw); err != nil {
+		log.Printf("platforms: writing the answer failed: %v", err)
+	}
+}

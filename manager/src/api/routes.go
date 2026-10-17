@@ -175,6 +175,8 @@ var fleetRoutes = Routes{
 	{"FleetPause", "POST", "/fleet/pause", RequireAdmin(FleetPauseHandler), false},
 	{"FleetCommand", "POST", "/fleet/command", RequireAdmin(FleetCommandHandler), false},
 	{"FleetLogs", "GET", "/fleet/logs", FleetLogsHandler, false},
+	// The platforms, read from the one server that really runs them.
+	{"FleetPlatforms", "GET", "/fleet/platforms", FleetPlatformsHandler, false},
 
 	{"FleetSettings", "GET", "/fleet/settings", RequireAdmin(FleetSettingsHandler), false},
 	{"FleetSettingsSave", "PUT", "/fleet/settings", RequireAdmin(FleetSettingsHandler), false},

@@ -348,6 +348,21 @@ func registerProcess(mux *http.ServeMux, node *Node, cfg Config) {
 		writeJSON(w, http.StatusOK, value)
 	})
 
+	// What this server's platforms are, read from the mod when it is asked rather than
+	// cached: nothing else on the node depends on it, and the answer is small.
+	mux.HandleFunc("GET /platforms", func(w http.ResponseWriter, r *http.Request) {
+		raw, err := node.modCall("platforms")
+		if err != nil {
+			errorJSON(w, http.StatusConflict, err)
+			return
+		}
+
+		// The mod answers with JSON inside its own reply; it is passed on as it stands, so
+		// there is one shape to keep straight rather than two.
+		w.Header().Set("Content-Type", "application/json;charset=UTF-8")
+		_, _ = w.Write([]byte(raw))
+	})
+
 	mux.HandleFunc("GET /log/tail", func(w http.ResponseWriter, r *http.Request) {
 		lines, err := node.logTail(envInt("LOG_TAIL_LINES", 500))
 		if err != nil {
