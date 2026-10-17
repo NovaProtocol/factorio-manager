@@ -32,6 +32,11 @@ const Saves = ({serverStatus, board}) => {
     const [detail, setDetail] = useState(null);
     const [cancelling, setCancelling] = useState(false);
 
+    // A save being converted has no archive yet. Asking for it is what produced
+    // "no save called ... no such file or directory" on a click.
+    const converting = conversion && conversion.running && conversion.save
+        && selected === conversion.save + "_converted";
+
     const size = bytes => (bytes || 0) > (1 << 20)
         ? `${((bytes || 0) / (1 << 20)).toFixed(1)} MB`
         : `${Math.round((bytes || 0) / 1024)} KB`;
@@ -68,14 +73,32 @@ const Saves = ({serverStatus, board}) => {
     // upload bar finishing says nothing about whether a world was cut down.
     // Clicking a save shows what it holds: one file per server, and how big each one is.
     useEffect(() => {
+        if (converting) {
+            // Its planets come from the conversion itself: which is being converted, which
+            // are done and how big theirs came out, and which have not started.
+            setDetail({
+                name: selected,
+                size: null,
+                facts: null,
+                entries: (board || []).map(server => ({
+                    server: server.id,
+                    size: (conversion.sizes || {})[server.id] || 0,
+                    state: conversion.server === server.id ? "converting"
+                        : (conversion.done || []).includes(server.id) ? "done" : "waiting",
+                })),
+            });
+            return;
+        }
+
         if (!selected) {
             setDetail(null);
             return;
         }
+
         let live = true;
         savesResource.detail(selected).then(d => live && setDetail(d)).catch(() => live && setDetail(null));
         return () => { live = false; };
-    }, [selected]);
+    }, [selected, converting, board, conversion]);
 
     useEffect(() => {
         let timer;
@@ -229,7 +252,9 @@ const Saves = ({serverStatus, board}) => {
 
             <Panel
                 className="mb-4"
-                title={selected ? `${selected} — what it holds` : "Save details"}
+                title={converting
+                    ? `${selected} — converting now${conversion.total ? `, server ${conversion.index || 1} of ${conversion.total}` : ""}`
+                    : selected ? `${selected} — what it holds` : "Save details"}
                 content={
                     !selected
                         ? <p className="text-gray-light">Click a save above to see what it holds.</p>
@@ -264,9 +289,13 @@ const Saves = ({serverStatus, board}) => {
                                                 {detail.size ? `${Math.round(100 * entry.size / detail.size)}%` : "—"}
                                             </td>
                                             <td className="py-1">
-                                                {conversion && conversion.running && conversion.server === entry.server
+                                                {entry.state === "converting"
                                                     ? <span className="text-orange">converting</span>
-                                                    : <span className="text-gray-light">—</span>}
+                                                    : entry.state === "done"
+                                                        ? <span className="text-green">done</span>
+                                                        : entry.state === "waiting"
+                                                            ? <span className="text-gray-light">waiting</span>
+                                                            : <span className="text-gray-light">—</span>}
                                             </td>
                                         </tr>
                                     ))}
