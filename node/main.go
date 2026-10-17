@@ -390,6 +390,34 @@ func registerProcess(mux *http.ServeMux, node *Node, cfg Config) {
 		_, _ = w.Write([]byte(raw))
 	})
 
+	// Convert this server's world from a save that has been placed in its saves directory.
+	//
+	// The node runs the whole sequence; the manager's part is to hand the file over and take
+	// the result back.
+	mux.HandleFunc("POST /convert", func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Save string `json:"save"`
+			Keep string `json:"keep"`
+		}
+		if err := decode(r, &body); err != nil {
+			errorJSON(w, http.StatusBadRequest, err)
+			return
+		}
+		if body.Save == "" || body.Keep == "" {
+			errorJSON(w, http.StatusBadRequest, fmt.Errorf("a save and the surface to keep are required"))
+			return
+		}
+
+		out, err := node.submit("convert", 2*time.Hour, func() (any, error) {
+			return node.convert(body.Save, body.Keep)
+		})
+		if err != nil {
+			errorJSON(w, http.StatusConflict, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, out)
+	})
+
 	mux.HandleFunc("GET /log/tail", func(w http.ResponseWriter, r *http.Request) {
 		lines, err := node.logTail(envInt("LOG_TAIL_LINES", 500))
 		if err != nil {
