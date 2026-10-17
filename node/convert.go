@@ -17,7 +17,7 @@ import (
 //
 // It must be run with nobody connected. Everything here is a world change, world changes are
 // not replicated to clients, and a client that is joining still counts as a player.
-func (n *Node) convert(save, keep string) (any, error) {
+func (n *Node) convert(save, keep, version string) (any, error) {
 	if n.processRunning() {
 		if err := n.stop(); err != nil {
 			return nil, fmt.Errorf("could not stop the running server: %w", err)
@@ -27,9 +27,14 @@ func (n *Node) convert(save, keep string) (any, error) {
 		}
 	}
 
-	version := n.installedVersion()
+	// The version is given, not looked up: installedVersion() answers only while a game is
+	// already running, so a conversion (which starts one) got an empty string and refused to
+	// do anything at all. This is the same version the /start route starts with.
 	if version == "" {
-		return nil, fmt.Errorf("no game is installed on this node")
+		version = n.installedVersion()
+	}
+	if version == "" {
+		return nil, fmt.Errorf("no version to start the game with")
 	}
 
 	if err := n.start(version, save); err != nil {

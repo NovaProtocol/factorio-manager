@@ -396,8 +396,9 @@ func registerProcess(mux *http.ServeMux, node *Node, cfg Config) {
 	// the result back.
 	mux.HandleFunc("POST /convert", func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
-			Save string `json:"save"`
-			Keep string `json:"keep"`
+			Save    string `json:"save"`
+			Keep    string `json:"keep"`
+			Version string `json:"version"`
 		}
 		if err := decode(r, &body); err != nil {
 			errorJSON(w, http.StatusBadRequest, err)
@@ -408,8 +409,13 @@ func registerProcess(mux *http.ServeMux, node *Node, cfg Config) {
 			return
 		}
 
+		version := body.Version
+		if version == "" {
+			version = cfg.Version
+		}
+
 		out, err := node.submit("convert", 2*time.Hour, func() (any, error) {
-			return node.convert(body.Save, body.Keep)
+			return node.convert(body.Save, body.Keep, version)
 		})
 		if err != nil {
 			errorJSON(w, http.StatusConflict, err)
