@@ -644,6 +644,9 @@ func pushPlatforms() {
 		return
 	}
 
+	delivered := 0
+	refused := 0
+
 	for _, node := range registry.List() {
 		if !isReachable(node.ID) {
 			continue
@@ -651,13 +654,20 @@ func pushPlatforms() {
 		if err := registry.Post(node, "/platforms/mirror", map[string]any{
 			"platforms": json.RawMessage(list),
 		}, nil, nodes.WriteTimeout); err != nil {
+			refused++
 			log.Printf("platforms: %s did not take the list: %v", node.ID, err)
 			continue
 		}
+		delivered++
 		log.Printf("platforms: %s has the list", node.ID)
 	}
 
-	platformsMu.Lock()
-	platformsLast = list
-	platformsMu.Unlock()
+	// Only a list every server took is remembered as delivered. A push that was refused --
+	// by a node that had just been replaced, as it happened -- counted as done and was never
+	// tried again, and the fleet went on without the platforms it had been told about.
+	if refused == 0 && delivered > 0 {
+		platformsMu.Lock()
+		platformsLast = list
+		platformsMu.Unlock()
+	}
 }
