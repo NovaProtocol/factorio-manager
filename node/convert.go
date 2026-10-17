@@ -47,9 +47,20 @@ func (n *Node) convert(save, keep string) (any, error) {
 		return nil, fmt.Errorf("could not list the surfaces: %w", err)
 	}
 
+	// A space server keeps its platforms, and they are surfaces of their own: keeping "space"
+	// is not a surface name, so without this the space server would clear the very platforms
+	// the fleet intends it to hold.
+	platforms := map[string]bool{}
+	for _, name := range n.platformSurfaces() {
+		platforms[name] = true
+	}
+
 	cleared := map[string]any{}
 	for _, name := range surfaces {
 		if name == "" || name == keep {
+			continue
+		}
+		if keep == "space" && platforms[name] {
 			continue
 		}
 
@@ -131,4 +142,36 @@ func (n *Node) waitIdentified(limit time.Duration) bool {
 	}
 
 	return false
+}
+
+// platformSurfaces is the surfaces that belong to a platform, which a space server keeps.
+func (n *Node) platformSurfaces() []string {
+	raw, err := n.modCall("surfaces")
+	if err != nil {
+		return nil
+	}
+
+	var answer struct {
+		Platforms string `json:"platforms"`
+		Output    string `json:"output"`
+	}
+	if err := json.Unmarshal([]byte(raw), &answer); err != nil {
+		return nil
+	}
+
+	list := answer.Platforms
+	if list == "" && answer.Output != "" {
+		var inner struct {
+			Platforms string `json:"platforms"`
+		}
+		if err := json.Unmarshal([]byte(answer.Output), &inner); err == nil {
+			list = inner.Platforms
+		}
+	}
+
+	if list == "" {
+		return nil
+	}
+
+	return strings.Split(list, ",")
 }
