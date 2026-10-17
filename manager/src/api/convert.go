@@ -41,6 +41,16 @@ func ConvertSaveHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Whatever happens next, the fleet is put back on its own worlds: a conversion stops all
+	// six servers -- it has to, one at a time, to load a world -- and one that fails must not
+	// leave them stopped. That is exactly what a 170MB save did.
+	defer func() {
+		go func() {
+			time.Sleep(5 * time.Second)
+			fleetAction("/start", map[string]string{}, nodes.LifecycleTimeout, false)
+		}()
+	}()
+
 	result, err := convertSave(name, save)
 	if err != nil {
 		fail(w, http.StatusBadGateway, "%s", err)
@@ -173,16 +183,17 @@ func convertOnOne(node nodes.Node, name string, save []byte) ([]byte, []string, 
 		return nil, nil, nil, fmt.Errorf("could not start on the save: %w", err)
 	}
 
-	if !waitForLoaded(node, 3*time.Minute) {
+	// A save this fleet is asked to convert can be a hundred megabytes or more, and the
+	// game has to load all of it before its surfaces can be touched: three minutes was a
+	// guess about the size of the world, and a real one did not fit in it.
+	if !waitForLoaded(node, 30*time.Minute) {
 		return nil, nil, nil, fmt.Errorf("the server never came up on the save")
 	}
 
 	// Every planet this fleet knows about, before anything is taken away. A save may have
 	// been made before a planet existed -- or by a player who never went there -- and a
 	// server without its own surface is the thing this whole conversion exists to avoid.
-	if err := registry.Post(node, "/call", map[string]any{
-		"fn": "create_surfaces", "args": []any{},
-	}, nil, nodes.LifecycleTimeout); err != nil {
+	if err := callMod(node, "create_surfaces"); err != nil {
 		log.Printf("convert: %s could not create the surfaces, carrying on: %v", node.ID, err)
 	}
 
@@ -201,10 +212,29 @@ func convertOnOne(node nodes.Node, name string, save []byte) ([]byte, []string, 
 	var envelope struct {
 		Output string `json:"output"`
 	}
-	if err := registry.Post(node, "/call", map[string]any{
-		"fn": "strip_surfaces", "args": []any{keep},
-	}, &envelope, nodes.LifecycleTimeout); err != nil {
-		return nil, nil, nil, fmt.Errorf("could not strip the surfaces: %w", err)
+	// Answered nothing the first time, on a world this size: the game is still busy and the
+	// RCON reply it has not sent yet arrives as an empty string. That is a retry, not a
+	// refusal, and it is exactly the difference that made a conversion look finished and
+	// produce nothing.
+	// The name is not `raw`: this function reads the world's bytes into a variable of that
+	// name further down, and one of the two would silently eat the other.
+	var stripReply string
+	var stripErr error
+	for attempt := 1; attempt <= 5; attempt++ {
+		stripReply, stripErr = modCallRaw(node, "strip_surfaces", keep)
+		if stripErr == nil && strings.TrimSpace(stripReply) != "" {
+			break
+		}
+		log.Printf("convert: %s strip_surfaces attempt %d answered %q (%v)",
+			node.ID, attempt, truncate(stripReply, 60), stripErr)
+		time.Sleep(10 * time.Second)
+	}
+	if stripErr != nil {
+		return nil, nil, nil, fmt.Errorf("could not strip the surfaces: %w", stripErr)
+	}
+	if err := json.Unmarshal([]byte(stripReply), &envelope); err != nil {
+		log.Printf("convert: %s answered %q, which is not readable: %v",
+			node.ID, truncate(stripReply, 60), err)
 	}
 
 	var stripped struct {
@@ -213,7 +243,7 @@ func convertOnOne(node nodes.Node, name string, save []byte) ([]byte, []string, 
 		Surfaces []string       `json:"surfaces"`
 	}
 	if err := json.Unmarshal([]byte(envelope.Output), &stripped); err != nil {
-		log.Printf("convert: %s answered %q, which is not readable: %v", node.ID, envelope.Output, err)
+		log.Printf("convert: %s answered %q, which is not readable: %v", node.ID, truncate(envelope.Output, 60), err)
 	}
 
 	if err := registry.Post(node, "/save", map[string]string{}, nil, nodes.WriteTimeout); err != nil {
@@ -309,4 +339,45 @@ func writeConvertedArchive(name string, stripped map[string][]byte) (string, err
 	}
 
 	return path, nil
+}
+
+// callMod asks the mod something and waits for an answer that is not empty.
+//
+// A reply of nothing is not a refusal: while the game is loading a large world it answers
+// later than the RCON timeout, and an empty string is what arrives instead. Retried, because
+// the alternative is a conversion that reports success and changes nothing.
+func callMod(node nodes.Node, fn string, args ...any) error {
+	for attempt := 1; attempt <= 5; attempt++ {
+		raw, err := modCallRaw(node, fn, args...)
+		if err == nil && strings.TrimSpace(raw) != "" {
+			return nil
+		}
+		log.Printf("convert: %s %s attempt %d answered %q (%v)", node.ID, fn, attempt, truncate(raw, 60), err)
+		time.Sleep(10 * time.Second)
+	}
+
+	return fmt.Errorf("%s never answered %s", node.ID, fn)
+}
+
+// modCallRaw runs one mod call and returns the envelope's output as it came.
+func modCallRaw(node nodes.Node, fn string, args ...any) (string, error) {
+	var envelope struct {
+		Output string `json:"output"`
+	}
+
+	err := registry.Post(node, "/call", map[string]any{
+		"fn": fn, "args": args,
+	}, &envelope, nodes.LifecycleTimeout)
+	if err != nil {
+		return "", err
+	}
+
+	return envelope.Output, nil
+}
+
+func truncate(text string, limit int) string {
+	if len(text) <= limit {
+		return text
+	}
+	return text[:limit] + "..."
 }
