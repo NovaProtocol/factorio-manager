@@ -348,54 +348,18 @@ func registerProcess(mux *http.ServeMux, node *Node, cfg Config) {
 		writeJSON(w, http.StatusOK, value)
 	})
 
-	// What this server's platforms are, read from the mod when it is asked rather than
-	// cached: nothing else on the node depends on it, and the answer is small.
+	// What this server's platforms are, from the cache the housekeeping loop fills: the
+	// manager polls this every few seconds and must not be made to wait on an RCON round
+	// trip, which is what a live read here amounted to -- an empty body every poll.
 	mux.HandleFunc("GET /platforms", func(w http.ResponseWriter, r *http.Request) {
-		raw, err := node.modCall("platforms")
-		if err != nil {
-			errorJSON(w, http.StatusConflict, err)
-			return
-		}
-
-		// The mod answers with JSON inside the node's own envelope, so the envelope comes
-		// off here: what is passed on is the mod's reply, not the transport around it.
-		var envelope struct {
-			Output string `json:"output"`
-		}
-		if err := json.Unmarshal([]byte(raw), &envelope); err == nil && envelope.Output != "" {
-			raw = envelope.Output
-		}
+		state := node.state.snapshot()
 
 		w.Header().Set("Content-Type", "application/json;charset=UTF-8")
-		_, _ = w.Write([]byte(raw))
-	})
-
-	// An order rather than a question: the manager pushes the fleet's platform list and this
-	// server's copies are made to match it.
-	mux.HandleFunc("POST /platforms/mirror", func(w http.ResponseWriter, r *http.Request) {
-		var body struct {
-			Platforms []json.RawMessage `json:"platforms"`
-		}
-		if err := decode(r, &body); err != nil {
-			errorJSON(w, http.StatusBadRequest, err)
+		if len(state.Platforms) == 0 {
+			_, _ = w.Write([]byte(`{"instance":"` + node.instance + `","platforms":[]}`))
 			return
 		}
-
-		raw, err := node.modCall("mirror_platforms", body.Platforms)
-		if err != nil {
-			errorJSON(w, http.StatusConflict, err)
-			return
-		}
-
-		var envelope struct {
-			Output string `json:"output"`
-		}
-		if err := json.Unmarshal([]byte(raw), &envelope); err == nil && envelope.Output != "" {
-			raw = envelope.Output
-		}
-
-		w.Header().Set("Content-Type", "application/json;charset=UTF-8")
-		_, _ = w.Write([]byte(raw))
+		_, _ = w.Write(state.Platforms)
 	})
 
 	mux.HandleFunc("GET /log/tail", func(w http.ResponseWriter, r *http.Request) {
