@@ -177,12 +177,25 @@ func convertSave(name string, save []byte) (*convertResult, error) {
 // through cutting itself down should not also be running -- and saved on the way out, so
 // what comes back is the world as this server now has it.
 func convertOnOne(node nodes.Node, name string, save []byte) ([]byte, []string, map[string]int, error) {
-	// Stopped first: a server that is running holds its own world, and it cannot be
-	// started on another one while it does.
+	// The game is put in a known state before anything is placed on it: stopped if it is
+	// running, because a server holds its own world in memory and cannot be started on
+	// another one while it does -- and started if it is not, because the strip is a job that
+	// advances on ticks and needs a game that is running.
+	//
+	// It used to depend on whatever state it inherited. An aborted run or a deploy leaves
+	// servers stopped, and four of six then failed with "not running" and "connection
+	// refused" when their turn came.
 	if health, err := registry.Health(node); err == nil && health.Running {
 		if err := registry.Post(node, "/stop", map[string]string{}, nil, nodes.LifecycleTimeout); err != nil {
-			return nil, nil, nil, fmt.Errorf("could not stop the running server: %w", err)
+			log.Printf("convert: %s would not stop cleanly, stopping it outright: %v", node.ID, err)
+			if err := registry.Post(node, "/kill", map[string]string{}, nil, nodes.WriteTimeout); err != nil {
+				log.Printf("convert: %s would not stop: %v", node.ID, err)
+			}
 		}
+	}
+
+	if err := ensureRunning(node); err != nil {
+		return nil, nil, nil, err
 	}
 
 	// Under a name of its own, never the one it arrived with: an upload called
@@ -291,7 +304,7 @@ func convertOnOne(node nodes.Node, name string, save []byte) ([]byte, []string, 
 
 	log.Printf("convert: %s holds %q after the strip", node.ID, summary.Removed)
 
-	if err := registry.Post(node, "/save", map[string]string{}, nil, nodes.WriteTimeout); err != nil {
+	if err := retryPost(node, "/save", map[string]string{}); err != nil {
 		return nil, nil, nil, fmt.Errorf("could not save the stripped world: %w", err)
 	}
 
@@ -430,4 +443,47 @@ func truncate(text string, limit int) string {
 		return text
 	}
 	return text[:limit] + "..."
+}
+
+// ensureRunning makes sure a server's game is up, and waits for it.
+//
+// A conversion needs the game running before it strips -- the work advances on ticks -- and
+// it must not depend on inheriting a running fleet: an aborted run or a deploy leaves
+// servers stopped, and their turn then fails with "not running".
+func ensureRunning(node nodes.Node) error {
+	for attempt := 1; attempt <= 3; attempt++ {
+		if health, err := registry.Health(node); err == nil && health.Running && health.Identified {
+			return nil
+		}
+
+		// Refused when one is already running, which is a state this is happy to find.
+		if err := registry.Post(node, "/start", map[string]string{}, nil, nodes.LifecycleTimeout); err != nil {
+			log.Printf("convert: %s could not be started (attempt %d): %v", node.ID, attempt, err)
+		}
+
+		deadline := time.Now().Add(20 * time.Minute)
+		for time.Now().Before(deadline) {
+			if health, err := registry.Health(node); err == nil && health.Running && health.Identified {
+				return nil
+			}
+			time.Sleep(3 * time.Second)
+		}
+	}
+
+	return fmt.Errorf("%s never came up", node.ID)
+}
+
+// retryPost asks a few times. A game that has just had a world cut out of it is busy, and
+// "connection refused" from a server that is working on something else is not a failure.
+func retryPost(node nodes.Node, path string, payload any) error {
+	var err error
+	for attempt := 1; attempt <= 6; attempt++ {
+		if err = registry.Post(node, path, payload, nil, nodes.LifecycleTimeout); err == nil {
+			return nil
+		}
+		log.Printf("convert: %s %s attempt %d: %v", node.ID, path, attempt, err)
+		time.Sleep(10 * time.Second)
+	}
+
+	return err
 }
