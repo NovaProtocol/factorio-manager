@@ -25,6 +25,7 @@ type convertJob struct {
 	Entities int               `json:"entities"`
 	Chunks   int               `json:"chunks"`
 	Done     []string          `json:"done"`
+	Sizes    map[string]int64  `json:"sizes,omitempty"`
 	Failed   map[string]string `json:"failed,omitempty"`
 	Error    string            `json:"error,omitempty"`
 	Started  time.Time         `json:"started,omitempty"`
@@ -63,11 +64,17 @@ func (j *convertJob) at(node, surface, phase string, index int, entities, chunks
 	j.Index, j.Entities, j.Chunks = index, entities, chunks
 }
 
-func (j *convertJob) converted(node string) {
+// converted records a server that finished, and how big the save it produced is: the
+// manager holds those bytes for a moment, so it knows something the archive cannot say yet.
+func (j *convertJob) converted(node string, size int64) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 
 	j.Done = append(j.Done, node)
+	if j.Sizes == nil {
+		j.Sizes = map[string]int64{}
+	}
+	j.Sizes[node] = size
 }
 
 func (j *convertJob) failed(node string, err error) {
@@ -127,6 +134,7 @@ func (j *convertJob) snapshot() map[string]any {
 		"entities": j.Entities,
 		"chunks":   j.Chunks,
 		"done":     done,
+		"sizes":    j.Sizes,
 		"failed":   j.Failed,
 		"error":    j.Error,
 		"started":  j.Started,

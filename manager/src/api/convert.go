@@ -115,15 +115,15 @@ func convertSave(name string, save []byte) (*convertResult, error) {
 
 	stripped := map[string][]byte{}
 
-	for _, node := range registry.List() {
+	for i, node := range registry.List() {
 		if !isReachable(node.ID) {
 			result.Servers[node.ID] = "unreachable"
 			continue
 		}
 
 		// Said out loud while it runs: a conversion is tens of minutes per server and the
-		// page has to be able to say which one.
-		conversion.at(node.ID, "", "converting", 0, 0, 0)
+		// page has to be able to say which one, and which are done.
+		conversion.at(node.ID, "", "converting", i+1, 0, 0)
 		log.Printf("convert: %s is being converted", node.ID)
 
 		out, err := convertOnOne(node, name, save)
@@ -135,6 +135,7 @@ func convertSave(name string, save []byte) (*convertResult, error) {
 
 		stripped[node.ID] = out
 		result.Servers[node.ID] = "ok"
+		conversion.converted(node.ID, int64(len(out)))
 
 	}
 
