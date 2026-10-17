@@ -628,13 +628,34 @@ func pushPlatforms() {
 		return
 	}
 
-	// An empty list leaves Lua as an object rather than as an array, so it is normalised
-	// here: a list with nothing in it is still a list.
-	list := string(reply.Platforms)
-	var asArray []json.RawMessage
-	if err := json.Unmarshal(reply.Platforms, &asArray); err != nil {
-		list = "[]"
+	// What is pushed is what the fleet should have, which is not quite what the space server
+	// has: a platform scheduled for deletion is on its way out, and a copy of something that
+	// is leaving is a copy everybody should lose now rather than in a tick or two. The
+	// decision is made here because it is a decision, and this is the thing that decides.
+	var entries []struct {
+		Name       string `json:"name"`
+		Location   string `json:"location"`
+		DeletingIn uint32 `json:"deleting_in"`
 	}
+	if err := json.Unmarshal(reply.Platforms, &entries); err != nil {
+		// An empty list leaves Lua as an object rather than an array.
+		entries = nil
+	}
+
+	keeping := make([]map[string]string, 0, len(entries))
+	for _, entry := range entries {
+		if entry.DeletingIn > 0 || entry.Name == "" {
+			continue
+		}
+		keeping = append(keeping, map[string]string{"name": entry.Name, "location": entry.Location})
+	}
+
+	encoded, err := json.Marshal(keeping)
+	if err != nil {
+		log.Printf("platforms: could not build the list: %v", err)
+		return
+	}
+	list := string(encoded)
 
 	platformsMu.RLock()
 	unchanged := platformsLast == list
