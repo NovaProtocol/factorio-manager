@@ -39,10 +39,20 @@ func (j *convertJob) start(save string, total int) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 
-	*j = convertJob{
-		Running: true, Save: save, Total: total,
-		Done: []string{}, Failed: map[string]string{}, Started: time.Now(),
-	}
+	// Field by field, and never `*j = convertJob{...}`: that copies the mutex that is
+	// currently held, so the deferred Unlock unlocks a fresh one -- "unlock of unlocked
+	// mutex", which is fatal, and which killed the manager mid-request and answered the
+	// conversion with an empty reply in 28 milliseconds.
+	j.Running = true
+	j.Save = save
+	j.Total = total
+	j.Index, j.Entities, j.Chunks = 0, 0, 0
+	j.Server, j.Surface, j.Phase, j.Error = "", "", "", ""
+	j.Done = []string{}
+	j.Failed = map[string]string{}
+	j.Started = time.Now()
+	j.Finished = time.Time{}
+	j.cancel = false
 }
 
 func (j *convertJob) at(node, surface, phase string, index int, entities, chunks int) {
