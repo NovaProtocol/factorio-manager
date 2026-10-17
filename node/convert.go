@@ -41,6 +41,14 @@ func (n *Node) convert(save, keep, version string) (any, error) {
 		return nil, fmt.Errorf("could not start on %s: %w", save, err)
 	}
 
+	// The game is told what it is, here, by the conversion.
+	//
+	// Identification normally happens in the node's housekeeping loop, and a conversion holds
+	// the node's command queue for as long as it runs -- so nothing else gets a turn, the mod
+	// stays unconfigured, and every call it exposes refuses. That is what made a conversion
+	// load a world perfectly and then cut nothing down.
+	n.ensureIdentified()
+
 	// A 170MB world takes as long as it takes, and nothing can be done to it until the game
 	// has it.
 	if !n.waitIdentified(45 * time.Minute) {
