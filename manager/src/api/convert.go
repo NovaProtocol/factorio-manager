@@ -27,10 +27,11 @@ import (
 // cut it down, and six of those at once is six copies of the same world in memory.
 
 type convertResult struct {
-	Name     string                    `json:"name"`
-	Servers  map[string]string         `json:"servers"`
-	Surfaces map[string][]string       `json:"surfaces,omitempty"`
-	Emptied  map[string]map[string]int `json:"emptied,omitempty"`
+	Name     string              `json:"name"`
+	Servers  map[string]string   `json:"servers"`
+	Surfaces map[string][]string `json:"surfaces,omitempty"`
+
+	Emptied map[string]map[string]int `json:"emptied,omitempty"`
 }
 
 // ConvertSaveHandler takes an uploaded save and writes the fleet's version of it.
@@ -120,7 +121,7 @@ func convertSave(name string, save []byte) (*convertResult, error) {
 			continue
 		}
 
-		out, surfaces, emptied, err := convertOnOne(node, name, save)
+		out, err := convertOnOne(node, name, save)
 		if err != nil {
 			log.Printf("convert: %s: %v", node.ID, err)
 			result.Servers[node.ID] = err.Error()
@@ -129,9 +130,7 @@ func convertSave(name string, save []byte) (*convertResult, error) {
 
 		stripped[node.ID] = out
 		result.Servers[node.ID] = "ok"
-		result.Surfaces[node.ID] = surfaces
-		result.Emptied[node.ID] = emptied
-		log.Printf("convert: %s now holds %v", node.ID, surfaces)
+
 	}
 
 	// Every server or none. A partial archive is worse than a failure: it looks like a
@@ -176,159 +175,39 @@ func convertSave(name string, save []byte) (*convertResult, error) {
 // before that happens -- commands still work while paused, and a world that is halfway
 // through cutting itself down should not also be running -- and saved on the way out, so
 // what comes back is the world as this server now has it.
-func convertOnOne(node nodes.Node, name string, save []byte) ([]byte, []string, map[string]int, error) {
-	// The game is put in a known state before anything is placed on it: stopped if it is
-	// running, because a server holds its own world in memory and cannot be started on
-	// another one while it does -- and started if it is not, because the strip is a job that
-	// advances on ticks and needs a game that is running.
+func convertOnOne(node nodes.Node, name string, save []byte) ([]byte, error) {
+	// The node drives the sequence now: it is placed on the server under a name of its own,
+	// one call does everything on that server -- start, every surface but this one cleared
+	// in turn, save, stop -- and the result is read back and the file removed.
 	//
-	// It used to depend on whatever state it inherited. An aborted run or a deploy leaves
-	// servers stopped, and four of six then failed with "not running" and "connection
-	// refused" when their turn came.
-	if health, err := registry.Health(node); err == nil && health.Running {
-		if err := registry.Post(node, "/stop", map[string]string{}, nil, nodes.LifecycleTimeout); err != nil {
-			log.Printf("convert: %s would not stop cleanly, stopping it outright: %v", node.ID, err)
-			if err := registry.Post(node, "/kill", map[string]string{}, nil, nodes.WriteTimeout); err != nil {
-				log.Printf("convert: %s would not stop: %v", node.ID, err)
-			}
-		}
-	}
-
-	if err := ensureRunning(node); err != nil {
-		return nil, nil, nil, err
-	}
-
-	// Under a name of its own, never the one it arrived with: an upload called
-	// "nauvis.zip" would otherwise land on top of the nauvis server's own world.
+	// A name of its own, never the one it arrived with: an upload called nauvis.zip would
+	// otherwise land on top of the nauvis server's own world.
 	fileName := name + "-converting.zip"
+
+	if err := registry.Put(node, "/saves/"+fileName, strings.NewReader(string(save)), nil, nodes.WriteTimeout); err != nil {
+		return nil, fmt.Errorf("could not place the save: %w", err)
+	}
+
 	defer func() {
 		if err := registry.Delete(node, "/saves/"+fileName, nodes.WriteTimeout); err != nil {
-			log.Printf("convert: could not remove %s from %s afterwards: %v", fileName, node.ID, err)
+			log.Printf("convert: %s still holds %s: %v", node.ID, fileName, err)
 		}
 	}()
 
-	if err := registry.Put(node, "/saves/"+fileName, strings.NewReader(string(save)), nil, nodes.WriteTimeout); err != nil {
-		return nil, nil, nil, fmt.Errorf("could not place the save: %w", err)
-	}
-
-	if err := registry.Post(node, "/start", map[string]string{"save": fileName}, nil, nodes.LifecycleTimeout); err != nil {
-		return nil, nil, nil, fmt.Errorf("could not start on the save: %w", err)
-	}
-
-	// A save this fleet is asked to convert can be a hundred megabytes or more, and the
-	// game has to load all of it before its surfaces can be touched: three minutes was a
-	// guess about the size of the world, and a real one did not fit in it.
-	if !waitForLoaded(node, 30*time.Minute) {
-		return nil, nil, nil, fmt.Errorf("the server never came up on the save")
-	}
-
-	// Every planet this fleet knows about, before anything is taken away. A save may have
-	// been made before a planet existed -- or by a player who never went there -- and a
-	// server without its own surface is the thing this whole conversion exists to avoid.
-	if err := callMod(node, "create_surfaces"); err != nil {
-		log.Printf("convert: %s could not create the surfaces, carrying on: %v", node.ID, err)
-	}
-
-	// Deliberately not paused while the strip runs. Tick handlers do not fire while the game
-	// is paused, and the strip advances a batch per tick -- so pausing first, as this used
-	// to, made the job begin and then never take a single step: "stripping 4 surface(s)" and
-	// then eight minutes of nothing, with no error to explain it. Commands work while
-	// paused, which is why this looked safe; ticks do not.
-	//
-	// The game runs while its world is being cut down, and is stopped afterwards as usual:
-	// save, then stop.
-
-	keep := map[string]any{"platforms": node.Kind == "space", "surfaces": []string{}}
-	if node.Kind != "space" {
-		// A planet server keeps its own planet and nothing else.
-		keep["surfaces"] = []string{node.ID}
-	}
-
-	// The strip is a job on the server, not a call: a 170MB world cannot be stripped inside
-	// an RCON round trip, which is what made the work vanish while the conversion reported
-	// success. Begun here, watched while it runs, and stopped if somebody asks.
-	if err := callMod(node, "strip_begin", keep); err != nil {
-		return nil, nil, nil, fmt.Errorf("could not begin the strip: %w", err)
-	}
-
-	deadline := time.Now().Add(90 * time.Minute)
-	for {
-		if conversion.cancelled() {
-			if _, err := modCallRaw(node, "strip_cancel"); err != nil {
-				log.Printf("convert: %s did not stop cleanly: %v", node.ID, err)
-			}
-			return nil, nil, nil, fmt.Errorf("cancelled")
-		}
-
-		raw, err := modCallRaw(node, "strip_status")
-		if err == nil && strings.TrimSpace(raw) != "" {
-			var status struct {
-				Done     bool   `json:"done"`
-				Surface  string `json:"surface"`
-				Phase    string `json:"phase"`
-				Index    int    `json:"index"`
-				Total    int    `json:"total"`
-				Entities int    `json:"entities"`
-				Chunks   int    `json:"chunks"`
-			}
-			if json.Unmarshal([]byte(raw), &status) == nil {
-				conversion.at(node.ID, status.Surface, status.Phase, status.Index, status.Entities, status.Chunks)
-
-				if status.Done {
-					log.Printf("convert: %s stripped: %d entities, %d chunks",
-						node.ID, status.Entities, status.Chunks)
-					break
-				}
-			}
-		}
-
-		if time.Now().After(deadline) {
-			return nil, nil, nil, fmt.Errorf("the strip never finished")
-		}
-
-		time.Sleep(5 * time.Second)
-	}
-
-	var summary struct {
-		Entities int    `json:"entities"`
-		Chunks   int    `json:"chunks"`
-		Removed  string `json:"removed"`
-	}
-	if raw, err := modCallRaw(node, "strip_finish"); err == nil {
-		if err := json.Unmarshal([]byte(raw), &summary); err != nil {
-			log.Printf("convert: %s strip summary was %q", node.ID, truncate(raw, 80))
-		}
-	} else {
-		return nil, nil, nil, fmt.Errorf("the strip could not be finished: %w", err)
-	}
-
-	log.Printf("convert: %s holds %q after the strip", node.ID, summary.Removed)
-
-	if err := retryPost(node, "/save", map[string]string{}); err != nil {
-		return nil, nil, nil, fmt.Errorf("could not save the stripped world: %w", err)
-	}
-
-	if err := registry.Post(node, "/stop", map[string]string{}, nil, nodes.LifecycleTimeout); err != nil {
-		return nil, nil, nil, fmt.Errorf("could not stop afterwards: %w", err)
+	if err := registry.Post(node, "/convert", map[string]string{
+		"save": fileName,
+		"keep": node.ID,
+	}, nil, 2*time.Hour); err != nil {
+		return nil, fmt.Errorf("the conversion failed: %w", err)
 	}
 
 	response, err := registry.Stream(node, "/saves/"+fileName, nodes.WriteTimeout)
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("could not read the stripped save back: %w", err)
+		return nil, fmt.Errorf("could not read the converted save back: %w", err)
 	}
 	defer response.Body.Close()
 
-	raw, err := io.ReadAll(response.Body)
-	if err != nil {
-		return nil, nil, nil, err
-	}
-
-	var removed []string
-	if summary.Removed != "" {
-		removed = strings.Split(summary.Removed, ",")
-	}
-
-	return raw, removed, nil, nil
+	return io.ReadAll(response.Body)
 }
 
 // waitForLoaded waits until a server is up and its mod has answered, which is the point at
