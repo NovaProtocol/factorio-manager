@@ -45,7 +45,11 @@ x-node: &node
     FACTORIO_DIR: /opt/factorio
     NODE_STATE_DIR: /opt/node-state
     RCON_PASS: ${FMP_RCON_PASS:?FMP_RCON_PASS is required}
-    AUTOSTART: "true"
+    # Off, and deliberately: a container restart must not launch a Factorio instance.
+    # A node that starts a game on boot takes a server the manager was not asked to start,
+    # and it has killed a running one that way. Containers come up as they always did; the
+    # game is started by the manager, or by a conversion, and by nothing else.
+    AUTOSTART: "false"
   logging:
     options:
       max-size: "10m"
