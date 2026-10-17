@@ -216,9 +216,14 @@ func convertOnOne(node nodes.Node, name string, save []byte) ([]byte, []string, 
 		log.Printf("convert: %s could not create the surfaces, carrying on: %v", node.ID, err)
 	}
 
-	if err := registry.Post(node, "/pause", map[string]bool{"paused": true}, nil, nodes.WriteTimeout); err != nil {
-		log.Printf("convert: %s did not pause, carrying on: %v", node.ID, err)
-	}
+	// Deliberately not paused while the strip runs. Tick handlers do not fire while the game
+	// is paused, and the strip advances a batch per tick -- so pausing first, as this used
+	// to, made the job begin and then never take a single step: "stripping 4 surface(s)" and
+	// then eight minutes of nothing, with no error to explain it. Commands work while
+	// paused, which is why this looked safe; ticks do not.
+	//
+	// The game runs while its world is being cut down, and is stopped afterwards as usual:
+	// save, then stop.
 
 	keep := map[string]any{"platforms": node.Kind == "space", "surfaces": []string{}}
 	if node.Kind != "space" {
