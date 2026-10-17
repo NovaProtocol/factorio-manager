@@ -357,8 +357,15 @@ func registerProcess(mux *http.ServeMux, node *Node, cfg Config) {
 			return
 		}
 
-		// The mod answers with JSON inside its own reply; it is passed on as it stands, so
-		// there is one shape to keep straight rather than two.
+		// The mod answers with JSON inside the node's own envelope, so the envelope comes
+		// off here: what is passed on is the mod's reply, not the transport around it.
+		var envelope struct {
+			Output string `json:"output"`
+		}
+		if err := json.Unmarshal([]byte(raw), &envelope); err == nil && envelope.Output != "" {
+			raw = envelope.Output
+		}
+
 		w.Header().Set("Content-Type", "application/json;charset=UTF-8")
 		_, _ = w.Write([]byte(raw))
 	})
