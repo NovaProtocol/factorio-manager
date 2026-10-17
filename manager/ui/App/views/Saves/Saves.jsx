@@ -22,7 +22,7 @@ const SortHeader = ({column, sort, onSort, children}) => {
     );
 };
 
-const Saves = ({serverStatus}) => {
+const Saves = ({serverStatus, board}) => {
 
     const [saves, setSaves] = useState([]);
     const [sort, setSort] = useState({column: null, ascending: true});
@@ -116,7 +116,13 @@ const Saves = ({serverStatus}) => {
                                 world to cut it down, and six at once is six copies of it in
                                 memory.
                             </p>
-                            <UploadSaveForm onSuccess={updateList}/>
+                            {(board || []).some(server => server.running)
+                                ? <p className="text-red-light">
+                                    Stop the servers before converting a save. A conversion
+                                    changes a world, and a world cannot be changed while
+                                    anybody could be connected to it.
+                                </p>
+                                : <UploadSaveForm onSuccess={updateList}/>}
                         </>
                     }
                 />

@@ -121,6 +121,11 @@ func convertSave(name string, save []byte) (*convertResult, error) {
 			continue
 		}
 
+		// Said out loud while it runs: a conversion is tens of minutes per server and the
+		// page has to be able to say which one.
+		conversion.at(node.ID, "", "converting", 0, 0, 0)
+		log.Printf("convert: %s is being converted", node.ID)
+
 		out, err := convertOnOne(node, name, save)
 		if err != nil {
 			log.Printf("convert: %s: %v", node.ID, err)
