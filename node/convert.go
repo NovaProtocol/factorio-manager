@@ -24,6 +24,10 @@ var convertCancel atomic.Bool
 // It must be run with nobody connected. Everything here is a world change, world changes are
 // not replicated to clients, and a client that is joining still counts as a player.
 func (n *Node) convert(save, keep, version string) (any, error) {
+	// A cancel is for one conversion. Left set, it would stop the next one before it began --
+	// which is exactly what a test of mine did to nauvis.
+	convertCancel.Store(false)
+
 	if n.processRunning() {
 		if err := n.stop(); err != nil {
 			return nil, fmt.Errorf("could not stop the running server: %w", err)
