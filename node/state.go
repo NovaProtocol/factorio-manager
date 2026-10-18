@@ -40,6 +40,9 @@ type Telemetry struct {
 	Tick      uint64   `json:"tick"`
 	Players   []Player `json:"players"`
 	UPSTarget float64  `json:"ups_target,omitempty"`
+	// The simulation speed the mod reports: the game's own game.speed. The manager holds it
+	// for the fleet and puts it back when a server comes up at 1x.
+	Speed float64 `json:"speed,omitempty"`
 	// What the game is actually getting, measured between two housekeeping passes.
 	// UPSTarget is what it is set to reach; this is what it reaches.
 	UPS float64 `json:"ups,omitempty"`

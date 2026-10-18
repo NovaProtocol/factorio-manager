@@ -148,10 +148,23 @@ func runPoll() {
 		}
 
 		// A server that is down has no game to ask, so its row shows what it will be set to
-		// when it starts: the number the manager is holding for it.
-		if state.Speed == nil {
+		// when it starts: the number the manager is holding for it. A server that is running
+		// shows what the game itself reports, even when that is not what was asked for.
+		if !state.Running && state.Speed == nil {
 			if speed, stored := storedSpeedOf(node.ID); stored {
 				state.Speed = &speed
+			}
+		}
+
+		// A running server that is not at its stored speed has it put back.
+		//
+		// The attempt made when a server starts can miss: on a big save RCON is not up for a
+		// long while, and the game writes its speed to nothing, so a restart outside that
+		// window left the world at 1x with nothing to say so. This is the poll that notices,
+		// and it notices on the server after the one that restarted too.
+		if state.Running && state.Speed != nil && !state.Paused {
+			if stored, has := storedSpeedOf(node.ID); has && !sameSpeed(*state.Speed, stored) {
+				go applyStoredSpeed(node.ID, stored)
 			}
 		}
 
