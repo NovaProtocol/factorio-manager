@@ -7,6 +7,7 @@ import UploadMod from "./components/UploadMod";
 import CreateModPack from "./components/CreateModPack";
 import ModPack from "./components/ModPack";
 import ModList from "./components/ModList";
+import ConnectorPanel from "./components/ConnectorPanel";
 
 const Mods = ({serverStatus, currentUser}) => {
 
@@ -91,8 +92,9 @@ const Mods = ({serverStatus, currentUser}) => {
 
     return (
         <div>
+            <ConnectorPanel installedMods={installedMods}/>
             {!readOnly &&
-                <Panel
+        <Panel
                     title="Upload Mods"
                     className="mb-6"
                     content={<UploadMod refetchInstalledMods={fetchInstalledMods}/>}
