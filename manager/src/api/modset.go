@@ -285,7 +285,7 @@ func pushFleetMods() {
 	disabled := []string{}
 	for _, mod := range set.Mods {
 		if mod.Enabled {
-			enabled = append(enabled, nodes.Mod{Name: mod.Name, Version: mod.Version, URL: mod.URL})
+			enabled = append(enabled, nodes.Mod{Name: mod.Name, Version: mod.Version, URL: portalDownloadURL(mod.URL)})
 		} else {
 			disabled = append(disabled, mod.Name)
 		}
@@ -326,6 +326,22 @@ func pushFleetMods() {
 	}
 
 	_ = pushed
+}
+
+// portalDownloadURL is the link a node is given for a mod.
+//
+// The mod portal answers with a path rather than a URL -- "/download/RateCalculator/6ad1446d" --
+// and a node fetches exactly what it is handed, so a stored path is a mod that can never be
+// installed: every push fails with "unsupported protocol scheme", the node never reports the
+// full set, and the fleet cannot start. The portal's own site is the only host that serves such
+// a path, so that is what a relative one is resolved against -- here, where the set leaves the
+// manager, so a path already stored is repaired on the next push rather than only on the next
+// install.
+func portalDownloadURL(url string) string {
+	if strings.HasPrefix(url, "/") {
+		return "https://mods.factorio.com" + url
+	}
+	return url
 }
 
 // reportedModSetMatches is whether a node's last report says it holds exactly this set.
