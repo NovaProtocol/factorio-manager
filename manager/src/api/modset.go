@@ -67,7 +67,7 @@ const (
 	// rather than floating: every server has to run the same build of the mod that
 	// routes between them, or routing behaves differently depending on which planet a
 	// player is standing on.
-	connectorVersion = "0.25.0"
+	connectorVersion = "0.26.0"
 	connectorRelease = "https://github.com/NovaProtocol/server-connector-mod/releases/download/v0.26.0/server-connector-mod_0.26.0.zip"
 )
 
@@ -117,7 +117,58 @@ func conversionModSet() ModSet {
 // routes players. A set that already exists is *reconciled*, because otherwise the file
 // wins over the version in the code: a release would be published, the manager redeployed,
 // and the fleet would go on running the build it already had, with nothing saying why.
+// refreshConnector draws the connector mod fresh from its release.
+//
+// Every boot. The fleet's routing, its join rule and everything it reports live in that mod,
+// so a stale copy is a fleet quietly running the rules of an older build. Fetching it here
+// means what the fleet runs is what the release says, rather than whatever happened to be on
+// disk from last time.
+func refreshConnector() {
+	response, err := http.Get(connectorRelease)
+	if err != nil {
+		log.Printf("mods: could not draw %s: %v", connectorMod, err)
+		return
+	}
+	defer response.Body.Close()
+
+	if response.StatusCode != http.StatusOK {
+		log.Printf("mods: drawing %s answered %d", connectorMod, response.StatusCode)
+		return
+	}
+
+	raw, err := io.ReadAll(response.Body)
+	if err != nil {
+		log.Printf("mods: could not read the drawn %s: %v", connectorMod, err)
+		return
+	}
+
+	dir := statePath("mods")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		log.Printf("mods: %v", err)
+		return
+	}
+
+	// One connector, the one just drawn: an older zip beside it would be a second copy of
+	// the same mod, which Factorio refuses to load at all.
+	entries, _ := os.ReadDir(dir)
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), connectorMod+"_") && strings.HasSuffix(entry.Name(), ".zip") {
+			_ = os.Remove(filepath.Join(dir, entry.Name()))
+		}
+	}
+
+	name := fmt.Sprintf("%s_%s.zip", connectorMod, connectorVersion)
+	if err := os.WriteFile(filepath.Join(dir, name), raw, 0o644); err != nil {
+		log.Printf("mods: %v", err)
+		return
+	}
+
+	log.Printf("mods: drew %s fresh from its release (%d bytes)", name, len(raw))
+}
+
 func ensureModSet() {
+	refreshConnector()
+
 	set := loadModSet()
 	changed := false
 
