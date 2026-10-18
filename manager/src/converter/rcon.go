@@ -133,20 +133,26 @@ func (r *rconConn) call(mod, fn string, args ...any) (map[string]any, error) {
 	return answer, nil
 }
 
-func (r *rconConn) tick() (uint64, error) {
+// report asks the world how it is doing: the tick, the speed it is aiming for, and whether
+// it is paused. The measurement needs all three to say anything honest about UPS.
+func (r *rconConn) report() (map[string]any, error) {
 	lines, err := r.command(`/server-connector-call {"fn":"report"}`)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
+	var answer map[string]any
 	for _, line := range lines {
-		var report struct {
-			Tick uint64 `json:"tick"`
-		}
-		if err := json.Unmarshal([]byte(line), &report); err == nil && report.Tick > 0 {
-			return report.Tick, nil
+		var candidate map[string]any
+		if err := json.Unmarshal([]byte(line), &candidate); err == nil {
+			if _, ok := candidate["tick"]; ok {
+				answer = candidate
+			}
 		}
 	}
-	return 0, fmt.Errorf("no tick in the report")
+	if answer == nil {
+		return nil, fmt.Errorf("no tick in the report")
+	}
+	return answer, nil
 }
 
 func (r *rconConn) close() {
