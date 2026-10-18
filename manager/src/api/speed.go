@@ -7,7 +7,6 @@ import (
 	"math"
 	"net/http"
 	"os"
-	"strconv"
 	"time"
 
 	"github.com/OpenFactorioServerManager/factorio-server-manager/nodes"
@@ -88,18 +87,15 @@ func speedsFor(planets map[string]map[string]any) map[string]float64 {
 	return out
 }
 
-// speedCommand is the console line that sets a speed.
-func speedCommand(speed float64) (string, error) {
+// validateSpeed is the range the manager will ask a server for.
+func validateSpeed(speed float64) error {
 	if math.IsNaN(speed) || math.IsInf(speed, 0) {
-		return "", fmt.Errorf("%v is not a speed", speed)
+		return fmt.Errorf("%v is not a speed", speed)
 	}
 	if speed < minGameSpeed || speed > maxGameSpeed {
-		return "", fmt.Errorf("a speed has to be between %g and %g", minGameSpeed, maxGameSpeed)
+		return fmt.Errorf("a speed has to be between %g and %g", minGameSpeed, maxGameSpeed)
 	}
-
-	// The game holds a float and the console takes text, so the shortest form that reads back
-	// the same: 2 stays "2" rather than becoming "2.000000".
-	return "game.speed = " + strconv.FormatFloat(speed, 'f', -1, 64), nil
+	return nil
 }
 
 // FleetSpeedHandler stores a speed for each named server and sets it on the game where there is
@@ -127,7 +123,7 @@ func FleetSpeedHandler(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 
-		if _, err := speedCommand(speed); err != nil {
+		if err := validateSpeed(speed); err != nil {
 			out[id] = err.Error()
 			continue
 		}
@@ -155,18 +151,42 @@ func FleetSpeedHandler(w http.ResponseWriter, r *http.Request) {
 	WriteResponse(w, out)
 }
 
-// applySpeed sets one speed on one running game.
+// applySpeed sets one speed on one running game, through the mod's own command.
+//
+// Not with a console line, which is what this started as: on a Factorio server a line that
+// is not a registered command is *chat*. "game.speed = 2" reaches nobody, changes nothing,
+// and returns no error, so it reads exactly like it worked -- it took a running world
+// sitting at 1x to show it. The mod's command is the only way into Lua the manager has that
+// does not mark the save as cheated.
 func applySpeed(id string, speed float64) error {
-	command, err := speedCommand(speed)
-	if err != nil {
-		return err
-	}
-
 	node, known := registry.Get(id)
 	if !known {
 		return fmt.Errorf("there is no such server")
 	}
-	return registry.Post(node, "/command", map[string]string{"command": command}, nil, nodes.WriteTimeout)
+
+	var answer struct {
+		Output string `json:"output"`
+	}
+	if err := registry.Post(node, "/call", map[string]any{"fn": "set_speed", "args": []any{speed}}, &answer, nodes.WriteTimeout); err != nil {
+		return err
+	}
+
+	var said struct {
+		OK    bool    `json:"ok"`
+		Speed float64 `json:"speed"`
+		Error string  `json:"error"`
+	}
+	if err := json.Unmarshal([]byte(answer.Output), &said); err != nil {
+		return fmt.Errorf("the mod's answer was unreadable: %v", err)
+	}
+	if !said.OK {
+		if said.Error != "" {
+			return fmt.Errorf("%s", said.Error)
+		}
+		return fmt.Errorf("the mod would not set it")
+	}
+
+	return nil
 }
 
 // enforceStoredSpeed puts a server's stored speed back on the game after it has started.
