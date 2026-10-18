@@ -46,6 +46,11 @@ func SetupAuth() {
 	sessionStore.Options = &sessions.Options{
 		Path:   "/",
 		Secure: config.Secure,
+		// A session that ends when the browsing session does is one you lose by closing the
+		// window, and some browsers drop that kind of cookie long before that. The interface is
+		// the owner's own machine, so the session is given a working day -- the same span the
+		// gate's own session gets -- rather than being the browser's business.
+		MaxAge: 12 * 60 * 60,
 		// Stated rather than left to the browser default: a cross-site request
 		// must not carry the session, and this is the only guard on top of the
 		// routes that change server state.

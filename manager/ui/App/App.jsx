@@ -73,11 +73,54 @@ const App = () => {
             await refreshFleet();
 
             socket.emit('server status subscribe');
+            // Replaced, not added: the check below and a sign-in both land here, and two
+            // handlers would put every fleet broadcast on the page twice.
+            socket.off('server_status');
             socket.on('server_status', payload => {
                 setFleet(JSON.parse(payload));
             });
         }
     }, [refreshFleet]);
+
+    // The session is checked here, once, before any route decides anything.
+    //
+    // It used to be checked by the login page alone -- and the login page is where you were sent
+    // when the check had not happened, so every load bounced through the form and back. One
+    // failed call on the way was then indistinguishable from being signed out, which is what
+    // "it logs me out when I refresh, for no reason" was. A refused session is still an answer;
+    // anything else is retried, and only an answer sends somebody to the login page.
+    useEffect(() => {
+        let live = true;
+
+        const check = async attempt => {
+            try {
+                const status = await user.status();
+                if (!live) {
+                    return;
+                }
+
+                if (status?.username) {
+                    await handleAuthenticationStatus(status);
+                    return;
+                }
+                setIsAuthenticated(false);
+            } catch (error) {
+                if (!live) {
+                    return;
+                }
+
+                const refused = error?.response?.status === 401 || error?.response?.status === 403;
+                if (!refused && attempt < 3) {
+                    setTimeout(() => live && check(attempt + 1), attempt * 1000);
+                    return;
+                }
+                setIsAuthenticated(false);
+            }
+        };
+
+        check(1);
+        return () => { live = false; };
+    }, [handleAuthenticationStatus]);
 
     const handleLogout = useCallback(async () => {
         const loggedOut = await user.logout();
