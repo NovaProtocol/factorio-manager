@@ -24,6 +24,17 @@ import socket from "../api/socket";
 // route subtree -- which refetches every page's data whenever the fleet broadcast
 // arrives (it ticks every 5 seconds).
 const ProtectedRoute = ({isAuthenticated}) => {
+    // null is "not answered yet", and it must not be read as "not signed in": that is what
+    // threw every load through the login page and back, so a single slow or failed call
+    // looked exactly like being signed out.
+    if (isAuthenticated === null) {
+        return (
+            <div className="h-screen flex items-center justify-center bg-black text-gray-light">
+                Checking your session ...
+            </div>
+        );
+    }
+
     if (!isAuthenticated) {
         // Where you were is kept somewhere that survives the round trip through the login
         // page. Router state does not: the page is loaded fresh, and a redirect with state
@@ -45,7 +56,7 @@ const AdminRoute = ({currentUser}) => {
 
 const App = () => {
 
-    const [isAuthenticated, setIsAuthenticated] = useState(false);
+    const [isAuthenticated, setIsAuthenticated] = useState(null);
     const [currentUser, setCurrentUser] = useState(null);
     const [fleet, setFleet] = useState([]);
     const [selected, setSelected] = useState(getSelectedNode());
