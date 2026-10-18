@@ -73,9 +73,9 @@ const Controls = ({board, isAdmin}) => {
             <Panel
                 title="The servers"
                 content={
-                    <table className="w-full text-left">
+                    <table className="w-full">
                         <thead>
-                        <tr className="text-gray-light">
+                        <tr className="text-left py-1 text-gray-light">
                             <th className="pr-4">Server</th>
                             <th className="pr-4">Running</th>
                             <th className="pr-4">Paused</th>
