@@ -18,6 +18,16 @@ export default {
         const response = await client.post(`/api/fleet/saves/${encodeURIComponent(name)}/load`);
         return response.data;
     },
+    // What each server opens on the next load, and the saves each one holds: the archive's own
+    // copy is the default, but a server's save can be ahead of it.
+    loadTargets: async () => {
+        const response = await client.get('/api/fleet/load');
+        return response.data;
+    },
+    setLoadTarget: async ({id, choice}) => {
+        const response = await client.post('/api/fleet/load', {id, choice});
+        return response.data;
+    },
     remove: async name => {
         const response = await client.delete(`/api/fleet/saves/${encodeURIComponent(name)}`);
         return response.data;

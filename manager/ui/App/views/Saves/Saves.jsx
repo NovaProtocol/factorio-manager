@@ -3,6 +3,7 @@ import savesResource from "../../../api/resources/saves";
 import Panel from "../../components/Panel";
 import Button from "../../components/Button";
 import UploadSaveForm from "./components/UploadSaveForm";
+import LoadWorld from "./components/LoadWorld";
 import {FontAwesomeIcon} from "@fortawesome/react-fontawesome";
 import {faBroom, faClipboardCheck, faDownload, faSort, faSortDown, faSortUp, faTrashAlt} from "@fortawesome/free-solid-svg-icons";
 
@@ -404,6 +405,9 @@ const Saves = ({serverStatus, board}) => {
                             </>
                 }
             />
+
+            {selected && !converting &&
+                <LoadWorld save={selected}/>}
         </>
     )
 }

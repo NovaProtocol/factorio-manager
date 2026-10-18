@@ -30,7 +30,9 @@ The world as one object. Nothing here names a server.
 | `GET /fleet/saves` | The fleet's saves: one archive, six servers. |
 | `POST /fleet/saves/take` | Ask every server to write its save, then put all six in one archive with `fleet.json` (bodies, mods, versions). |
 | `GET /fleet/saves/{save}/download` | Download one archive. |
-| `POST /fleet/saves/{save}/load` | Put each server's save back from an archive, restore the bodies, start the fleet. |
+| `POST /fleet/saves/{save}/load` | Put each server's save back from an archive, restore the bodies, start the fleet. Each server opens the file its load choice names — see `GET /fleet/load`. |
+| `GET /fleet/load` | What every server opens on the next load — `archive` (the copy in the archive), `latest`, or a save name — and the saves each server holds. |
+| `POST /fleet/load` | `{id, choice}` — set what one server opens. A save name is checked against that server's own list. |
 | `DELETE /fleet/saves/{save}` | Remove an archive. |
 | `POST /fleet/saves/bundle` / `POST /fleet/saves/restore` | The older pair behind take/load. |
 | **`POST /fleet/saves/convert`** | **Convert an uploaded save** into the fleet's format. One server at a time: the save is placed on the node, the node converts it (see [node `POST /convert`](../node-api/endpoints.md)), the result is read back and the node's copy removed. The archive is written only if every server converted. |

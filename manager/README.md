@@ -37,6 +37,10 @@ What is new is what can only be true of several servers at once:
   the two contributions.
 * **Saves as one archive** — every server is asked to write its save now and all six
   arrive as a single `.tar.gz`, named by server, so a whole world moves as one thing.
+* **Which save each server opens** — a load puts the archive's world back on all six, and each
+  server can be pointed at the file it should open instead: the copy from that archive, its own
+  newest save, or a save it already holds. The choice is kept with the manager's own state and
+  applied by the load.
 * **Routing and the body** — the manager is the only component that knows where each
   player's body is, so it is the one that tells every server whose body is elsewhere.
 

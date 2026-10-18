@@ -479,6 +479,7 @@ func LoadFleetSaveHandler(w http.ResponseWriter, r *http.Request) {
 	// started is a world nobody can join -- unless it cannot fit, in which case starting all
 	// six is the thing that takes the host down rather than the thing that serves anybody.
 	started := map[string]string{}
+	opened := map[string]string{}
 	if need := fleetSaveTotalRAM(path); need > 0 && need > hostRAMMiB() {
 		log.Printf("load: %s is expected to need about %.0f MiB; leaving the fleet stopped", name, need)
 	} else {
@@ -489,20 +490,45 @@ func LoadFleetSaveHandler(w http.ResponseWriter, r *http.Request) {
 		// a blank one made by an accidental start, an old autosave -- is opened in its place,
 		// which is how loading a real world put somebody on a new one with the crash site
 		// still running.
+		//
+		// The one exception is a server the owner has pointed somewhere else: its own newest
+		// save, or a named one it holds. That choice is per server and stored -- see
+		// loadchoice.go -- because a server's own save can legitimately be ahead of the copy
+		// in the archive, and only the owner knows that.
 		for _, id := range restored {
 			node, known := registry.Get(id)
 			if !known {
 				continue
 			}
-			if err := registry.Post(node, "/start", map[string]string{"save": id + ".zip"}, nil, nodes.LifecycleTimeout); err != nil {
+
+			save := id + ".zip"
+			switch choice := loadChoiceFor(id); choice {
+			case loadChoiceLatest:
+				// The node's own newest: an empty name is what asks for it.
+				save = ""
+			case loadChoiceArchive:
+			default:
+				save = choice
+			}
+
+			if err := registry.Post(node, "/start", map[string]string{"save": save}, nil, nodes.LifecycleTimeout); err != nil {
 				started[id] = err.Error()
 				continue
 			}
+
 			started[id] = "ok"
+			if save == "" {
+				opened[id] = "the newest save on the server"
+			} else {
+				opened[id] = save
+			}
+			log.Printf("load: %s starts on %s", id, opened[id])
 		}
 	}
 
-	WriteResponse(w, map[string]any{"restored": restored, "started": started, "bodies": len(body)})
+	WriteResponse(w, map[string]any{
+		"restored": restored, "started": started, "opened": opened, "bodies": len(body),
+	})
 }
 
 func readFleetFacts(entries []*zip.File) *fleetFacts {
