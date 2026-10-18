@@ -37,7 +37,7 @@ func MeasureFleetSaveHandler(w http.ResponseWriter, r *http.Request) {
 	holdWatchdogFor(6 * time.Hour)
 	defer holdWatchdogFor(watchdogQuiet)
 
-	conversion.start(name, len(registry.List()))
+	conversion.startKind("measure", name, len(registry.List()))
 	measurements, err := measureArchive(name)
 	conversion.finish(err)
 	if err != nil {

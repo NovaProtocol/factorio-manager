@@ -35,8 +35,15 @@ const Saves = ({serverStatus, board}) => {
 
     // A save being converted has no archive yet. Asking for it is what produced
     // "no save called ... no such file or directory" on a click.
-    const converting = conversion && conversion.running && conversion.save
-        && selected === conversion.save + "_converted";
+    // A conversion produces a save that does not exist yet, so the list shows one while it
+    // runs. A re-measurement works on a save that is already there and must not invent one:
+    // it used to list "x_converted_converted.zip" while it ran.
+    const convertingSave = conversion && conversion.save
+        ? (conversion.kind === "measure" ? conversion.save : conversion.save + "_converted")
+        : null;
+
+    const converting = conversion && conversion.running && convertingSave
+        && selected === convertingSave;
 
     const size = bytes => (bytes || 0) > (1 << 20)
         ? `${((bytes || 0) / (1 << 20)).toFixed(1)} MB`

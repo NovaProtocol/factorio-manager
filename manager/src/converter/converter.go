@@ -173,7 +173,7 @@ func Run(ctx context.Context, cfg Config) (Result, error) {
 		return Result{}, err
 	}
 
-	result := measure(cmd.Process.Pid, rcon)
+	result := measure(cmd.Process.Pid, rcon, cfg)
 
 	// The soft launch measures a world it did not change, so it leaves without saving and
 	// the archive it came from is untouched.
@@ -284,7 +284,7 @@ func freePort() (int, error) {
 	return listener.Addr().(*net.TCPAddr).Port, nil
 }
 
-func measure(pid int, rcon *rconConn) Result {
+func measure(pid int, rcon *rconConn, cfg Config) Result {
 	var result Result
 
 	if raw, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/status"); err == nil {
@@ -298,16 +298,28 @@ func measure(pid int, rcon *rconConn) Result {
 		}
 	}
 
-	first, err := rcon.tick()
+	first, err := rcon.report()
 	if err != nil {
 		return result
 	}
+	started := time.Now()
 	time.Sleep(3 * time.Second)
-	second, err := rcon.tick()
-	if err != nil || second <= first {
+	second, err := rcon.report()
+	if err != nil {
 		return result
 	}
-	result.UPS = float64(second-first) / 3.0
+
+	// The window is timed, not assumed: the replies themselves take time, and dividing a
+	// tick count by a nominal three seconds reports a speed the instance never ran at.
+	window := time.Since(started).Seconds()
+	ticks := number(second["tick"]) - number(first["tick"])
+	if ticks <= 0 || window <= 0 {
+		return result
+	}
+
+	result.UPS = ticks / window
+	cfg.Progress("measured: %.0f UPS over %.2fs (%v ticks), target %.0f, paused=%v",
+		result.UPS, window, ticks, number(second["ups_target"]), second["paused"])
 	return result
 }
 

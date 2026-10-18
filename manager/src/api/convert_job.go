@@ -16,7 +16,10 @@ import (
 type convertJob struct {
 	mu sync.Mutex
 
-	Running  bool              `json:"running"`
+	Running bool `json:"running"`
+	// "convert" or "measure": the page shows a save that does not exist yet while a
+	// conversion runs, and must not do that for a re-measurement of a save that does.
+	Kind     string            `json:"kind,omitempty"`
 	Save     string            `json:"save"`
 	Server   string            `json:"server,omitempty"`
 	Index    int               `json:"index"`
@@ -50,6 +53,7 @@ func (j *convertJob) start(save string, total int) {
 	// mutex", which is fatal, and which killed the manager mid-request and answered the
 	// conversion with an empty reply in 28 milliseconds.
 	j.Running = true
+	j.Kind = "convert"
 	j.Save = save
 	j.Total = total
 	j.Index, j.Entities, j.Chunks = 0, 0, 0
@@ -68,6 +72,15 @@ func (j *convertJob) isRunning() bool {
 	defer j.mu.Unlock()
 
 	return j.Running
+}
+
+// startKind is start, for a job that is not a conversion. The lock and the step log are
+// the same either way; only the label on the page differs.
+func (j *convertJob) startKind(kind, save string, total int) {
+	j.start(save, total)
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	j.Kind = kind
 }
 
 func (j *convertJob) at(node, surface, phase string, index int, entities, chunks int) {
@@ -164,6 +177,7 @@ func (j *convertJob) snapshot() map[string]any {
 
 	return map[string]any{
 		"running":  j.Running,
+		"kind":     j.Kind,
 		"save":     j.Save,
 		"server":   j.Server,
 		"surface":  j.Surface,
