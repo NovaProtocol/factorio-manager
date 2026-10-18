@@ -1,6 +1,7 @@
 package api
 
 import (
+	"fmt"
 	"log"
 	"net/http"
 	"sync"
@@ -33,6 +34,10 @@ type convertJob struct {
 	Error    string            `json:"error,omitempty"`
 	Started  time.Time         `json:"started,omitempty"`
 	Finished time.Time         `json:"finished,omitempty"`
+	// What the conversion is doing, in order and in the manager's own words: "making
+	// nauvisless save", "spawning nauvis", "destroying gleba", ... It is what the page shows
+	// while it runs, so a long job is legible rather than just a spinner.
+	Steps []string `json:"steps,omitempty"`
 
 	cancel bool
 }
@@ -54,6 +59,7 @@ func (j *convertJob) start(save string, total int) {
 	j.Server, j.Surface, j.Phase, j.Error = "", "", "", ""
 	j.Done = []string{}
 	j.Failed = map[string]string{}
+	j.Steps = []string{}
 	j.Started = time.Now()
 	j.Finished = time.Time{}
 	j.cancel = false
@@ -65,6 +71,14 @@ func (j *convertJob) at(node, surface, phase string, index int, entities, chunks
 
 	j.Server, j.Surface, j.Phase = node, surface, phase
 	j.Index, j.Entities, j.Chunks = index, entities, chunks
+}
+
+// step records one line of what the conversion is doing, for the page.
+func (j *convertJob) step(format string, args ...any) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+
+	j.Steps = append(j.Steps, fmt.Sprintf(format, args...))
 }
 
 // converted records a server that finished, and how big the save it produced is: the
@@ -134,6 +148,9 @@ func (j *convertJob) snapshot() map[string]any {
 	done := make([]string, len(j.Done))
 	copy(done, j.Done)
 
+	steps := make([]string, len(j.Steps))
+	copy(steps, j.Steps)
+
 	return map[string]any{
 		"running":  j.Running,
 		"save":     j.Save,
@@ -145,6 +162,7 @@ func (j *convertJob) snapshot() map[string]any {
 		"entities": j.Entities,
 		"chunks":   j.Chunks,
 		"done":     done,
+		"steps":    steps,
 		"sizes":    j.Sizes,
 		"failed":   j.Failed,
 		"error":    j.Error,

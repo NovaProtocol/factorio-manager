@@ -37,7 +37,22 @@ type convertResult struct {
 
 // ConvertSaveHandler takes an uploaded save and writes the fleet's version of it.
 func ConvertSaveHandler(w http.ResponseWriter, r *http.Request) {
+	// A conversion is a world change on every server, and it starts each one on the converting
+	// save. It runs only with the whole fleet stopped: a running server holds its own world in
+	// memory and would write it back over the conversion.
+	for _, node := range registry.List() {
+		if health, err := registry.Health(node); err == nil && health.Running {
+			fail(w, http.StatusConflict, "%s is running; stop the fleet before converting", node.ID)
+			return
+		}
+	}
+
+	// And it holds the watchdog off for its whole length, not the fixed window a fleet
+	// operation normally gets: the servers are stopped on purpose while it runs, and a
+	// watchdog that read that as a fault killed the fleet halfway through one.
 	fleetOperation()
+	holdWatchdogFor(6 * time.Hour)
+	defer holdWatchdogFor(watchdogQuiet)
 	name, save, err := readUploadedSave(r)
 	if err != nil {
 		fail(w, http.StatusBadRequest, "%s", err)
@@ -244,12 +259,10 @@ func convertSave(name string, save []byte) (*convertResult, error) {
 // through cutting itself down should not also be running -- and saved on the way out, so
 // what comes back is the world as this server now has it.
 func convertOnOne(node nodes.Node, name string, save []byte, keep []string) ([]byte, map[string]any, error) {
-	// The node drives the sequence now: it is placed on the server under a name of its own,
-	// one call does everything on that server -- start, every surface but this one cleared
-	// in turn, save, stop -- and the result is read back and the file removed.
-	//
-	// A name of its own, never the one it arrived with: an upload called nauvis.zip would
-	// otherwise land on top of the nauvis server's own world.
+	// The manager owns the sequence; the node only runs Factorio. The save is placed under a
+	// name of its own -- an upload called nauvis.zip would otherwise land on top of the nauvis
+	// server's own world -- the manager starts the server on it, drives the converter, then
+	// saves, stops and reads the result back.
 	fileName := name + "-converting.zip"
 
 	if err := registry.Put(node, "/saves/"+fileName, strings.NewReader(string(save)), nil, nodes.WriteTimeout); err != nil {
@@ -262,14 +275,49 @@ func convertOnOne(node nodes.Node, name string, save []byte, keep []string) ([]b
 		}
 	}()
 
-	// The node answers with what the stripped world costs -- rss, peak, actual UPS -- measured
-	// with the game idle before it is stopped. Those travel with the save into the archive.
-	var measured map[string]any
-	if err := registry.Post(node, "/convert", map[string]any{
-		"save": fileName,
-		"keep": keep,
-	}, &measured, 2*time.Hour); err != nil {
-		return nil, measured, fmt.Errorf("the conversion failed: %w", err)
+	// The manager spawns the instance. The node has no say in it, which is what makes the
+	// start visible here and stoppable here.
+	conversion.step("spawning %s", node.ID)
+	if err := registry.Post(node, "/start", map[string]string{}, nil, nodes.LifecycleTimeout); err != nil {
+		return nil, nil, fmt.Errorf("could not start %s: %w", node.ID, err)
+	}
+	if !waitForLoaded(node, 45*time.Minute) {
+		return nil, nil, fmt.Errorf("%s did not come up on %s", node.ID, fileName)
+	}
+
+	conversion.step("converting %s (keeping %s)", node.ID, strings.Join(keep, ", "))
+	if _, err := converterCall(node, "start", keep); err != nil {
+		return nil, nil, fmt.Errorf("the converter refused the job: %w", err)
+	}
+
+	last := ""
+	for {
+		status, err := converterCall(node, "status")
+		if err != nil {
+			log.Printf("convert: %s status: %v", node.ID, err)
+		} else {
+			if surface, ok := status["surface"].(string); ok && surface != "" && surface != last {
+				conversion.step("%s: destroying %s", node.ID, surface)
+				last = surface
+			}
+			if done, _ := status["done"].(bool); done {
+				break
+			}
+		}
+
+		if conversion.cancelled() {
+			// Stopped without saving: half a world is not a world anybody should keep.
+			_ = registry.Post(node, "/kill", map[string]string{}, nil, nodes.WriteTimeout)
+			return nil, nil, fmt.Errorf("cancelled")
+		}
+		time.Sleep(5 * time.Second)
+	}
+
+	measured := measureLoaded(node)
+
+	conversion.step("saving and stopping %s", node.ID)
+	if err := registry.Post(node, "/stop", map[string]string{}, nil, nodes.LifecycleTimeout); err != nil {
+		return nil, measured, fmt.Errorf("could not stop %s: %w", node.ID, err)
 	}
 
 	response, err := registry.Stream(node, "/saves/"+fileName, nodes.WriteTimeout)
@@ -280,6 +328,57 @@ func convertOnOne(node nodes.Node, name string, save []byte, keep []string) ([]b
 
 	raw, err := io.ReadAll(response.Body)
 	return raw, measured, err
+}
+
+const converterModName = "server-connector-converter"
+
+// converterCall asks the private converter something through the node's generic call route.
+// The node is only the way into the game; which mod is asked, and in what order, is the
+// manager's.
+func converterCall(node nodes.Node, fn string, args ...any) (map[string]any, error) {
+	var envelope struct {
+		Output string `json:"output"`
+	}
+	if err := registry.Post(node, "/call", map[string]any{
+		"mod": converterModName, "fn": fn, "args": args,
+	}, &envelope, nodes.LifecycleTimeout); err != nil {
+		return nil, err
+	}
+
+	var answer map[string]any
+	if err := json.Unmarshal([]byte(envelope.Output), &answer); err != nil {
+		return nil, fmt.Errorf("the converter answered %q, which is not readable: %w", envelope.Output, err)
+	}
+	return answer, nil
+}
+
+// measureLoaded reads what the stripped world is costing: RSS, peak and the UPS the node
+// measured between two housekeeping passes, with the game idle after the conversion.
+func measureLoaded(node nodes.Node) map[string]any {
+	time.Sleep(4 * time.Second)
+
+	response, err := registry.Stream(node, "/state", nodes.ReadTimeout)
+	if err != nil {
+		return map[string]any{}
+	}
+	defer response.Body.Close()
+
+	var state struct {
+		Telemetry *struct {
+			UPS     float64 `json:"ups"`
+			RSSMiB  float64 `json:"rss_mib"`
+			PeakMiB float64 `json:"peak_mib"`
+		} `json:"telemetry"`
+	}
+	if err := json.NewDecoder(response.Body).Decode(&state); err != nil || state.Telemetry == nil {
+		return map[string]any{}
+	}
+
+	return map[string]any{
+		"rss_mib":  state.Telemetry.RSSMiB,
+		"peak_mib": state.Telemetry.PeakMiB,
+		"ups":      state.Telemetry.UPS,
+	}
 }
 
 // installConverter puts the private converter on a node and makes it part of the set for the

@@ -26,12 +26,19 @@ func (n *Node) rconCommand(command string) (string, error) {
 
 // modCall invokes one of the mod's calls. It must be called from the loop.
 func (n *Node) modCall(fn string, args ...any) (string, error) {
+	return n.modCallOn(modInterface, fn, args...)
+}
+
+// modCallOn runs one call against a named mod. The manager drives the private converter
+// through this: the node is the way into the game, and which mod is asked is the manager's
+// decision, not a name baked in here.
+func (n *Node) modCallOn(mod, fn string, args ...any) (string, error) {
 	payload, err := json.Marshal(map[string]any{"fn": fn, "args": args})
 	if err != nil {
 		return "", err
 	}
 
-	out, err := n.rconCommand(fmt.Sprintf("/%s-call %s", modInterface, payload))
+	out, err := n.rconCommand(fmt.Sprintf("/%s-call %s", mod, payload))
 	if err != nil {
 		return "", err
 	}

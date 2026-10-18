@@ -28,27 +28,12 @@ func (n *Node) convert(save string, keep []string, version string) (any, error) 
 	// which is exactly what a test of mine did to nauvis.
 	convertCancel.Store(false)
 
-	if n.processRunning() {
-		if err := n.stop(); err != nil {
-			return nil, fmt.Errorf("could not stop the running server: %w", err)
-		}
-		if !n.waitForExit(3 * time.Minute) {
-			return nil, fmt.Errorf("the server would not stop")
-		}
-	}
-
-	// The version is given, not looked up: installedVersion() answers only while a game is
-	// already running, so a conversion (which starts one) got an empty string and refused to
-	// do anything at all. This is the same version the /start route starts with.
-	if version == "" {
-		version = n.installedVersion()
-	}
-	if version == "" {
-		return nil, fmt.Errorf("no version to start the game with")
-	}
-
-	if err := n.start(version, save); err != nil {
-		return nil, fmt.Errorf("could not start on %s: %w", save, err)
+	// The manager spawns the instance: it puts the converting save in place, starts this
+	// server on it, and only then asks for the conversion. A node starting it here would be a
+	// second, invisible spawn -- one the manager cannot report, and one that would fight the
+	// start the manager already made.
+	if !n.processRunning() {
+		return nil, fmt.Errorf("the server is not running; the manager starts it on %s first", save)
 	}
 
 	// The game is told what it is, here, by the conversion.
