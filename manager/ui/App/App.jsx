@@ -84,9 +84,6 @@ const App = () => {
             await refreshFleet();
 
             socket.emit('server status subscribe');
-            // Replaced, not added: the check below and a sign-in both land here, and two
-            // handlers would put every fleet broadcast on the page twice.
-            socket.off('server_status');
             socket.on('server_status', payload => {
                 setFleet(JSON.parse(payload));
             });
