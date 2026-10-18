@@ -76,6 +76,7 @@ func NodeStartHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	go pushTopology()
+	go enforceStoredSpeed(node.ID)
 	WriteResponse(w, fmt.Sprintf("%s started", node.Name))
 }
 
@@ -103,6 +104,9 @@ func NodeRestartHandler(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusConflict, "could not restart %s: %s", node.ID, err)
 		return
 	}
+
+	// A restart is a boot like any other: the speed it is kept at has to go back on.
+	go enforceStoredSpeed(node.ID)
 
 	// A server that just came back has no idea who the others are until it is told.
 	go func() {

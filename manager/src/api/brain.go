@@ -56,8 +56,13 @@ type ServerState struct {
 	Players      []nodes.Player `json:"players,omitempty"`
 	Tick         *uint64        `json:"tick,omitempty"`
 	UPS          *float64       `json:"ups,omitempty"`
-	CacheAge     int            `json:"cache_age_seconds"`
-	Error        string         `json:"error,omitempty"`
+	// What the world is running at, as the game itself reports it. The dial address is the
+	// one a player is told to use, which the owner may have chosen on the settings page
+	// rather than the one the topology was configured with.
+	Speed       *float64 `json:"speed,omitempty"`
+	DialAddress string   `json:"dial_address,omitempty"`
+	CacheAge    int      `json:"cache_age_seconds"`
+	Error       string   `json:"error,omitempty"`
 }
 
 // SetRegistry wires the manager to the servers it manages. main calls it before
@@ -107,6 +112,7 @@ func runPoll() {
 		state.Identified = health.Identified
 		state.UptimeSec = health.UptimeSec
 		state.CacheAge = health.CacheAgeSec
+		state.DialAddress = dialAddress(node)
 
 		if health.Running {
 			cached, err := registry.State(node)
@@ -119,18 +125,31 @@ func runPoll() {
 					state.Players = cached.Telemetry.Players
 					tick := cached.Telemetry.Tick
 					state.Tick = &tick
+
+					// What the world is running at, and what the machine is actually
+					// managing. The mod reports the target as game.speed * 60, so the speed
+					// is that divided back out: the number the console sets, rather than a
+					// second value that has to be kept in step with it.
+					state.UPS = cached.Telemetry.UPS
 					if cached.Telemetry.UPSTarget > 0 {
-						ups := cached.Telemetry.UPSTarget
-						state.UPS = &ups
+						speed := cached.Telemetry.UPSTarget / 60
+						state.Speed = &speed
 					}
 				}
-
 				// A player the mod is not treating as a viewer is one this server
 				// considers at home, which is the only evidence the manager has
 				// about where a body really is.
 				noteBodies(node.ID, cached.Telemetry)
 
 				harvestEvents(node)
+			}
+		}
+
+		// A server that is down has no game to ask, so its row shows what it will be set to
+		// when it starts: the number the manager is holding for it.
+		if state.Speed == nil {
+			if speed, stored := storedSpeedOf(node.ID); stored {
+				state.Speed = &speed
 			}
 		}
 

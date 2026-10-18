@@ -455,6 +455,11 @@ func writeConvertedArchive(name string, stripped map[string][]byte, measurements
 		"planets":                measurements,
 		"total_expected_ram_mib": total,
 	}
+
+	// The speeds the world is kept at travel in here, so loading it puts them back.
+	if speeds := speedsFor(measurements); len(speeds) > 0 {
+		metadata["speeds"] = speeds
+	}
 	encodedMetadata, err := json.MarshalIndent(metadata, "", "  ")
 	if err != nil {
 		archive.Close()

@@ -28,6 +28,12 @@ const Controls = ({board, isAdmin}) => {
     const [readAt, setReadAt] = useState(Date.now());
     const [now, setNow] = useState(Date.now());
 
+    // The speed being typed, per server. Only what somebody has actually edited lives here: a row
+    // nobody has touched reads the board, so what the game reports stays the record and an edit is
+    // a draft until it is sent.
+    const [speedEdits, setSpeedEdits] = useState({});
+    const [speedResult, setSpeedResult] = useState(null);
+
     const running = (board || []).filter(server => server.running).length;
 
     useEffect(() => {
@@ -113,6 +119,47 @@ const Controls = ({board, isAdmin}) => {
         );
     };
 
+    // What a row reads: the draft if somebody has typed in it, otherwise what the game last
+    // reported.
+    const speedOf = server => speedEdits[server.id] !== undefined
+        ? speedEdits[server.id]
+        : (server.speed === undefined || server.speed === null ? "" : String(server.speed));
+
+    // Only what changed, and only where there is a game to change: a value that reads the same as
+    // the board's is not a change, and a blank one is not a number.
+    const changedSpeeds = () => {
+        const out = {};
+        (board || []).forEach(server => {
+            const draft = speedEdits[server.id];
+            if (draft === undefined || String(draft).trim() === "") {
+                return;
+            }
+            if (String(server.speed) === String(draft)) {
+                return;
+            }
+            out[server.id] = Number(draft);
+        });
+        return out;
+    };
+
+    const applySpeeds = async () => {
+        const speeds = changedSpeeds();
+        if (Object.keys(speeds).length === 0) {
+            return;
+        }
+
+        setBusy("speed");
+        setSpeedResult(null);
+        try {
+            setSpeedResult({answer: await fleet.setSpeeds(speeds)});
+            setSpeedEdits({});
+        } catch (error) {
+            setSpeedResult({error: error && error.response ? String(error.response.data) : "it did not finish"});
+        } finally {
+            setBusy("");
+        }
+    };
+
     return (
         <>
             <ConfirmDialog
@@ -182,34 +229,79 @@ const Controls = ({board, isAdmin}) => {
             <Panel
                 title="The servers"
                 content={
-                    <table className="w-full">
-                        <thead>
-                        <tr className="text-left py-1 text-gray-light">
-                            <th className="pr-4">Server</th>
-                            <th className="pr-4">Running</th>
-                            <th className="pr-4">Paused</th>
-                            <th className="pr-4">Kind</th>
-                            <th className="pr-4">Destinations</th>
-                            <th className="pr-4">Mod</th>
-                        </tr>
-                        </thead>
-                        <tbody>
-                        {(board || []).map(server => (
-                            <tr key={server.id}>
-                                <td className="pr-4 py-1">{server.id}</td>
-                                <td className="pr-4 py-1">{server.running ? "yes" : "no"}</td>
-                                <td className="pr-4 py-1">{server.paused ? "yes" : "-"}</td>
-                                <td className="pr-4 py-1">{server.kind || "-"}</td>
-                                <td className="pr-4 py-1">{server.destinations ?? "-"}</td>
-                                <td className="pr-4 py-1">
-                                    {(server.installed_mods || []).map(mod => `${mod.name} ${mod.version}`).join(", ") || "-"}
-                                </td>
+                    <>
+                        <table className="w-full">
+                            <thead>
+                            <tr className="text-left py-1 text-gray-light">
+                                <th className="pr-4">Server</th>
+                                <th className="pr-4">Running</th>
+                                <th className="pr-4">Address</th>
+                                <th className="pr-4">Speed</th>
+                                <th className="pr-4">UPS</th>
+                                <th className="pr-4">Tick</th>
+                                <th className="pr-4">Players</th>
                             </tr>
-                        ))}
-                        {(!board || board.length === 0) &&
-                            <tr><td colSpan={6} className="text-gray-light">No server has answered yet.</td></tr>}
-                        </tbody>
-                    </table>
+                            </thead>
+                            <tbody>
+                            {(board || []).map(server => (
+                                <tr key={server.id}>
+                                    <td className="pr-4 py-1">{server.id}</td>
+                                    <td className="pr-4 py-1">{server.running ? "yes" : "no"}</td>
+                                    <td className="pr-4 py-1 text-gray-light">
+                                        {server.dial_address || server.address || "—"}
+                                    </td>
+                                    <td className="pr-4 py-1">
+                                        <input
+                                            className="shadow appearance-none border py-1 px-2 text-black w-24 disabled:opacity-50"
+                                            type="number" step="0.1" min="0.1" max="100"
+                                            value={speedOf(server)}
+                                            placeholder="1"
+                                            disabled={!isAdmin}
+                                            onChange={event => setSpeedEdits(current => ({
+                                                ...current, [server.id]: event.target.value
+                                            }))}/>
+                                    </td>
+                                    <td className="pr-4 py-1">
+                                        {server.ups === undefined || server.ups === null ? "—" : Math.round(server.ups)}
+                                    </td>
+                                    <td className="pr-4 py-1 text-gray-light">{server.tick ?? "—"}</td>
+                                    <td className="pr-4 py-1">
+                                        {(server.players || []).length > 0
+                                            ? (server.players || []).map(player => player.name).join(", ")
+                                            : "—"}
+                                    </td>
+                                </tr>
+                            ))}
+                            {(!board || board.length === 0) &&
+                                <tr>
+                                    <td colSpan={7} className="text-gray-light">No server has answered yet.</td>
+                                </tr>}
+                            </tbody>
+                        </table>
+
+                        {isAdmin &&
+                            <div className="mt-4">
+                                <Button size="sm" isLoading={busy === "speed"}
+                                        isDisabled={Object.keys(changedSpeeds()).length === 0}
+                                        onClick={applySpeeds}>
+                                    Set{Object.keys(changedSpeeds()).length > 0
+                                        ? ` ${Object.keys(changedSpeeds()).length} speed${Object.keys(changedSpeeds()).length === 1 ? "" : "s"}`
+                                        : " speed"}
+                                </Button>
+                            </div>}
+
+                        {speedResult &&
+                            (speedResult.error
+                                ? <p className="mt-3 text-red font-bold">{speedResult.error}</p>
+                                : <div className="mt-3 text-sm">
+                                    <div className="text-gray-light">set speed:</div>
+                                    {Object.entries(speedResult.answer || {}).map(([server, said]) => (
+                                        <div key={server}>
+                                            <span className="text-gray-light">{server}: </span>{said}
+                                        </div>
+                                    ))}
+                                </div>)}
+                    </>
                 }
             />
         </>

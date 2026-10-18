@@ -26,6 +26,7 @@ The world as one object. Nothing here names a server.
 | `POST /fleet/kill` | Stop all six **without saving** — five saving while one is missing is a world that has moved on without a part of itself. |
 | `POST /fleet/pause` | `{paused}` — hold the world still, or let it run. |
 | `POST /fleet/command` | One console line to every running server; every answer comes back. |
+| `POST /fleet/speed` | `{speeds: {<server>: n}}` — the simulation speed, per server. Stored by the manager and put back on the game at every start, because the game writes its speed to nothing: a server boots at 1x and this restores it. A server that is down takes the value and applies it when it next starts. An archive's `metadata.json` carries the speeds too, so loading a world restores the speeds it was saved at. Range 0.1 to 100. |
 | `GET /fleet/logs` | One tail per server, which is what the log grid reads. |
 | `GET /fleet/settings` / `PUT` | The fleet's `server-settings.json` — one copy, read from any server and written to all. |
 | `GET /fleet/game-settings` / `PUT` | The same for `mod-settings.dat`. |

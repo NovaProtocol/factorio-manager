@@ -45,6 +45,10 @@ What is new is what can only be true of several servers at once:
 * **One world, loaded as one thing** — a save taken from the fleet is one archive holding all six
   servers' saves, written at the same moment. Loading it puts the whole world back the same way,
   and *Controls* picks either an archive or *latest* (each server's own newest save).
+* **Each server's own speed** — the simulation speed is set per server from *Controls*: the
+  manager keeps it and puts it back on the game at every start, so it survives a restart, a mod
+  change or a load, and it can be set while a server is down. An archive carries the speeds its
+  world was saved at.
 * **Routing and the body** — the manager is the only component that knows where each
   player's body is, so it is the one that tells every server whose body is elsewhere.
 

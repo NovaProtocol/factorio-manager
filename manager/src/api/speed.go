@@ -1,0 +1,207 @@
+package api
+
+import (
+	"encoding/json"
+	"fmt"
+	"log"
+	"math"
+	"net/http"
+	"os"
+	"strconv"
+	"time"
+
+	"github.com/OpenFactorioServerManager/factorio-server-manager/nodes"
+)
+
+// The world's speed, one server at a time.
+//
+// Factorio keeps its simulation speed in the running game and writes it to nothing, so a server
+// that restarts comes back at 1x. The manager therefore keeps it: the speed is stored per server,
+// set on the game when one is running, and put back on every start. That is also what lets it be
+// set while a server is down, and what makes it survive the restarts a mod change or a load
+// causes.
+const (
+	// A sanity range rather than a rule of the game.
+	minGameSpeed = 0.1
+	maxGameSpeed = 100.0
+
+	speedsFile = "speeds.json"
+)
+
+func loadStoredSpeeds() map[string]float64 {
+	raw, err := os.ReadFile(statePath(speedsFile))
+	if err != nil {
+		return map[string]float64{}
+	}
+
+	out := map[string]float64{}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		log.Printf("speeds: unreadable, ignoring: %v", err)
+		return map[string]float64{}
+	}
+	return out
+}
+
+func saveStoredSpeeds(speeds map[string]float64) error {
+	encoded, err := json.MarshalIndent(speeds, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(statePath(speedsFile), encoded, 0o644)
+}
+
+func storedSpeedOf(id string) (float64, bool) {
+	speed, ok := loadStoredSpeeds()[id]
+	return speed, ok
+}
+
+func setStoredSpeed(id string, speed float64) error {
+	speeds := loadStoredSpeeds()
+	speeds[id] = speed
+	return saveStoredSpeeds(speeds)
+}
+
+// adoptStoredSpeeds takes an archive's speeds as the fleet's own, which is how a world keeps the
+// speed it was saved at when it is loaded again.
+func adoptStoredSpeeds(speeds map[string]float64) error {
+	if len(speeds) == 0 {
+		return nil
+	}
+
+	current := loadStoredSpeeds()
+	for id, speed := range speeds {
+		current[id] = speed
+	}
+	return saveStoredSpeeds(current)
+}
+
+// speedsFor is the fleet's stored speeds for the servers an archive holds, for its metadata: the
+// numbers as they stand when the archive is written.
+func speedsFor(planets map[string]map[string]any) map[string]float64 {
+	out := map[string]float64{}
+	stored := loadStoredSpeeds()
+	for id := range planets {
+		if speed, ok := stored[id]; ok {
+			out[id] = speed
+		}
+	}
+	return out
+}
+
+// speedCommand is the console line that sets a speed.
+func speedCommand(speed float64) (string, error) {
+	if math.IsNaN(speed) || math.IsInf(speed, 0) {
+		return "", fmt.Errorf("%v is not a speed", speed)
+	}
+	if speed < minGameSpeed || speed > maxGameSpeed {
+		return "", fmt.Errorf("a speed has to be between %g and %g", minGameSpeed, maxGameSpeed)
+	}
+
+	// The game holds a float and the console takes text, so the shortest form that reads back
+	// the same: 2 stays "2" rather than becoming "2.000000".
+	return "game.speed = " + strconv.FormatFloat(speed, 'f', -1, 64), nil
+}
+
+// FleetSpeedHandler stores a speed for each named server and sets it on the game where there is
+// one running.
+//
+// Named rather than fleet-wide: several planets at once is the reason the world is spread over
+// six servers, and each of them pays for its own speed.
+func FleetSpeedHandler(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Speeds map[string]float64 `json:"speeds"`
+	}
+	if err := decodeBody(r, &body); err != nil {
+		fail(w, http.StatusBadRequest, "%s", err)
+		return
+	}
+	if len(body.Speeds) == 0 {
+		fail(w, http.StatusBadRequest, "no speeds were given")
+		return
+	}
+
+	out := map[string]string{}
+	for id, speed := range body.Speeds {
+		if _, known := registry.Get(id); !known {
+			out[id] = "there is no such server"
+			continue
+		}
+
+		if _, err := speedCommand(speed); err != nil {
+			out[id] = err.Error()
+			continue
+		}
+
+		if err := setStoredSpeed(id, speed); err != nil {
+			out[id] = err.Error()
+			continue
+		}
+
+		if !isRunning(id) {
+			out[id] = fmt.Sprintf("stored: %gx when it starts", speed)
+			log.Printf("speed: %s stored as %gx", id, speed)
+			continue
+		}
+
+		if err := applySpeed(id, speed); err != nil {
+			out[id] = err.Error()
+			continue
+		}
+
+		out[id] = fmt.Sprintf("running at %gx", speed)
+		log.Printf("speed: %s runs at %gx", id, speed)
+	}
+
+	WriteResponse(w, out)
+}
+
+// applySpeed sets one speed on one running game.
+func applySpeed(id string, speed float64) error {
+	command, err := speedCommand(speed)
+	if err != nil {
+		return err
+	}
+
+	node, known := registry.Get(id)
+	if !known {
+		return fmt.Errorf("there is no such server")
+	}
+	return registry.Post(node, "/command", map[string]string{"command": command}, nil, nodes.WriteTimeout)
+}
+
+// enforceStoredSpeed puts a server's stored speed back on the game after it has started.
+//
+// Called after every start, because the speed is not in anything the game reads: it boots at 1x
+// and this is what makes it a 5x server again. RCON is not accepting commands the moment a start
+// returns, so it is tried a few times rather than once.
+func enforceStoredSpeed(id string) {
+	speed, stored := storedSpeedOf(id)
+	if !stored || speed == 1 {
+		return
+	}
+
+	for attempt := 1; attempt <= 6; attempt++ {
+		if !isRunning(id) {
+			time.Sleep(2 * time.Second)
+			continue
+		}
+
+		if err := applySpeed(id, speed); err != nil {
+			log.Printf("speed: %s has not taken %gx yet: %v", id, speed, err)
+			time.Sleep(2 * time.Second)
+			continue
+		}
+
+		log.Printf("speed: %s back at %gx", id, speed)
+		return
+	}
+
+	log.Printf("speed: %s never took %gx", id, speed)
+}
+
+// enforceStoredSpeeds is the same for every server, each on its own.
+func enforceStoredSpeeds() {
+	for _, node := range registry.List() {
+		go enforceStoredSpeed(node.ID)
+	}
+}

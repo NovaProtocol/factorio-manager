@@ -65,6 +65,10 @@ type Telemetry struct {
 	UPSTarget    float64  `json:"ups_target"`
 	Destinations int      `json:"destinations"`
 	Paused       bool     `json:"paused"`
+
+	// What the game is actually getting, measured by the node between two housekeeping
+	// passes. UPSTarget is what the speed asks for; this is what the machine manages.
+	UPS *float64 `json:"ups,omitempty"`
 }
 
 type Player struct {

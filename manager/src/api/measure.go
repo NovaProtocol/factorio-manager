@@ -259,11 +259,16 @@ func writeArchiveSaves(path string, worlds map[string][]byte, order []string, fa
 		}
 	}
 
-	encoded, err := json.MarshalIndent(map[string]any{
+	metadata := map[string]any{
 		"created_at":             time.Now().UTC(),
 		"planets":                measurements,
 		"total_expected_ram_mib": total,
-	}, "", "  ")
+	}
+	if speeds := speedsFor(measurements); len(speeds) > 0 {
+		metadata["speeds"] = speeds
+	}
+
+	encoded, err := json.MarshalIndent(metadata, "", "  ")
 	if err != nil {
 		return fail(err)
 	}
