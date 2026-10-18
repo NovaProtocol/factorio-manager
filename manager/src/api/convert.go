@@ -249,7 +249,20 @@ func convertLocal(name string, save []byte, keep []string, modArchive, converter
 func fleetModArchive() ([]byte, error) {
 	dir := statePath("mods")
 
-	if zips, err := modZips(dir); err != nil || len(zips) == 0 {
+	// Seeding is decided by the fleet's mods, not by the directory being non-empty: the
+	// connector is drawn into this same directory on every manager start, so "is anything
+	// here" is true before a manager that has never held the fleet's mods has been filled.
+	// Asking that question made a conversion run with one mod in it.
+	seeded := false
+	if names, err := modZips(dir); err == nil {
+		for _, name := range names {
+			if !strings.HasPrefix(name, connectorMod+"_") {
+				seeded = true
+				break
+			}
+		}
+	}
+	if !seeded {
 		if err := seedModArchive(dir); err != nil {
 			return nil, err
 		}
