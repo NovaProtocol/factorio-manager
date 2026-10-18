@@ -68,7 +68,7 @@ const (
 	// routes between them, or routing behaves differently depending on which planet a
 	// player is standing on.
 	connectorVersion = "0.25.0"
-	connectorRelease = "https://github.com/NovaProtocol/server-connector-mod/releases/download/v0.25.0/server-connector-mod_0.25.0.zip"
+	connectorRelease = "https://github.com/NovaProtocol/server-connector-mod/releases/download/v0.26.0/server-connector-mod_0.26.0.zip"
 )
 
 const converterMod = "server-connector-converter"

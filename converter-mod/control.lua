@@ -369,7 +369,20 @@ local function audit(keep)
     end
 
     table.sort(out, function(a, b) return a.name < b.name end)
-    return {surfaces = out}
+
+    -- Every planet has a surface, here or not. A planet whose surface has gone is a planet
+    -- nobody can be sent to, and the fleet relies on each server holding all of them --
+    -- empty, but present -- so that a player can be moved onto any of them at any time.
+    -- Reported separately from the entity counts because the answer is about existence.
+    local missing = {}
+    for name in pairs(game.planets or {}) do
+        if not game.surfaces[name] then
+            missing[#missing + 1] = name
+        end
+    end
+    table.sort(missing)
+
+    return {surfaces = out, missing_planets = table.concat(missing, ",")}
 end
 
 --------------------------------------------------------------------------------
