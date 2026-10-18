@@ -17,9 +17,16 @@ type rconConn struct {
 	password string
 }
 
-func dialRcon(port int, password string, timeout time.Duration) (*rconConn, error) {
+func dialRcon(port int, password string, timeout time.Duration, cancelled func() bool) (*rconConn, error) {
 	deadline := time.Now().Add(timeout)
 	for {
+		// A cancel has to land while the instance is still coming up, not only after it
+		// does: waiting here is the longest part of a launch, and a stop button that does
+		// nothing for ten minutes is a stop button that does not work.
+		if cancelled != nil && cancelled() {
+			return nil, ErrCancelled
+		}
+
 		conn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), 2*time.Second)
 		if err == nil {
 			client := &rconConn{conn: conn, password: password}
