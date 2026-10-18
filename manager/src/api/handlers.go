@@ -744,7 +744,18 @@ func fetchSettingsReference(node nodes.Node) *factorio.SettingsReferenceResponse
 		return nil
 	}
 
-	raw, err := os.ReadFile(filepath.Join(dir, "script-output", "mod-settings-dump.json"))
+	// The game writes script-output under its own write path, which is the directory the
+	// binary lives in rather than whatever the process was started in, so both are tried.
+	var raw []byte
+	var err error
+	for _, candidate := range []string{
+		filepath.Join(dir, "script-output", "mod-settings-dump.json"),
+		filepath.Join("/opt/fsm/factorio", "script-output", "mod-settings-dump.json"),
+	} {
+		if raw, err = os.ReadFile(candidate); err == nil {
+			break
+		}
+	}
 	if err != nil {
 		log.Printf("settings reference: the game wrote no dump: %v", err)
 		return nil
