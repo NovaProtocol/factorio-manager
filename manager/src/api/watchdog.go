@@ -153,3 +153,11 @@ func watchdog(states map[string]ServerState) {
 		log.Printf("watchdog: held: %v", out)
 	}
 }
+
+// holdWatchdogFor keeps the watchdog's hands off for the length of a deliberate operation
+// that outlives fleetOperation's fixed window. A conversion runs for tens of minutes; once
+// that window lapses the servers it stopped look dead, and the watchdog kills the fleet
+// halfway through -- which is exactly what it did to a conversion here.
+func holdWatchdogFor(d time.Duration) {
+	busyUntil = time.Now().Add(d)
+}

@@ -587,6 +587,7 @@ func registerModInterface(mux *http.ServeMux, node *Node) {
 	// The whole mod interface, for anything the endpoints above do not cover.
 	mux.HandleFunc("POST /call", func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
+			Mod  string `json:"mod"`
 			Fn   string `json:"fn"`
 			Args []any  `json:"args"`
 		}
@@ -594,9 +595,12 @@ func registerModInterface(mux *http.ServeMux, node *Node) {
 			errorJSON(w, http.StatusBadRequest, fmt.Errorf("fn is required"))
 			return
 		}
+		if body.Mod == "" {
+			body.Mod = modInterface
+		}
 
 		value, err := node.submit("call "+body.Fn, time.Minute, func() (any, error) {
-			out, err := node.modCall(body.Fn, body.Args...)
+			out, err := node.modCallOn(body.Mod, body.Fn, body.Args...)
 			return map[string]string{"output": out}, err
 		})
 		if err != nil {
