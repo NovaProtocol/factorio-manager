@@ -52,8 +52,13 @@ const Controls = ({board, isAdmin}) => {
     }, []);
 
     const sinceLastSave = () => {
-        // The manager's own number, plus however long ago it was read: the world being down is
-        // nothing to count, and the manager says so by answering zero.
+        // Nothing to count while the world is down: the manager answers zero for it, and this
+        // must not add the seconds since the page was opened on top of that.
+        if (running === 0) {
+            return "00:00:00";
+        }
+
+        // Otherwise the manager's own number, plus however long ago it was read.
         const base = (saveState && saveState.seconds_since_save) || 0;
         const seconds = Math.max(0, Math.floor(base + (now - readAt) / 1000));
 
