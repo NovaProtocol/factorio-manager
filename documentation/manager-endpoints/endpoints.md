@@ -17,7 +17,7 @@ The world as one object. Nothing here names a server.
 
 | route | what it does |
 |---|---|
-| `POST /fleet/start` | Start all six. |
+| `POST /fleet/start` | Start all six. A server with no save named opens its own newest, which is what "load latest" means here. |
 | `POST /fleet/stop` | **Save and stop** all six. |
 | `POST /fleet/kill` | Stop all six **without saving** — five saving while one is missing is a world that has moved on without a part of itself. |
 | `POST /fleet/pause` | `{paused}` — hold the world still, or let it run. |
@@ -30,9 +30,7 @@ The world as one object. Nothing here names a server.
 | `GET /fleet/saves` | The fleet's saves: one archive, six servers. |
 | `POST /fleet/saves/take` | Ask every server to write its save, then put all six in one archive with `fleet.json` (bodies, mods, versions). |
 | `GET /fleet/saves/{save}/download` | Download one archive. |
-| `POST /fleet/saves/{save}/load` | Put each server's save back from an archive, restore the bodies, start the fleet. Each server opens the file its load choice names — see `GET /fleet/load`. |
-| `GET /fleet/load` | What every server opens on the next load — `archive` (the copy in the archive), `latest`, or a save name — and the saves each server holds. |
-| `POST /fleet/load` | `{id, choice}` — set what one server opens. A save name is checked against that server's own list. |
+| `POST /fleet/saves/{save}/load` | Put the whole archive back: each server's save to the server that owns it, the bodies to the manager, then the fleet starts on it. One world at a time — the archive was written with all six saves taken together, so it is loaded the same way. Loading each server's own newest save instead is `POST /fleet/start`. |
 | `DELETE /fleet/saves/{save}` | Remove an archive. |
 | `POST /fleet/saves/bundle` / `POST /fleet/saves/restore` | The older pair behind take/load. |
 | **`POST /fleet/saves/convert`** | **Convert an uploaded save** into the fleet's format. One server at a time: the save is placed on the node, the node converts it (see [node `POST /convert`](../node-api/endpoints.md)), the result is read back and the node's copy removed. The archive is written only if every server converted. |

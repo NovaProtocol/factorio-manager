@@ -491,29 +491,23 @@ func LoadFleetSaveHandler(w http.ResponseWriter, r *http.Request) {
 		// which is how loading a real world put somebody on a new one with the crash site
 		// still running.
 		//
-		// The one exception is a server the owner has pointed somewhere else: its own newest
-		// save, or a named one it holds. That choice is per server and stored -- see
-		// loadchoice.go -- because a server's own save can legitimately be ahead of the copy
-		// in the archive, and only the owner knows that.
+		// And it is all six or nothing: the point of the archive is that every server's save
+		// was written at the same moment, so loading it is one world going back, not six
+		// separate choices. Loading the latest save on each server instead is what the start
+		// control does, with no archive involved.
 		for _, id := range restored {
 			node, known := registry.Get(id)
 			if !known {
 				continue
 			}
 
-			save := saveToOpen(id)
-
-			if err := registry.Post(node, "/start", map[string]string{"save": save}, nil, nodes.LifecycleTimeout); err != nil {
+			if err := registry.Post(node, "/start", map[string]string{"save": id + ".zip"}, nil, nodes.LifecycleTimeout); err != nil {
 				started[id] = err.Error()
 				continue
 			}
 
 			started[id] = "ok"
-			if save == "" {
-				opened[id] = "the newest save on the server"
-			} else {
-				opened[id] = save
-			}
+			opened[id] = id + ".zip"
 			log.Printf("load: %s starts on %s", id, opened[id])
 		}
 	}

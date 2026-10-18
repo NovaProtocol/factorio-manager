@@ -39,10 +39,10 @@ the connector mod's pinned build, so a first start works with nothing configured
   is summed onto one shared bar and the result is pushed back to all of them.
 * **Saves as one archive** — every server is asked to write its save now, and all six
   arrive as a single `.tar.gz` named by server, so a whole world moves as one thing.
-* **Which save each server opens** — loading an archive puts that world back on all six, and
-  each server can be told which file to open when it does: the copy from that archive, its own
-  newest save, or a save it already holds. A server's own save can be ahead of the archive's
-  copy, and only the owner knows whether that is the one they meant.
+* **One world, loaded as one thing** — a save taken from the fleet is one archive holding all
+  six servers' saves, written at the same moment. Loading it puts the whole world back the same
+  way, and the control on *Controls* picks either an archive or *latest*, which is each server's
+  own newest save.
 * **Routing and the body** — the manager is the only component that knows where each
   player's body is, so it is the one that tells every server whose body is elsewhere.
 
