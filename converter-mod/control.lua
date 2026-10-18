@@ -71,8 +71,10 @@ end
 
 -- What this job has to do, decided once from the surfaces that exist right now.
 --
--- Platforms are never touched: they are the fleet's, not this conversion's. A surface named
--- in `keep` is the one this server exists to be, and it is left alone.
+-- Every surface that is not the one this server exists to hold goes -- planets, mod surfaces
+-- and platforms alike. A converted save is a plain save: the nauvis server's save is nauvis
+-- and nothing else, with no space platforms in it. The fleet's fake platform hub is built
+-- again dynamically by the public mod, so nothing is lost by taking the real ones out here.
 local function plan(keep)
     local job = {
         keep = keep or {},
@@ -90,7 +92,7 @@ local function plan(keep)
     }
 
     for name, surface in pairs(game.surfaces) do
-        if not kept(job.keep, name) and surface.platform == nil then
+        if not kept(job.keep, name) then
             if surface.deletable then
                 local planet = game.planets and game.planets[name]
                 if planet then

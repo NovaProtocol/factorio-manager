@@ -4,7 +4,7 @@ import Panel from "../../components/Panel";
 import Button from "../../components/Button";
 import UploadSaveForm from "./components/UploadSaveForm";
 import {FontAwesomeIcon} from "@fortawesome/react-fontawesome";
-import {faDownload, faRedo, faSort, faSortDown, faSortUp, faTrashAlt} from "@fortawesome/free-solid-svg-icons";
+import {faBroom, faClipboardCheck, faDownload, faSort, faSortDown, faSortUp, faTrashAlt} from "@fortawesome/free-solid-svg-icons";
 
 // Module scope, like every other component: declared inside Saves it would be a
 // new type on each render of the page.
@@ -39,8 +39,16 @@ const Saves = ({serverStatus, board}) => {
     // runs. A re-measurement works on a save that is already there and must not invent one:
     // it used to list "x_converted_converted.zip" while it ran.
     const convertingSave = conversion && conversion.save
-        ? (conversion.kind === "measure" ? conversion.save : conversion.save + "_converted")
+        ? (conversion.kind && conversion.kind !== "convert"
+            ? conversion.save
+            : conversion.save + "_converted")
         : null;
+
+    // Re-measuring and cleaning both work on a save that already exists; only a conversion
+    // produces one that does not exist yet.
+    const runningLabel = conversion && conversion.kind === "measure"
+        ? "Measuring"
+        : conversion && conversion.kind === "clean" ? "Cleaning" : "Converting";
 
     const converting = conversion && conversion.running && convertingSave
         && selected === convertingSave;
@@ -170,6 +178,19 @@ const Saves = ({serverStatus, board}) => {
         }
     };
 
+    // Cleans an archive that has already been converted: strips anything that is not each
+    // server's own planet, platforms included, without rebuilding from the original world.
+    const cleanSave = async (save) => {
+        setMeasuring(true);
+        try {
+            await savesResource.clean(save.name);
+            updateList();
+            setDetail(await savesResource.detail(save.name));
+        } finally {
+            setMeasuring(false);
+        }
+    };
+
     const deleteSave = async (save) => {
         const res = await savesResource.remove(save.name);
         if (res) {
@@ -266,12 +287,19 @@ const Saves = ({serverStatus, board}) => {
                                                     icon={faDownload}/>
                                             </a>
                                             <FontAwesomeIcon className="text-gray-light cursor-pointer hover:text-orange mr-2"
-                                                             title="Re-measure this save: rebuild RAM and UPS"
+                                                             title="Audit this save: re-measure RAM and UPS, and check every surface"
                                                              onClick={event => {
                                                                  event.stopPropagation();
                                                                  rerunMeasurements(save);
                                                              }}
-                                                             icon={faRedo}/>
+                                                             icon={faClipboardCheck}/>
+                                            <FontAwesomeIcon className="text-gray-light cursor-pointer hover:text-orange mr-2"
+                                                             title="Clean this save: strip anything that is not its own planet"
+                                                             onClick={event => {
+                                                                 event.stopPropagation();
+                                                                 cleanSave(save);
+                                                             }}
+                                                             icon={faBroom}/>
                                             <FontAwesomeIcon className="text-red cursor-pointer hover:text-red-light mr-2"
                                                              onClick={event => {
                                                                  event.stopPropagation();
