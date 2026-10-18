@@ -345,9 +345,9 @@ const Saves = ({serverStatus, board}) => {
                                         })}
                                     </p>}
 
-                                <table className="w-full text-left">
+                                <table className="w-full">
                                     <thead>
-                                    <tr className="text-gray-light">
+                                    <tr className="text-left py-1 text-gray-light">
                                         <th className="pr-4">Server</th>
                                         <th className="pr-4">Its save</th>
                                         <th className="pr-4">Size</th>
