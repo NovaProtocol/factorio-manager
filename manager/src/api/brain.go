@@ -199,7 +199,10 @@ func noteBodies(serverID string, telemetry *nodes.Telemetry) {
 	}
 
 	for _, player := range telemetry.Players {
-		if player.Viewing || player.Name == "" {
+		// A body's home is the world holding that body, not a world where somebody is not in
+		// remote view: with a spectator default every join looked like one, which is how the
+		// owner ended up with a body on every server he visited.
+		if !player.HasBody || player.Name == "" {
 			continue
 		}
 

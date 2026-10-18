@@ -79,6 +79,9 @@ type Player struct {
 	Admin   bool   `json:"admin"`
 	Viewing bool   `json:"viewing"`
 	Surface string `json:"viewing_surface"`
+	// Whether that world holds the player's body. The mod reports it; the manager does not
+	// infer a body from who is not in remote view, which every join used to look like.
+	HasBody bool `json:"has_body"`
 }
 
 // FileEntry is one file in a node's saves directory.
