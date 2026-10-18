@@ -501,15 +501,7 @@ func LoadFleetSaveHandler(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 
-			save := id + ".zip"
-			switch choice := loadChoiceFor(id); choice {
-			case loadChoiceLatest:
-				// The node's own newest: an empty name is what asks for it.
-				save = ""
-			case loadChoiceArchive:
-			default:
-				save = choice
-			}
+			save := saveToOpen(id)
 
 			if err := registry.Post(node, "/start", map[string]string{"save": save}, nil, nodes.LifecycleTimeout); err != nil {
 				started[id] = err.Error()
