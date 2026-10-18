@@ -363,16 +363,18 @@ func forceSpeed(rcon *rconConn, cfg Config, when string) error {
 		}
 
 		speed := number(answer["speed"])
+		paused, _ := answer["paused"].(bool)
 		if speed == 1 {
 			cfg.Progress("simulation speed is 1x (%s)", when)
 			return nil
 		}
 
-		cfg.Progress("simulation speed is %.2f, not 1x (%s); setting it again (attempt %d)",
-			speed, when, attempt)
+		cfg.Progress("simulation speed is %.2f, not 1x (%s, paused=%v); setting it again (attempt %d)",
+			speed, when, paused, attempt)
 	}
 
-	return fmt.Errorf("the simulation would not stay at 1x (%s)", when)
+	return fmt.Errorf("the simulation would not stay at 1x (%s): it is paused, and a paused "+
+		"world ignores the speed it is given", when)
 }
 
 // verify counts what is on every surface and refuses a world that still carries something it

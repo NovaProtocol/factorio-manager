@@ -396,14 +396,18 @@ local calls = {
     status = function() return status() end,
     surfaces = function() return surfaces() end,
     audit = function(keep) return audit(keep) end,
-    -- The simulation speed, set and read. The manager sets it to 1 before a job and again
-    -- before it measures, so what it reports is the world at normal speed rather than
-    -- whatever the save was left at.
+    -- The simulation speed, set and read.
+    --
+    -- A world with nobody in it comes up paused, and a paused world ignores the speed it is
+    -- given -- it reads back 0 however many times it is set. So the pause is cleared first,
+    -- and both values are handed back, so the manager can tell "it would not take the speed"
+    -- from "it was paused and never asked to run".
     speed = function(value)
-        if type(value) == "number" and value > 0 then
+        if type(value) == "number" and value >= 0 then
+            game.tick_paused = false
             game.speed = value
         end
-        return {speed = game.speed}
+        return {speed = game.speed, paused = game.tick_paused}
     end,
 }
 
