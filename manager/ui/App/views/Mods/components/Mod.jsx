@@ -22,6 +22,14 @@ const Mod = ({mod, factorioVersion, toggleMod, deleteMod, updateMod, addUpdatabl
             (async () => {
                 const data = await modsResource.portal.info(mod.name)
 
+                // A portal that could not answer is not an error here: no details means no update
+                // is known, and the manager says so rather than failing the request (see
+                // ModPortalModInfoHandler). Without this the page threw once per installed mod.
+                if (!data || !Array.isArray(data.releases)) {
+                    setNewVersion(null)
+                    return
+                }
+
                 //get newest COMPATIBLE release
                 let newestRelease;
                 data.releases.forEach(release => {
@@ -59,7 +67,7 @@ const Mod = ({mod, factorioVersion, toggleMod, deleteMod, updateMod, addUpdatabl
                     setNewVersion(null);
                 }
 
-            })();
+            })().catch(() => setNewVersion(null));
         }
     }, [mod]);
 
