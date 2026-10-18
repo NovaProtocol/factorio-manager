@@ -2,6 +2,7 @@ package api
 
 import (
 	"archive/zip"
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -161,10 +162,13 @@ func convertSave(name string, save []byte) (*convertResult, error) {
 
 		conversion.at(node.ID, "", "converting", i+1, 0, 0)
 
-		source, keep := save, []string{node.ID}
-		if node.ID == "space" {
-			source, keep = base, []string{}
-		} else if node.ID != "nauvis" {
+		// What this server keeps is decided by what it is, not by its id happening to match
+		// a surface name. The space server holds no planet at all.
+		source, keep := save, []string{}
+		if node.Kind == "planet" {
+			keep = []string{node.ID}
+		}
+		if node.ID != "nauvis" {
 			source = base
 		}
 
@@ -230,9 +234,73 @@ func convertLocal(name string, save []byte, keep []string, modArchive, converter
 	}, nil
 }
 
-// fleetModArchive reads every mod the fleet runs from a node. It is a file read: the node's
-// game is down, and the conversion never asks it to do anything.
+// fleetModArchive is every mod the fleet runs, as one zip of zips.
+//
+// It comes out of the manager's own directory. The manager is what decides the set, so it is
+// what holds the files; nodes are stateless and are given their mods, they do not own them.
+// A node is asked exactly once, to seed a manager that has never held any, and never again.
 func fleetModArchive() ([]byte, error) {
+	dir := statePath("mods")
+
+	if zips, err := modZips(dir); err != nil || len(zips) == 0 {
+		if err := seedModArchive(dir); err != nil {
+			return nil, err
+		}
+	}
+
+	names, err := modZips(dir)
+	if err != nil {
+		return nil, err
+	}
+	if len(names) == 0 {
+		return nil, fmt.Errorf("the manager holds no mods")
+	}
+
+	buffer := &bytes.Buffer{}
+	archive := zip.NewWriter(buffer)
+	for _, name := range names {
+		raw, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			return nil, err
+		}
+		header := &zip.FileHeader{Name: name, Method: zip.Deflate, Modified: time.Now()}
+		entry, err := archive.CreateHeader(header)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := entry.Write(raw); err != nil {
+			return nil, err
+		}
+	}
+	if err := archive.Close(); err != nil {
+		return nil, err
+	}
+	return buffer.Bytes(), nil
+}
+
+// modZips is the mods the manager holds, in a stable order.
+func modZips(dir string) ([]string, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	names := []string{}
+	for _, entry := range entries {
+		if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".zip") {
+			names = append(names, entry.Name())
+		}
+	}
+	sort.Strings(names)
+	return names, nil
+}
+
+// seedModArchive fills the manager's directory from a node, once. After it, converting needs
+// no node at all.
+func seedModArchive(dir string) error {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+
 	for _, node := range registry.List() {
 		response, err := registry.Stream(node, "/mods/archive", nodes.ReadTimeout)
 		if err != nil {
@@ -240,11 +308,42 @@ func fleetModArchive() ([]byte, error) {
 		}
 		raw, err := io.ReadAll(response.Body)
 		response.Body.Close()
-		if err == nil && len(raw) > 0 {
-			return raw, nil
+		if err != nil || len(raw) == 0 {
+			continue
+		}
+
+		reader, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
+		if err != nil {
+			continue
+		}
+
+		kept := 0
+		for _, file := range reader.File {
+			if !strings.HasSuffix(file.Name, ".zip") {
+				continue
+			}
+			handle, err := file.Open()
+			if err != nil {
+				continue
+			}
+			body, err := io.ReadAll(handle)
+			handle.Close()
+			if err != nil {
+				continue
+			}
+			if err := os.WriteFile(filepath.Join(dir, filepath.Base(file.Name)), body, 0o644); err != nil {
+				continue
+			}
+			kept++
+		}
+
+		if kept > 0 {
+			log.Printf("mods: took %d mods from %s into the manager's own set", kept, node.ID)
+			return nil
 		}
 	}
-	return nil, fmt.Errorf("no node could hand over the mod set")
+
+	return fmt.Errorf("the manager holds no mods and no node could hand them over")
 }
 
 func waitForLoaded(node nodes.Node, limit time.Duration) bool {
@@ -288,10 +387,21 @@ func writeConvertedArchive(name string, stripped map[string][]byte, measurements
 
 	// The same facts a taken save carries: which servers, which mods, which builds. The
 	// bodies come with the world being loaded, not with a conversion.
+	// A converted world has no record of where anybody was standing, and the archive is what
+	// the manager believes when it loads one -- so an empty map here would wipe that knowledge
+	// and drop players somewhere that is not theirs. Everybody is parked on nauvis instead: it
+	// exists on exactly one server, so a body left there is always reachable.
+	bodies := map[string]string{}
+	bodyMu.RLock()
+	for player := range body {
+		bodies[player] = "nauvis"
+	}
+	bodyMu.RUnlock()
+
 	facts := fleetFacts{
 		CreatedAt: time.Now().UTC(),
 		Topology:  registry.List(),
-		Bodies:    map[string]string{},
+		Bodies:    bodies,
 		Mods:      loadModSet().Mods,
 		Versions:  map[string]string{},
 	}

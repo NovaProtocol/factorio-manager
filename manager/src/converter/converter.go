@@ -131,6 +131,11 @@ func Run(ctx context.Context, cfg Config) (Result, error) {
 		return Result{}, err
 	}
 
+	if cfg.Cancelled != nil && cfg.Cancelled() {
+		cfg.Progress("cancelled; stopping the instance")
+		return Result{}, fmt.Errorf("cancelled")
+	}
+
 	if !cfg.Measure {
 		// And again around the job itself, so the speed the strip actually ran at is on the
 		// record rather than assumed from the one reading at launch.
@@ -403,12 +408,12 @@ func verify(rcon *rconConn, cfg Config) error {
 
 		switch {
 		case platform && !keep:
-			cfg.Progress("audit: %s (platform, should be gone) %.0f entities, %.0f chunks",
+			// A planet that is taken out is created again empty, so an empty planet is
+			// correct. A platform is not: nothing puts one back, so a platform that is
+			// still here is a leftover however little is on it.
+			cfg.Progress("audit: %s (platform, should be gone) is still here, %.0f entities, %.0f chunks",
 				name, entities, chunks)
-			if entities > 0 || chunks > 0 {
-				leftovers = append(leftovers,
-					fmt.Sprintf("the platform %s still has %.0f entities and %.0f chunks", name, entities, chunks))
-			}
+			leftovers = append(leftovers, fmt.Sprintf("the platform %s is still there", name))
 		case keep:
 			cfg.Progress("audit: %s (kept) %.0f entities, %.0f chunks", name, entities, chunks)
 		default:
@@ -422,6 +427,14 @@ func verify(rcon *rconConn, cfg Config) error {
 	}
 
 	if len(leftovers) > 0 {
+		// An audit changes nothing: it reports. Only a run that is going to write the world
+		// out -- a conversion or a clean -- refuses to save one that is not clean, because it
+		// would be archiving a world it knows is wrong.
+		if cfg.Measure {
+			cfg.Progress("audit: %d surface(s) do not belong here; an audit changes nothing, clean this save to repair it",
+				len(leftovers))
+			return nil
+		}
 		return fmt.Errorf("the converted world is not clean: %s", strings.Join(leftovers, "; "))
 	}
 	return nil

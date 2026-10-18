@@ -81,6 +81,15 @@ func CleanFleetSaveHandler(w http.ResponseWriter, r *http.Request) {
 	WriteResponse(w, map[string]any{"cleaned": measurements})
 }
 
+// keepFor is the one surface a server's save is allowed to hold. A planet server keeps its
+// own planet; the space server keeps no planet, and its id is not a surface name to pass.
+func keepFor(id string) []string {
+	if node, known := registry.Get(id); known && node.Kind == "planet" {
+		return []string{id}
+	}
+	return []string{}
+}
+
 // processArchive loads every world in an archive in turn.
 //
 // Measured only, it takes their numbers and leaves them alone. Otherwise it converts each one
@@ -113,15 +122,20 @@ func processArchive(name string, measureOnly bool) (map[string]map[string]any, e
 			return nil, fmt.Errorf("cancelled")
 		}
 
-		conversion.at(id, "", "measuring", i+1, 0, 0)
-		conversion.step("%s %s at 1x", map[bool]string{true: "measuring", false: "cleaning"}[measureOnly], id)
+		label := "measuring"
+		if !measureOnly {
+			label = "cleaning"
+		}
+
+		conversion.at(id, "", label, i+1, 0, 0)
+		conversion.step("%s %s at 1x", label, id)
 
 		result, err := converter.Run(context.Background(), converter.Config{
 			FactorioDir:  "/opt/fsm/factorio",
 			WorkDir:      filepath.Join(statePath("converter")),
 			Save:         worlds[id],
 			SaveName:     id + ".zip",
-			Keep:         []string{id},
+			Keep:         keepFor(id),
 			ModArchive:   modArchive,
 			ConverterZip: converterZip,
 			Measure:      measureOnly,
