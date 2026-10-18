@@ -345,9 +345,22 @@ func converterCall(node nodes.Node, fn string, args ...any) (map[string]any, err
 		return nil, err
 	}
 
+	// The node's RCON stream is shared with its own housekeeping, so a reply can arrive with a
+	// line or two of somebody else's answer in front of it. Take the last line that parses as
+	// an object rather than insisting the whole reply is one JSON document.
 	var answer map[string]any
-	if err := json.Unmarshal([]byte(envelope.Output), &answer); err != nil {
-		return nil, fmt.Errorf("the converter answered %q, which is not readable: %w", envelope.Output, err)
+	for _, line := range strings.Split(strings.TrimSpace(envelope.Output), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		var candidate map[string]any
+		if err := json.Unmarshal([]byte(line), &candidate); err == nil {
+			answer = candidate
+		}
+	}
+	if answer == nil {
+		return nil, fmt.Errorf("the converter answered %q, which is not readable", envelope.Output)
 	}
 	return answer, nil
 }
