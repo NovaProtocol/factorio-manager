@@ -27,6 +27,7 @@ export default {
         field: 'savefile',
         onProgress
     }),
+    clean: async name => (await client.post(`/api/fleet/saves/${encodeURIComponent(name)}/clean`)).data,
     measure: async name => (await client.post(`/api/fleet/saves/${encodeURIComponent(name)}/measure`)).data,
     detail: async name => {
         const response = await client.get(`/api/fleet/saves/${encodeURIComponent(name)}`);

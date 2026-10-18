@@ -38,7 +38,7 @@ func MeasureFleetSaveHandler(w http.ResponseWriter, r *http.Request) {
 	defer holdWatchdogFor(watchdogQuiet)
 
 	conversion.startKind("measure", name, len(registry.List()))
-	measurements, err := measureArchive(name)
+	measurements, err := processArchive(name, true)
 	conversion.finish(err)
 	if err != nil {
 		fail(w, http.StatusBadGateway, "%s", err)
@@ -49,8 +49,45 @@ func MeasureFleetSaveHandler(w http.ResponseWriter, r *http.Request) {
 	WriteResponse(w, map[string]any{"measured": measurements})
 }
 
-// measureArchive loads every world in an archive in turn and writes their numbers back.
-func measureArchive(name string) (map[string]map[string]any, error) {
+// CleanFleetSaveHandler strips an archive that has already been converted.
+//
+// A world can grow a surface after the fact -- a mod added, something left switched on -- and
+// a converted save is supposed to be one plain save per server: a planet, and nothing else,
+// platforms included. This runs the same conversion over each of them again, so a stray
+// surface is taken out without rebuilding the whole fleet from the original world.
+func CleanFleetSaveHandler(w http.ResponseWriter, r *http.Request) {
+	name := strings.TrimSuffix(filepath.Base(muxVar(r, "save")), ".zip")
+
+	for _, node := range registry.List() {
+		if health, err := registry.Health(node); err == nil && health.Running {
+			fail(w, http.StatusConflict, "%s is running; stop the fleet before cleaning", node.ID)
+			return
+		}
+	}
+
+	fleetOperation()
+	holdWatchdogFor(6 * time.Hour)
+	defer holdWatchdogFor(watchdogQuiet)
+
+	conversion.startKind("clean", name, len(registry.List()))
+	measurements, err := processArchive(name, false)
+	conversion.finish(err)
+	if err != nil {
+		fail(w, http.StatusBadGateway, "%s", err)
+		return
+	}
+
+	log.Printf("clean: %s rewritten", name)
+	WriteResponse(w, map[string]any{"cleaned": measurements})
+}
+
+// processArchive loads every world in an archive in turn.
+//
+// Measured only, it takes their numbers and leaves them alone. Otherwise it converts each one
+// down to its own planet -- which is how a converted save is cleaned, and how one that grew
+// something it should not have gets put back -- and the archive is rewritten with what came
+// out, beside the numbers taken from the worlds that will now load.
+func processArchive(name string, measureOnly bool) (map[string]map[string]any, error) {
 	path := filepath.Join(fleetSavesDir(), name+".zip")
 
 	worlds, facts, order, err := readArchiveWorlds(path)
@@ -77,7 +114,7 @@ func measureArchive(name string) (map[string]map[string]any, error) {
 		}
 
 		conversion.at(id, "", "measuring", i+1, 0, 0)
-		conversion.step("measuring %s at 1x", id)
+		conversion.step("%s %s at 1x", map[bool]string{true: "measuring", false: "cleaning"}[measureOnly], id)
 
 		result, err := converter.Run(context.Background(), converter.Config{
 			FactorioDir:  "/opt/fsm/factorio",
@@ -87,12 +124,19 @@ func measureArchive(name string) (map[string]map[string]any, error) {
 			Keep:         []string{id},
 			ModArchive:   modArchive,
 			ConverterZip: converterZip,
-			Measure:      true,
+			Measure:      measureOnly,
 			Progress:     func(format string, args ...any) { conversion.step(format, args...) },
 			Cancelled:    conversion.cancelled,
 		})
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", id, err)
+		}
+
+		// Cleaned: what came out of the conversion is what this server holds now. Measured
+		// only: the world is left exactly as it was.
+		if !measureOnly && len(result.Save) > 0 {
+			worlds[id] = result.Save
+			conversion.step("%s: rewritten, %d bytes", id, len(result.Save))
 		}
 
 		measurements[id] = map[string]any{

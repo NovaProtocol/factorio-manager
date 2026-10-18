@@ -402,8 +402,13 @@ func verify(rcon *rconConn, cfg Config) error {
 		keep, _ := surface["keep"].(bool)
 
 		switch {
-		case platform:
-			cfg.Progress("audit: %s (platform) %.0f entities, %.0f chunks", name, entities, chunks)
+		case platform && !keep:
+			cfg.Progress("audit: %s (platform, should be gone) %.0f entities, %.0f chunks",
+				name, entities, chunks)
+			if entities > 0 || chunks > 0 {
+				leftovers = append(leftovers,
+					fmt.Sprintf("the platform %s still has %.0f entities and %.0f chunks", name, entities, chunks))
+			}
 		case keep:
 			cfg.Progress("audit: %s (kept) %.0f entities, %.0f chunks", name, entities, chunks)
 		default:
