@@ -256,14 +256,19 @@ const GameSettings = ({serverStatus}) => {
 
     const load = () => {
         // A parse failure must not leave the panel stuck on "reading", so it gets
-        // its own state rather than hanging on the pending one.
+        // its own state rather than hanging on the pending one. A refused session is
+        // kept apart from it: the file is fine in that case, and saying so sends
+        // somebody to read a log for a problem that is not there.
         settingsResource.game.modSettings()
             .then(data => {
                 setModSettings(data);
                 setTexts({});
                 setUnlocked({});
             })
-            .catch(() => setModSettings({error: true}));
+            .catch(error => {
+                const refused = error?.response?.status === 401 || error?.response?.status === 403;
+                setModSettings({error: refused ? 'refused' : true});
+            });
     };
 
     useEffect(() => {
@@ -391,9 +396,14 @@ const GameSettings = ({serverStatus}) => {
                     !modSettings
                         ? <p className="text-gray-light">Reading mod-settings.dat ...</p>
                         : modSettings.error
-                            ? <p className="text-red font-bold">
-                                Could not read mod-settings.dat. The manager log has the parse error.
-                            </p>
+                            ? modSettings.error === 'refused'
+                                ? <p className="text-red font-bold">
+                                    Your session has ended, so the settings could not be asked for.
+                                    Sign in again and reload this page.
+                                </p>
+                                : <p className="text-red font-bold">
+                                    Could not read mod-settings.dat. The manager log has the parse error.
+                                </p>
                             : modSettings.found
                             ? <>
                                 {isRunning &&
