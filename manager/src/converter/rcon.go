@@ -10,6 +10,11 @@ import (
 	"time"
 )
 
+// How long one command waits for its first reply. Long enough for a surface count on a real
+// world -- the converter counts millions of entities before answering `start` -- and short
+// enough that a genuinely dead instance is still reported as a failure rather than a hang.
+const rconCommandDeadline = 15 * time.Minute
+
 // A Source-protocol RCON client, held for the life of one conversion. The manager owns this
 // connection because it owns the instance; no node is involved.
 type rconConn struct {
@@ -93,18 +98,27 @@ func (r *rconConn) command(text string) ([]string, error) {
 		return nil, err
 	}
 
+	// A busy instance answers late, not never. The converter counts a whole surface before
+	// it answers `start` -- millions of entities, tens of seconds -- and a quiet first
+	// moment is not a refusal. So the first reply is waited for up to the deadline instead
+	// of being abandoned; answers after that arrive in a burst and are read as usual.
+	deadline := time.Now().Add(rconCommandDeadline)
+
 	var parts []string
 	first := true
 	for {
 		timeout := rconQuietWindow
 		if first {
-			timeout = rconFirstTimeout
+			if remaining := time.Until(deadline); remaining > 0 {
+				timeout = remaining
+			}
 		}
 		_, kind, body, err := readPacket(r.conn, timeout)
 		if err != nil {
 			if len(parts) == 0 {
 				if netErr, ok := err.(net.Error); ok && netErr.Timeout() {
-					return nil, nil
+					return nil, fmt.Errorf("the instance did not answer %q within %s",
+						text, rconCommandDeadline)
 				}
 				return nil, err
 			}
