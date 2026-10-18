@@ -122,26 +122,40 @@ func (r *rconConn) command(text string) ([]string, error) {
 // own housekeeping shares this connection, so a reply can carry another line in front of it.
 func (r *rconConn) call(mod, fn string, args ...any) (map[string]any, error) {
 	payload, _ := json.Marshal(map[string]any{"fn": fn, "args": args})
-	lines, err := r.command(fmt.Sprintf("/%s-call %s", mod, payload))
-	if err != nil {
-		return nil, err
+	command := fmt.Sprintf("/%s-call %s", mod, payload)
+
+	// A reply of nothing is not a refusal.
+	//
+	// While the instance is loading a large world -- and while it is stripping one -- it
+	// answers later than any timeout worth setting, and an empty string is what arrives
+	// instead. Giving up on that reports a failure where nothing went wrong, which is what
+	// one conversion did after its world had already loaded. So it is asked again, a few
+	// times, and only then treated as a real failure.
+	var last error
+	for attempt := 1; attempt <= 6; attempt++ {
+		lines, err := r.command(command)
+		if err != nil {
+			last = err
+		} else {
+			var answer map[string]any
+			for _, line := range lines {
+				var candidate map[string]any
+				if err := json.Unmarshal([]byte(line), &candidate); err == nil {
+					answer = candidate
+				}
+			}
+			if answer != nil {
+				return answer, nil
+			}
+			last = fmt.Errorf("the converter answered %q", strings.Join(lines, " | "))
+		}
+
+		time.Sleep(2 * time.Second)
 	}
 
-	var answer map[string]any
-	for _, line := range lines {
-		var candidate map[string]any
-		if err := json.Unmarshal([]byte(line), &candidate); err == nil {
-			answer = candidate
-		}
-	}
-	if answer == nil {
-		return nil, fmt.Errorf("the converter answered %q", strings.Join(lines, " | "))
-	}
-	return answer, nil
+	return nil, last
 }
 
-// report asks the world how it is doing: the tick, the speed it is aiming for, and whether
-// it is paused. The measurement needs all three to say anything honest about UPS.
 func (r *rconConn) report() (map[string]any, error) {
 	lines, err := r.command(`/server-connector-call {"fn":"report"}`)
 	if err != nil {
