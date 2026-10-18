@@ -2,7 +2,7 @@ package api
 
 import (
 	"archive/zip"
-	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/OpenFactorioServerManager/factorio-server-manager/converter"
 	"github.com/OpenFactorioServerManager/factorio-server-manager/nodes"
 )
 
@@ -129,14 +130,17 @@ func convertSave(name string, save []byte) (*convertResult, error) {
 		Emptied:  map[string]map[string]int{},
 	}
 
-	stripped := map[string][]byte{}
-	measurements := map[string]map[string]any{}
+	// The manager converts in its own Factorio. The nodes are only the place the fleet's
+	// mods live; they are read once, never started, and their games stay down throughout.
+	modArchive, err := fleetModArchive()
+	if err != nil {
+		return nil, err
+	}
+	converterZip, err := os.ReadFile(converterZip())
+	if err != nil {
+		return nil, fmt.Errorf("the converter is not in the image: %w", err)
+	}
 
-	// The slow part of a conversion is nauvis: it cannot be deleted, so it has to be taken
-	// apart entity by entity and chunk by chunk, and that is the same work for every server
-	// that does not keep it. Do it once, into a base with nauvis gone, and let the other
-	// planets derive from that base -- deleting and re-creating the planets they do not keep
-	// is instant. The nauvis server itself comes from the original, which already has it.
 	planetIDs := []string{}
 	for _, node := range registry.List() {
 		if node.ID != "space" && node.ID != "nauvis" {
@@ -144,65 +148,33 @@ func convertSave(name string, save []byte) (*convertResult, error) {
 		}
 	}
 
-	var base []byte
-	if len(planetIDs) > 0 {
-		if anchor, found := firstReachableExcept(registry.List(), "space"); found {
-			conversion.at(anchor.ID, "", "base", 0, 0, 0)
-			log.Printf("convert: building the nauvisless base on %s", anchor.ID)
-
-			if err := installConverter(anchor); err != nil {
-				return nil, fmt.Errorf("could not install the converter on %s: %w", anchor.ID, err)
-			}
-			out, _, err := convertOnOne(anchor, name, save, planetIDs)
-			restoreMods(anchor)
-			if err != nil {
-				return nil, fmt.Errorf("the base build on %s failed: %w", anchor.ID, err)
-			}
-			base = out
-			log.Printf("convert: base built on %s (%d bytes)", anchor.ID, len(base))
-		}
+	// The slow part is nauvis: it cannot be deleted, so it is taken apart entity by entity.
+	// Do that once, into a base with nauvis gone, and derive the other planets from it.
+	conversion.step("making the nauvisless save")
+	base, _, err := convertLocal("nauvisless", save, planetIDs, modArchive, converterZip)
+	if err != nil {
+		return nil, fmt.Errorf("the nauvisless save failed: %w", err)
 	}
+	log.Printf("convert: nauvisless base built (%d bytes)", len(base))
+
+	stripped := map[string][]byte{}
+	measurements := map[string]map[string]any{}
 
 	for i, node := range registry.List() {
-		if !isReachable(node.ID) {
-			result.Servers[node.ID] = "unreachable"
-			continue
-		}
-
 		if conversion.cancelled() {
 			return nil, fmt.Errorf("cancelled")
 		}
 
-		// Said out loud while it runs: a conversion is tens of minutes per server and the
-		// page has to be able to say which one, and which are done.
 		conversion.at(node.ID, "", "converting", i+1, 0, 0)
-		log.Printf("convert: %s is being converted", node.ID)
 
-		// The converter has to be on the node before it can be asked to cut anything down.
-		// It is installed for the length of this server's conversion and removed after, so
-		// nothing about a conversion outlives it.
-		if err := installConverter(node); err != nil {
-			log.Printf("convert: %s: %v", node.ID, err)
-			result.Servers[node.ID] = err.Error()
-			continue
-		}
-
-		// Which world this server starts from, and what it keeps. A space server keeps no
-		// planet -- only its platforms, which the converter always leaves alone.
 		source, keep := save, []string{node.ID}
 		if node.ID == "space" {
 			source, keep = base, []string{}
-		} else if node.ID != "nauvis" && base != nil {
+		} else if node.ID != "nauvis" {
 			source = base
 		}
-		if source == nil {
-			restoreMods(node)
-			result.Servers[node.ID] = "no base to derive from"
-			continue
-		}
 
-		out, measured, err := convertOnOne(node, name, source, keep)
-		restoreMods(node)
+		out, measured, err := convertLocal(node.ID, source, keep, modArchive, converterZip)
 		if err != nil {
 			log.Printf("convert: %s: %v", node.ID, err)
 			result.Servers[node.ID] = err.Error()
@@ -213,13 +185,8 @@ func convertSave(name string, save []byte) (*convertResult, error) {
 		measurements[node.ID] = measured
 		result.Servers[node.ID] = "ok"
 		conversion.converted(node.ID, int64(len(out)))
-
 	}
 
-	// Every server or none. A partial archive is worse than a failure: it looks like a
-	// conversion, it loads, and what is missing is discovered in a game. One is what a
-	// 170MB save produced tonight, with three of the six missing and the other three not
-	// stripped at all.
 	var failed []string
 	for _, node := range registry.List() {
 		if result.Servers[node.ID] != "ok" {
@@ -235,12 +202,6 @@ func convertSave(name string, save []byte) (*convertResult, error) {
 		return nil, fmt.Errorf("no server could take the save")
 	}
 
-	// The fleet is put back on its own worlds. Converting is done on stopped servers and
-	// leaves them stopped, and a world nobody can join is not what anybody asked for.
-	go func() {
-		fleetAction("/start", map[string]string{}, nodes.LifecycleTimeout, false)
-	}()
-
 	path, err := writeConvertedArchive(name, stripped, measurements)
 	if err != nil {
 		return nil, err
@@ -250,187 +211,52 @@ func convertSave(name string, save []byte) (*convertResult, error) {
 	return result, nil
 }
 
-// convertOnOne gives one server the save, cuts it down to what that server keeps, and takes
-// the result back.
-//
-// The order matters. The save is written to the server first, because starting on it is the
-// only way to have the game in a state where its surfaces can be deleted. It is paused
-// before that happens -- commands still work while paused, and a world that is halfway
-// through cutting itself down should not also be running -- and saved on the way out, so
-// what comes back is the world as this server now has it.
-func convertOnOne(node nodes.Node, name string, save []byte, keep []string) ([]byte, map[string]any, error) {
-	// The manager owns the sequence; the node only runs Factorio. The save is placed under a
-	// name of its own -- an upload called nauvis.zip would otherwise land on top of the nauvis
-	// server's own world -- the manager starts the server on it, drives the converter, then
-	// saves, stops and reads the result back.
-	fileName := name + "-converting.zip"
+// convertLocal runs one conversion in the manager's own instance. bg is nil: the runner
+// holds the sequence and reports through the job's step log.
+func convertLocal(name string, save []byte, keep []string, modArchive, converterZip []byte) ([]byte, map[string]any, error) {
+	conversion.step("starting the manager's own Factorio for %s", name)
 
-	if err := registry.Put(node, "/saves/"+fileName, strings.NewReader(string(save)), nil, nodes.WriteTimeout); err != nil {
-		return nil, nil, fmt.Errorf("could not place the save: %w", err)
-	}
-
-	defer func() {
-		if err := registry.Delete(node, "/saves/"+fileName, nodes.WriteTimeout); err != nil {
-			log.Printf("convert: %s still holds %s: %v", node.ID, fileName, err)
-		}
-	}()
-
-	// The manager spawns the instance. The node has no say in it, which is what makes the
-	// start visible here and stoppable here.
-	conversion.step("spawning %s", node.ID)
-	if err := registry.Post(node, "/start", map[string]string{}, nil, nodes.LifecycleTimeout); err != nil {
-		return nil, nil, fmt.Errorf("could not start %s: %w", node.ID, err)
-	}
-	if !waitForLoaded(node, 45*time.Minute) {
-		return nil, nil, fmt.Errorf("%s did not come up on %s", node.ID, fileName)
-	}
-
-	conversion.step("converting %s (keeping %s)", node.ID, strings.Join(keep, ", "))
-	if _, err := converterCall(node, "start", keep); err != nil {
-		return nil, nil, fmt.Errorf("the converter refused the job: %w", err)
-	}
-
-	last := ""
-	for {
-		status, err := converterCall(node, "status")
-		if err != nil {
-			log.Printf("convert: %s status: %v", node.ID, err)
-		} else {
-			if surface, ok := status["surface"].(string); ok && surface != "" && surface != last {
-				conversion.step("%s: destroying %s", node.ID, surface)
-				last = surface
-			}
-			if done, _ := status["done"].(bool); done {
-				break
-			}
-		}
-
-		if conversion.cancelled() {
-			// Stopped without saving: half a world is not a world anybody should keep.
-			_ = registry.Post(node, "/kill", map[string]string{}, nil, nodes.WriteTimeout)
-			return nil, nil, fmt.Errorf("cancelled")
-		}
-		time.Sleep(5 * time.Second)
-	}
-
-	measured := measureLoaded(node)
-
-	conversion.step("saving and stopping %s", node.ID)
-	if err := registry.Post(node, "/stop", map[string]string{}, nil, nodes.LifecycleTimeout); err != nil {
-		return nil, measured, fmt.Errorf("could not stop %s: %w", node.ID, err)
-	}
-
-	response, err := registry.Stream(node, "/saves/"+fileName, nodes.WriteTimeout)
+	result, err := converter.Run(context.Background(), converter.Config{
+		FactorioDir:  "/opt/fsm/factorio",
+		WorkDir:      filepath.Join(statePath("converter")),
+		Save:         save,
+		SaveName:     name + ".zip",
+		Keep:         keep,
+		ModArchive:   modArchive,
+		ConverterZip: converterZip,
+		Progress:     func(format string, args ...any) { conversion.step(format, args...) },
+		Cancelled:    conversion.cancelled,
+	})
 	if err != nil {
-		return nil, measured, fmt.Errorf("could not read the converted save back: %w", err)
+		return nil, nil, err
 	}
-	defer response.Body.Close()
 
-	raw, err := io.ReadAll(response.Body)
-	return raw, measured, err
+	return result.Save, map[string]any{
+		"rss_mib": result.RSSMiB, "peak_mib": result.PeakMiB, "ups": result.UPS,
+	}, nil
 }
 
-const converterModName = "server-connector-converter"
-
-// converterCall asks the private converter something through the node's generic call route.
-// The node is only the way into the game; which mod is asked, and in what order, is the
-// manager's.
-func converterCall(node nodes.Node, fn string, args ...any) (map[string]any, error) {
-	var envelope struct {
-		Output string `json:"output"`
-	}
-	if err := registry.Post(node, "/call", map[string]any{
-		"mod": converterModName, "fn": fn, "args": args,
-	}, &envelope, nodes.LifecycleTimeout); err != nil {
-		return nil, err
-	}
-
-	// The node's RCON stream is shared with its own housekeeping, so a reply can arrive with a
-	// line or two of somebody else's answer in front of it. Take the last line that parses as
-	// an object rather than insisting the whole reply is one JSON document.
-	var answer map[string]any
-	for _, line := range strings.Split(strings.TrimSpace(envelope.Output), "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" {
+// fleetModArchive reads every mod the fleet runs from a node. It is a file read: the node's
+// game is down, and the conversion never asks it to do anything.
+func fleetModArchive() ([]byte, error) {
+	for _, node := range registry.List() {
+		response, err := registry.Stream(node, "/mods/archive", nodes.ReadTimeout)
+		if err != nil {
 			continue
 		}
-		var candidate map[string]any
-		if err := json.Unmarshal([]byte(line), &candidate); err == nil {
-			answer = candidate
+		raw, err := io.ReadAll(response.Body)
+		response.Body.Close()
+		if err == nil && len(raw) > 0 {
+			return raw, nil
 		}
 	}
-	if answer == nil {
-		return nil, fmt.Errorf("the converter answered %q, which is not readable", envelope.Output)
-	}
-	return answer, nil
+	return nil, fmt.Errorf("no node could hand over the mod set")
 }
 
-// measureLoaded reads what the stripped world is costing: RSS, peak and the UPS the node
-// measured between two housekeeping passes, with the game idle after the conversion.
-func measureLoaded(node nodes.Node) map[string]any {
-	time.Sleep(4 * time.Second)
 
-	response, err := registry.Stream(node, "/state", nodes.ReadTimeout)
-	if err != nil {
-		return map[string]any{}
-	}
-	defer response.Body.Close()
 
-	var state struct {
-		Telemetry *struct {
-			UPS     float64 `json:"ups"`
-			RSSMiB  float64 `json:"rss_mib"`
-			PeakMiB float64 `json:"peak_mib"`
-		} `json:"telemetry"`
-	}
-	if err := json.NewDecoder(response.Body).Decode(&state); err != nil || state.Telemetry == nil {
-		return map[string]any{}
-	}
 
-	return map[string]any{
-		"rss_mib":  state.Telemetry.RSSMiB,
-		"peak_mib": state.Telemetry.PeakMiB,
-		"ups":      state.Telemetry.UPS,
-	}
-}
 
-// installConverter puts the private converter on a node and makes it part of the set for the
-// length of a conversion. The zip goes on disk first -- applyMods leaves a version already
-// there alone -- and then the set that includes it is pushed.
-func installConverter(node nodes.Node) error {
-	raw, err := os.ReadFile(converterZip())
-	if err != nil {
-		return fmt.Errorf("the converter is not in the image: %w", err)
-	}
-
-	name := converterMod + "_" + converterVersion + ".zip"
-	if err := registry.Put(node, "/files/mods/"+name, bytes.NewReader(raw), nil, nodes.WriteTimeout); err != nil {
-		return fmt.Errorf("could not place the converter: %w", err)
-	}
-
-	set := conversionModSet()
-	if err := registry.Post(node, "/mods", map[string]any{"mods": set.Mods}, nil, nodes.LifecycleTimeout); err != nil {
-		return fmt.Errorf("could not apply the conversion mod set: %w", err)
-	}
-	return nil
-}
-
-// restoreMods puts the fleet's real set back and removes the converter, so the node ends up
-// exactly as it was: the production mod set, with no conversion machinery in it.
-func restoreMods(node nodes.Node) {
-	set := loadModSet()
-	if err := registry.Post(node, "/mods", map[string]any{"mods": set.Mods}, nil, nodes.LifecycleTimeout); err != nil {
-		log.Printf("convert: %s could not be put back on the fleet's mod set: %v", node.ID, err)
-	}
-
-	name := converterMod + "_" + converterVersion + ".zip"
-	if err := registry.Delete(node, "/files/mods/"+name, nodes.WriteTimeout); err != nil {
-		log.Printf("convert: %s still holds %s: %v", node.ID, name, err)
-	}
-}
-
-// waitForLoaded waits until a server is up and its mod has answered, which is the point at
-// which its surfaces can be acted on.
 func waitForLoaded(node nodes.Node, limit time.Duration) bool {
 	deadline := time.Now().Add(limit)
 

@@ -43,4 +43,14 @@ COPY assets/converter-mod/server-connector-converter_0.1.0.zip /opt/fsm/assets/s
 COPY docker-entrypoint.sh /opt/docker-entrypoint.sh
 RUN chmod 0755 /opt/docker-entrypoint.sh
 
+# The manager runs the conversion in its own Factorio, so the nodes are never started for
+# one. Fetched at build time so a conversion starts with everything it needs already there.
+ARG FACTORIO_VERSION=2.1.22
+RUN mkdir -p /opt/fsm/factorio \
+    && curl -fsSL "https://www.factorio.com/get-download/${FACTORIO_VERSION}/headless/linux64" \
+       -o /tmp/factorio.tar.xz \
+    && tar -xJf /tmp/factorio.tar.xz -C /opt/fsm/factorio --strip-components=1 \
+    && rm /tmp/factorio.tar.xz \
+    && /opt/fsm/factorio/bin/x64/factorio --version
+
 ENTRYPOINT ["/opt/docker-entrypoint.sh"]

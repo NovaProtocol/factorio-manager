@@ -1,0 +1,301 @@
+// Package converter runs a fleet conversion in the manager's own Factorio.
+//
+// The nodes are never part of it: they are not started, not asked for anything, and their
+// games stay down for the whole job. The manager owns the instance, its RCON, and the
+// sequence, which is what makes a conversion reportable and stoppable here.
+package converter
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+)
+
+const (
+	rconTypeResponse = 0
+	rconTypeCommand  = 2
+	rconTypeAuth     = 3
+
+	rconFirstTimeout = 15 * time.Second
+	rconQuietWindow  = 600 * time.Millisecond
+)
+
+// Config is one conversion: the world, what to keep, the mods to run it with, and where the
+// manager's own Factorio lives.
+type Config struct {
+	FactorioDir  string
+	WorkDir      string
+	Save         []byte
+	SaveName     string
+	Keep         []string
+	ModArchive   []byte // every mod the fleet runs, as one zip of zips
+	ConverterZip []byte // the private converter
+	Progress     func(format string, args ...any)
+	Cancelled    func() bool
+}
+
+// Result is the converted world and what it cost.
+type Result struct {
+	Save    []byte
+	RSSMiB  float64
+	PeakMiB float64
+	UPS     float64
+}
+
+// Run converts one save, start to finish, in the manager's own instance.
+func Run(ctx context.Context, cfg Config) (Result, error) {
+	work := cfg.WorkDir
+	for _, dir := range []string{"mods", "saves", "config"} {
+		path := filepath.Join(work, dir)
+		if err := os.RemoveAll(path); err != nil {
+			return Result{}, err
+		}
+		if err := os.MkdirAll(path, 0o755); err != nil {
+			return Result{}, err
+		}
+	}
+
+	mods, err := installMods(work, cfg.ModArchive, cfg.ConverterZip)
+	if err != nil {
+		return Result{}, err
+	}
+	cfg.Progress("loaded %d mods into the conversion instance", mods)
+
+	if err := writeSettings(work); err != nil {
+		return Result{}, err
+	}
+
+	savePath := filepath.Join(work, "saves", cfg.SaveName)
+	if err := os.WriteFile(savePath, cfg.Save, 0o644); err != nil {
+		return Result{}, err
+	}
+
+	port, err := freePort()
+	if err != nil {
+		return Result{}, err
+	}
+	password := "converter-" + strconv.Itoa(os.Getpid())
+
+	cfg.Progress("starting the manager's own Factorio on port %d", port)
+	cmd := exec.CommandContext(ctx, filepath.Join(cfg.FactorioDir, "bin", "x64", "factorio"),
+		"--server-settings", filepath.Join(work, "config", "server-settings.json"),
+		"--port", "0", "--bind", "127.0.0.1",
+		"--rcon-port", strconv.Itoa(port), "--rcon-password", password,
+		"--start-server", savePath)
+	cmd.Dir = cfg.FactorioDir
+	cmd.Stdout = io.Discard
+	cmd.Stderr = io.Discard
+	if err := cmd.Start(); err != nil {
+		return Result{}, fmt.Errorf("could not start the conversion instance: %w", err)
+	}
+
+	stopped := false
+	stop := func() {
+		if stopped {
+			return
+		}
+		stopped = true
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+	}
+	defer stop()
+
+	rcon, err := dialRcon(port, password, 10*time.Minute)
+	if err != nil {
+		return Result{}, err
+	}
+	defer rcon.close()
+
+	cfg.Progress("conversion instance ready")
+	if _, err := rcon.call("server-connector-converter", "start", cfg.Keep); err != nil {
+		return Result{}, err
+	}
+
+	lastSurface := ""
+	for {
+		if cfg.Cancelled != nil && cfg.Cancelled() {
+			cfg.Progress("cancelled; stopping the instance")
+			return Result{}, fmt.Errorf("cancelled")
+		}
+
+		status, err := rcon.call("server-connector-converter", "status")
+		if err != nil {
+			time.Sleep(2 * time.Second)
+			continue
+		}
+
+		if surface, _ := status["surface"].(string); surface != "" && surface != lastSurface {
+			lastSurface = surface
+			cfg.Progress("deleting %s, detected %v entities", surface, status["total"])
+		}
+		if entities, ok := status["entities"].(float64); ok {
+			cfg.Progress("deleting %.0f/%v entities (%.2f%%)",
+				entities, status["total"], status["percent"])
+		}
+		if done, _ := status["done"].(bool); done {
+			break
+		}
+		time.Sleep(3 * time.Second)
+	}
+
+	result := measure(cmd.Process.Pid, rcon)
+
+	cfg.Progress("saving the converted world")
+	if _, err := rcon.command("/save"); err != nil {
+		return result, fmt.Errorf("could not save: %w", err)
+	}
+	time.Sleep(2 * time.Second)
+	_, _ = rcon.command("/quit")
+	_ = waitExit(cmd, 2*time.Minute)
+
+	result.Save, err = os.ReadFile(savePath)
+	if err != nil {
+		return result, fmt.Errorf("could not read the converted save: %w", err)
+	}
+	return result, nil
+}
+
+// installMods unpacks the fleet's mods and the private converter into the workspace and
+// writes the enabled list.
+func installMods(work string, archive, converter []byte) (int, error) {
+	modsDir := filepath.Join(work, "mods")
+	names := []string{}
+
+	if len(archive) > 0 {
+		reader, err := zip.NewReader(bytes.NewReader(archive), int64(len(archive)))
+		if err != nil {
+			return 0, fmt.Errorf("the mod archive is not a zip: %w", err)
+		}
+		for _, file := range reader.File {
+			if !strings.HasSuffix(file.Name, ".zip") {
+				continue
+			}
+			handle, err := file.Open()
+			if err != nil {
+				return 0, err
+			}
+			raw, err := io.ReadAll(handle)
+			handle.Close()
+			if err != nil {
+				return 0, err
+			}
+			name := filepath.Base(file.Name)
+			if err := os.WriteFile(filepath.Join(modsDir, name), raw, 0o644); err != nil {
+				return 0, err
+			}
+			names = append(names, strings.TrimSuffix(name, ".zip"))
+		}
+	}
+
+	if len(converter) > 0 {
+		name := "server-connector-converter_0.1.0.zip"
+		if err := os.WriteFile(filepath.Join(modsDir, name), converter, 0o644); err != nil {
+			return 0, err
+		}
+		names = append(names, strings.TrimSuffix(name, ".zip"))
+	}
+
+	enabled := []map[string]any{}
+	for _, name := range []string{"base", "elevated-rails", "quality", "recycler", "space-age"} {
+		enabled = append(enabled, map[string]any{"name": name, "enabled": true})
+	}
+	for _, name := range names {
+		enabled = append(enabled, map[string]any{"name": stripVersion(name), "enabled": true})
+	}
+
+	encoded, _ := json.MarshalIndent(map[string]any{"mods": enabled}, "", "  ")
+	if err := os.WriteFile(filepath.Join(modsDir, "mod-list.json"), encoded, 0o644); err != nil {
+		return 0, err
+	}
+	return len(names), nil
+}
+
+func stripVersion(name string) string {
+	if cut := strings.LastIndex(name, "_"); cut > 0 {
+		return name[:cut]
+	}
+	return name
+}
+
+func writeSettings(work string) error {
+	settings := map[string]any{
+		"name": "conversion", "description": "manager-owned conversion", "tags": []string{},
+		"max_players": 0, "visibility": map[string]any{"public": false, "lan": false},
+		"username": "", "password": "", "token": "", "game_password": "",
+		"require_user_verification": false, "allow_commands": "true",
+		"autosave_interval": 0, "autosave_slots": 1, "afk_autokick_interval": 0,
+		"auto_pause": false, "only_admins_can_pause_the_game": false,
+		"autosave_only_on_server": true, "non_blocking_saving": false,
+	}
+	encoded, _ := json.MarshalIndent(settings, "", "  ")
+	return os.WriteFile(filepath.Join(work, "config", "server-settings.json"), encoded, 0o644)
+}
+
+func freePort() (int, error) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return 0, err
+	}
+	defer listener.Close()
+	return listener.Addr().(*net.TCPAddr).Port, nil
+}
+
+func measure(pid int, rcon *rconConn) Result {
+	var result Result
+
+	if raw, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/status"); err == nil {
+		for _, line := range strings.Split(string(raw), "\n") {
+			switch {
+			case strings.HasPrefix(line, "VmRSS:"):
+				result.RSSMiB = kilobytes(line)
+			case strings.HasPrefix(line, "VmHWM:"):
+				result.PeakMiB = kilobytes(line)
+			}
+		}
+	}
+
+	first, err := rcon.tick()
+	if err != nil {
+		return result
+	}
+	time.Sleep(3 * time.Second)
+	second, err := rcon.tick()
+	if err != nil || second <= first {
+		return result
+	}
+	result.UPS = float64(second-first) / 3.0
+	return result
+}
+
+func kilobytes(line string) float64 {
+	fields := strings.Fields(line)
+	if len(fields) < 2 {
+		return 0
+	}
+	value, err := strconv.ParseFloat(fields[1], 64)
+	if err != nil {
+		return 0
+	}
+	return value / 1024
+}
+
+func waitExit(cmd *exec.Cmd, timeout time.Duration) bool {
+	done := make(chan struct{})
+	go func() { _ = cmd.Wait(); close(done) }()
+	select {
+	case <-done:
+		return true
+	case <-time.After(timeout):
+		return false
+	}
+}
