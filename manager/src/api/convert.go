@@ -457,40 +457,6 @@ func writeConvertedArchive(name string, stripped map[string][]byte, measurements
 	return path, nil
 }
 
-// callMod asks the mod something and waits for an answer that is not empty.
-//
-// A reply of nothing is not a refusal: while the game is loading a large world it answers
-// later than the RCON timeout, and an empty string is what arrives instead. Retried, because
-// the alternative is a conversion that reports success and changes nothing.
-func callMod(node nodes.Node, fn string, args ...any) error {
-	for attempt := 1; attempt <= 5; attempt++ {
-		raw, err := modCallRaw(node, fn, args...)
-		if err == nil && strings.TrimSpace(raw) != "" {
-			return nil
-		}
-		log.Printf("convert: %s %s attempt %d answered %q (%v)", node.ID, fn, attempt, truncate(raw, 60), err)
-		time.Sleep(10 * time.Second)
-	}
-
-	return fmt.Errorf("%s never answered %s", node.ID, fn)
-}
-
-// modCallRaw runs one mod call and returns the envelope's output as it came.
-func modCallRaw(node nodes.Node, fn string, args ...any) (string, error) {
-	var envelope struct {
-		Output string `json:"output"`
-	}
-
-	err := registry.Post(node, "/call", map[string]any{
-		"fn": fn, "args": args,
-	}, &envelope, nodes.LifecycleTimeout)
-	if err != nil {
-		return "", err
-	}
-
-	return envelope.Output, nil
-}
-
 func truncate(text string, limit int) string {
 	if len(text) <= limit {
 		return text
