@@ -40,8 +40,12 @@ type Config struct {
 	Keep         []string
 	ModArchive   []byte // every mod the fleet runs, as one zip of zips
 	ConverterZip []byte // the private converter
-	Progress     func(format string, args ...any)
-	Cancelled    func() bool
+	// Measure only: load the world, set the speed, audit it and take its numbers, then
+	// leave. Used by the soft launch to re-measure saves that already exist, where there is
+	// nothing to convert and the point is what the world costs at normal speed.
+	Measure   bool
+	Progress  func(format string, args ...any)
+	Cancelled func() bool
 }
 
 // Result is the converted world and what it cost.
@@ -121,35 +125,44 @@ func Run(ctx context.Context, cfg Config) (Result, error) {
 	defer rcon.close()
 
 	cfg.Progress("conversion instance ready")
-	if _, err := rcon.call("server-connector-converter", "start", cfg.Keep); err != nil {
-		return Result{}, err
+
+	// The simulation runs at 1x, whatever the save was last left at: a strip, or a
+	// measurement, taken at another speed is taken against the wrong clock.
+	if _, err := rcon.call("server-connector-converter", "speed", 1); err != nil {
+		cfg.Progress("could not set the simulation speed: %v", err)
 	}
 
-	lastSurface := ""
-	for {
-		if cfg.Cancelled != nil && cfg.Cancelled() {
-			cfg.Progress("cancelled; stopping the instance")
-			return Result{}, fmt.Errorf("cancelled")
+	if !cfg.Measure {
+		if _, err := rcon.call("server-connector-converter", "start", cfg.Keep); err != nil {
+			return Result{}, err
 		}
 
-		status, err := rcon.call("server-connector-converter", "status")
-		if err != nil {
-			time.Sleep(2 * time.Second)
-			continue
-		}
+		lastSurface := ""
+		for {
+			if cfg.Cancelled != nil && cfg.Cancelled() {
+				cfg.Progress("cancelled; stopping the instance")
+				return Result{}, fmt.Errorf("cancelled")
+			}
 
-		if surface, _ := status["surface"].(string); surface != "" && surface != lastSurface {
-			lastSurface = surface
-			cfg.Progress("deleting %s, detected %.0f entities", surface, number(status["total"]))
+			status, err := rcon.call("server-connector-converter", "status")
+			if err != nil {
+				time.Sleep(2 * time.Second)
+				continue
+			}
+
+			if surface, _ := status["surface"].(string); surface != "" && surface != lastSurface {
+				lastSurface = surface
+				cfg.Progress("deleting %s, detected %.0f entities", surface, number(status["total"]))
+			}
+			if entities, ok := status["entities"].(float64); ok {
+				cfg.Progress("deleting %.0f/%.0f entities (%.2f%%)",
+					entities, number(status["total"]), number(status["percent"]))
+			}
+			if done, _ := status["done"].(bool); done {
+				break
+			}
+			time.Sleep(3 * time.Second)
 		}
-		if entities, ok := status["entities"].(float64); ok {
-			cfg.Progress("deleting %.0f/%.0f entities (%.2f%%)",
-				entities, number(status["total"]), number(status["percent"]))
-		}
-		if done, _ := status["done"].(bool); done {
-			break
-		}
-		time.Sleep(3 * time.Second)
 	}
 
 	// The soft launch's check, before anything is saved: a converted world carries one planet
@@ -161,6 +174,15 @@ func Run(ctx context.Context, cfg Config) (Result, error) {
 	}
 
 	result := measure(cmd.Process.Pid, rcon)
+
+	// The soft launch measures a world it did not change, so it leaves without saving and
+	// the archive it came from is untouched.
+	if cfg.Measure {
+		cfg.Progress("measured; leaving the world as it is")
+		_, _ = rcon.command("/quit")
+		_ = waitExit(cmd, 2*time.Minute)
+		return result, nil
+	}
 
 	cfg.Progress("saving the converted world")
 	if _, err := rcon.command("/save"); err != nil {

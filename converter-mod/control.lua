@@ -144,6 +144,11 @@ local function start(keep)
         return {ok = false, error = "a conversion is already running", status = "busy"}
     end
 
+    -- The simulation runs at 1x. A save carries whatever speed it was last left at, and a
+    -- strip that runs at anything else is a strip measured against the wrong clock; the
+    -- manager sets it again before it measures, for the same reason.
+    game.speed = 1
+
     local job = plan(keep)
     storage.job = job
     say("started (v%s)", VERSION)
@@ -391,6 +396,15 @@ local calls = {
     status = function() return status() end,
     surfaces = function() return surfaces() end,
     audit = function(keep) return audit(keep) end,
+    -- The simulation speed, set and read. The manager sets it to 1 before a job and again
+    -- before it measures, so what it reports is the world at normal speed rather than
+    -- whatever the save was left at.
+    speed = function(value)
+        if type(value) == "number" and value > 0 then
+            game.speed = value
+        end
+        return {speed = game.speed}
+    end,
 }
 
 remote.add_interface(MOD, calls)

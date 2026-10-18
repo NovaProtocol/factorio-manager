@@ -4,7 +4,7 @@ import Panel from "../../components/Panel";
 import Button from "../../components/Button";
 import UploadSaveForm from "./components/UploadSaveForm";
 import {FontAwesomeIcon} from "@fortawesome/react-fontawesome";
-import {faDownload, faSort, faSortDown, faSortUp, faTrashAlt} from "@fortawesome/free-solid-svg-icons";
+import {faDownload, faRedo, faSort, faSortDown, faSortUp, faTrashAlt} from "@fortawesome/free-solid-svg-icons";
 
 // Module scope, like every other component: declared inside Saves it would be a
 // new type on each render of the page.
@@ -31,6 +31,7 @@ const Saves = ({serverStatus, board}) => {
     const [selected, setSelected] = useState(null);
     const [detail, setDetail] = useState(null);
     const [cancelling, setCancelling] = useState(false);
+    const [measuring, setMeasuring] = useState(false);
 
     // A save being converted has no archive yet. Asking for it is what produced
     // "no save called ... no such file or directory" on a click.
@@ -149,6 +150,19 @@ const Saves = ({serverStatus, board}) => {
         });
     }, [saves, sort]);
 
+    // Re-measures an archive that already exists: loads each world on its own at 1x and
+    // writes back what it costs. The worlds are not touched, only metadata.json is rebuilt.
+    const rerunMeasurements = async (save) => {
+        setMeasuring(true);
+        try {
+            await savesResource.measure(save.name);
+            updateList();
+            setDetail(await savesResource.detail(save.name));
+        } finally {
+            setMeasuring(false);
+        }
+    };
+
     const deleteSave = async (save) => {
         const res = await savesResource.remove(save.name);
         if (res) {
@@ -230,7 +244,9 @@ const Saves = ({serverStatus, board}) => {
                             </tr>}
                             {sortedSaves.map(save => {
                                 return (
-                                    <tr className="py-2 md:py-1" key={save.name}>
+                                    <tr className={`py-2 md:py-1 cursor-pointer hover:text-orange ${selected === save.name ? "text-orange" : ""}`}
+                                        key={save.name}
+                                        onClick={() => setSelected(save.name)}>
                                         <td className="pr-4">
                                             <div>{save.name}</div>
                                         </td>
@@ -242,8 +258,18 @@ const Saves = ({serverStatus, board}) => {
                                                     className="text-gray-light cursor-pointer hover:text-orange"
                                                     icon={faDownload}/>
                                             </a>
+                                            <FontAwesomeIcon className="text-gray-light cursor-pointer hover:text-orange mr-2"
+                                                             title="Re-measure this save: rebuild RAM and UPS"
+                                                             onClick={event => {
+                                                                 event.stopPropagation();
+                                                                 rerunMeasurements(save);
+                                                             }}
+                                                             icon={faRedo}/>
                                             <FontAwesomeIcon className="text-red cursor-pointer hover:text-red-light mr-2"
-                                                             onClick={() => deleteSave(save)} icon={faTrashAlt}/>
+                                                             onClick={event => {
+                                                                 event.stopPropagation();
+                                                                 deleteSave(save);
+                                                             }} icon={faTrashAlt}/>
                                         </td>
                                     </tr>
                                 );
@@ -290,16 +316,24 @@ const Saves = ({serverStatus, board}) => {
                                         <th className="pr-4">Server</th>
                                         <th className="pr-4">Its save</th>
                                         <th className="pr-4">Size</th>
+                                        <th className="pr-4">RAM</th>
+                                        <th className="pr-4">UPS</th>
                                         <th className="pr-4">Share</th>
                                         <th>State</th>
                                     </tr>
                                     </thead>
                                     <tbody>
-                                    {(detail.entries || []).map(entry => (
+                                    {(detail.entries || []).map(entry => {
+                                        const planet = detail.metadata && detail.metadata.planets
+                                            && detail.metadata.planets[entry.server];
+
+                                        return (
                                         <tr key={entry.server}>
                                             <td className="pr-4 py-1">{entry.server}</td>
                                             <td className="pr-4 py-1 text-gray-light">{entry.server}.zip</td>
                                             <td className="pr-4 py-1">{size(entry.size)}</td>
+                                            <td className="pr-4 py-1">{planet ? `${Math.round(planet.rss_mib || 0)} MiB` : "—"}</td>
+                                            <td className="pr-4 py-1 text-gray-light">{planet && planet.ups ? Math.round(planet.ups) : "—"}</td>
                                             <td className="pr-4 py-1 text-gray-light">
                                                 {detail.size ? `${Math.round(100 * entry.size / detail.size)}%` : "—"}
                                             </td>
@@ -313,12 +347,14 @@ const Saves = ({serverStatus, board}) => {
                                                             : <span className="text-gray-light">—</span>}
                                             </td>
                                         </tr>
-                                    ))}
+                                        )})}
                                     {(board || [])
                                         .filter(server => !(detail.entries || []).some(entry => entry.server === server.id))
                                         .map(server => (
                                             <tr key={server.id}>
                                                 <td className="pr-4 py-1">{server.id}</td>
+                                                <td className="pr-4 py-1 text-gray-light">—</td>
+                                                <td className="pr-4 py-1 text-gray-light">—</td>
                                                 <td className="pr-4 py-1 text-gray-light">—</td>
                                                 <td className="pr-4 py-1 text-gray-light">—</td>
                                                 <td className="pr-4 py-1 text-gray-light">—</td>
