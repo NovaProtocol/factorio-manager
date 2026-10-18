@@ -203,10 +203,6 @@ var fleetRoutes = Routes{
 	{"FleetSaveDetail", "GET", "/fleet/saves/{save}", FleetSaveDetailHandler, false},
 	{"FleetSaveDownload", "GET", "/fleet/saves/{save}/download", FleetSaveDownloadHandler, false},
 	{"FleetSaveLoad", "POST", "/fleet/saves/{save}/load", RequireAdmin(LoadFleetSaveHandler), false},
-	// What each server opens when a world is loaded: the archive's own copy for it, its own
-	// newest save, or one of the saves it already holds.
-	{"FleetLoadChoices", "GET", "/fleet/load", RequireAdmin(FleetLoadChoicesHandler), false},
-	{"FleetLoadChoice", "POST", "/fleet/load", RequireAdmin(FleetLoadChoiceHandler), false},
 	{"FleetSaveMeasure", "POST", "/fleet/saves/{save}/measure", RequireAdmin(MeasureFleetSaveHandler), false},
 	{"FleetSaveClean", "POST", "/fleet/saves/{save}/clean", RequireAdmin(CleanFleetSaveHandler), false},
 	{"FleetSaveDelete", "DELETE", "/fleet/saves/{save}", RequireAdmin(FleetSaveDeleteHandler), false},

@@ -3,7 +3,6 @@ import savesResource from "../../../api/resources/saves";
 import Panel from "../../components/Panel";
 import Button from "../../components/Button";
 import UploadSaveForm from "./components/UploadSaveForm";
-import LoadWorld from "./components/LoadWorld";
 import {FontAwesomeIcon} from "@fortawesome/react-fontawesome";
 import {faBroom, faClipboardCheck, faDownload, faSort, faSortDown, faSortUp, faTrashAlt} from "@fortawesome/free-solid-svg-icons";
 
@@ -335,6 +334,11 @@ const Saves = ({serverStatus, board}) => {
                                         ` · mods: ${detail.facts.mods.map(mod => `${mod.name} ${mod.version}`).join(", ")}`}
                                 </p>
 
+                                <p className="mb-4 text-gray-light">
+                                    Loading this world is on Controls, with the fleet's other controls: an
+                                    archive goes back to all six servers at once, never one at a time.
+                                </p>
+
                                 {detail.metadata && detail.metadata.total_expected_ram_mib > 0 &&
                                     <p className="mb-4 text-gray-light">
                                         expected when loaded: <span className="text-dirty-white">
@@ -405,9 +409,6 @@ const Saves = ({serverStatus, board}) => {
                             </>
                 }
             />
-
-            {selected && !converting &&
-                <LoadWorld save={selected}/>}
         </>
     )
 }
