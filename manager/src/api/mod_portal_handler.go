@@ -126,9 +126,12 @@ func ModPortalModInfoHandler(w http.ResponseWriter, r *http.Request) {
 	resp, err, statusCode = factorio.ModPortalModDetails(modId, baseVersionOf(r))
 
 	if err != nil {
-		resp = fmt.Sprintf("Error in getting mod details from mod portal: %s", err)
-		log.Println(resp)
-		w.WriteHeader(http.StatusInternalServerError)
+		// The request worked; the portal just did not answer it. That is the difference between an
+		// error and a question nobody could answer, and the interface asks this once per installed
+		// mod -- so a portal that is unreachable used to mean a page of 500s and a console full of
+		// them. The answer says so instead, and a mod nobody could check simply has no update.
+		log.Printf("mod portal: no details for %s: %v", modId, err)
+		WriteResponse(w, map[string]any{"unavailable": true, "mod": modId, "reason": err.Error()})
 		return
 	}
 
