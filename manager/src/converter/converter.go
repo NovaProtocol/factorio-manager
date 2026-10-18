@@ -89,6 +89,10 @@ func Run(ctx context.Context, cfg Config) (Result, error) {
 	cfg.Progress("starting the manager's own Factorio on port %d", port)
 	cmd := exec.CommandContext(ctx, filepath.Join(cfg.FactorioDir, "bin", "x64", "factorio"),
 		"--server-settings", filepath.Join(work, "config", "server-settings.json"),
+		// The instance reads its mods from its write path unless it is told otherwise, so
+		// the workspace has to be named: without this the fleet's mods -- and the converter
+		// -- are never loaded, and the save is opened without the mods it was made with.
+		"--mod-directory", filepath.Join(work, "mods"),
 		"--port", "0", "--bind", "127.0.0.1",
 		"--rcon-port", strconv.Itoa(port), "--rcon-password", password,
 		"--start-server", savePath)
