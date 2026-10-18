@@ -21,6 +21,10 @@ func main() {
 	// Initialize authentication system
 	api.SetupAuth()
 
+	// The fleet's copy of the settings, from disk: with the world down there is no server to read
+	// them from, and the settings pages still have to show them.
+	api.LoadCanonical()
+
 	// Initialize HTTP router -- also initializes websocket
 	router := api.NewRouter()
 

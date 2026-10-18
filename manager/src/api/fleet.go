@@ -633,6 +633,7 @@ func FleetSettingsHandler(w http.ResponseWriter, r *http.Request) {
 		// autosave is off in what is written, whatever the edit said (see withoutGameAutosave).
 		raw = withoutGameAutosave(raw)
 		canonical.Server = raw
+		storeCanonical()
 
 		out := map[string]string{}
 		for _, node := range registry.List() {
@@ -683,6 +684,7 @@ func FleetGameSettingsHandler(w http.ResponseWriter, r *http.Request) {
 		}
 
 		canonical.Game = raw
+		storeCanonical()
 
 		out := map[string]string{}
 		for _, node := range registry.List() {
