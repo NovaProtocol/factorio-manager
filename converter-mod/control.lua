@@ -329,6 +329,42 @@ local function surfaces()
     }
 end
 
+-- What is actually on every surface now, surface by surface. The manager runs this in the
+-- soft launch, after the strip: a converted save has to carry one planet per server and the
+-- fleet's platforms, and nothing else. A surface that was meant to go and is still there --
+-- with entities or with chunks -- is named, with its counts, rather than assumed away.
+local function audit(keep)
+    local out = {}
+    for name, surface in pairs(game.surfaces) do
+        local entities = -1
+        local ok, count = pcall(function() return surface.count_entities_filtered{} end)
+        if ok and type(count) == "number" then
+            entities = count
+        end
+
+        local chunks = 0
+        local okc, iter = pcall(function() return surface.get_chunks() end)
+        if okc and iter ~= nil then
+            pcall(function()
+                for _ in iter do
+                    chunks = chunks + 1
+                end
+            end)
+        end
+
+        out[#out + 1] = {
+            name = name,
+            entities = entities,
+            chunks = chunks,
+            keep = kept(keep, name),
+            platform = surface.platform ~= nil,
+        }
+    end
+
+    table.sort(out, function(a, b) return a.name < b.name end)
+    return {surfaces = out}
+end
+
 --------------------------------------------------------------------------------
 -- events and interface
 --------------------------------------------------------------------------------
@@ -354,6 +390,7 @@ local calls = {
     start = function(keep) return start(keep) end,
     status = function() return status() end,
     surfaces = function() return surfaces() end,
+    audit = function(keep) return audit(keep) end,
 }
 
 remote.add_interface(MOD, calls)
