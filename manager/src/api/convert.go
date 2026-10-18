@@ -60,16 +60,10 @@ func ConvertSaveHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Whatever happens next, the fleet is put back on its own worlds: a conversion stops all
-	// six servers -- it has to, one at a time, to load a world -- and one that fails must not
-	// leave them stopped. That is exactly what a 170MB save did.
-	defer func() {
-		go func() {
-			time.Sleep(5 * time.Second)
-			fleetAction("/start", map[string]string{}, nodes.LifecycleTimeout, false)
-		}()
-	}()
-
+	// A conversion never starts the fleet. The manager converts in its own Factorio and the
+	// six nodes stay stopped throughout; starting them is the owner's decision, from an
+	// archive they have chosen. Starting all six here put a full save on every server at
+	// once, which is exactly the thing that takes the host down.
 	conversion.start(name, len(registry.List()))
 
 	result, err := convertSave(name, save)
@@ -253,10 +247,6 @@ func fleetModArchive() ([]byte, error) {
 	return nil, fmt.Errorf("no node could hand over the mod set")
 }
 
-
-
-
-
 func waitForLoaded(node nodes.Node, limit time.Duration) bool {
 	deadline := time.Now().Add(limit)
 
@@ -398,11 +388,6 @@ func truncate(text string, limit int) string {
 	return text[:limit] + "..."
 }
 
-// ensureRunning makes sure a server's game is up, and waits for it.
-//
-// A conversion needs the game running before it strips -- the work advances on ticks -- and
-// it must not depend on inheriting a running fleet: an aborted run or a deploy leaves
-// servers stopped, and their turn then fails with "not running".
 func ensureRunning(node nodes.Node) error {
 	for attempt := 1; attempt <= 3; attempt++ {
 		if health, err := registry.Health(node); err == nil && health.Running && health.Identified {

@@ -29,6 +29,9 @@ func NewRouter() *mux.Router {
 	apiRouter := mainRouter.PathPrefix("/api").Subrouter()
 	apiRouter.Use(AuthMiddleware)
 
+	// A conversion owns the fleet while it runs: see ConversionLockMiddleware.
+	apiRouter.Use(ConversionLockMiddleware)
+
 	// Everything about one server is answered by that server's node, so those routes
 	// carry its id: /api/n/{node}/saves/list is nauvis's saves, and the page that
 	// shows them is the page the switcher chose. The manager resolves the id to a
