@@ -198,6 +198,8 @@ var fleetRoutes = Routes{
 	// ability to stop it, are part of the feature rather than courtesies.
 	{"FleetSaveConvertStatus", "GET", "/fleet/saves/convert/status", RequireAdmin(ConvertStatusHandler), false},
 	{"FleetSaveConvertCancel", "POST", "/fleet/saves/convert/cancel", RequireAdmin(ConvertCancelHandler), false},
+	{"FleetAddresses", "GET", "/fleet/address", FleetAddressesHandler, false},
+	{"FleetAddress", "POST", "/fleet/address", RequireAdmin(FleetAddressHandler), false},
 	{"FleetSaveDetail", "GET", "/fleet/saves/{save}", FleetSaveDetailHandler, false},
 	{"FleetSaveDownload", "GET", "/fleet/saves/{save}/download", FleetSaveDownloadHandler, false},
 	{"FleetSaveLoad", "POST", "/fleet/saves/{save}/load", RequireAdmin(LoadFleetSaveHandler), false},
