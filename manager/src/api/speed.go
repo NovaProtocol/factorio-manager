@@ -189,6 +189,21 @@ func applySpeed(id string, speed float64) error {
 	return nil
 }
 
+// applyStoredSpeed sets a server's stored speed on it, off the poll: a game that has just come
+// up is slow to answer RCON, and the poll must not wait for it.
+func applyStoredSpeed(id string, speed float64) {
+	if err := applySpeed(id, speed); err != nil {
+		log.Printf("speed: %s is not at %gx: %v", id, speed, err)
+		return
+	}
+	log.Printf("speed: %s put back to %gx", id, speed)
+}
+
+// sameSpeed compares two speeds as the game reports them.
+func sameSpeed(a, b float64) bool {
+	return math.Abs(a-b) < 0.001
+}
+
 // enforceStoredSpeed puts a server's stored speed back on the game after it has started.
 //
 // Called after every start, because the speed is not in anything the game reads: it boots at 1x
