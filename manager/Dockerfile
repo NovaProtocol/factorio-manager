@@ -29,7 +29,7 @@ VOLUME /opt/fsm-data
 EXPOSE 80/tcp
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates curl jq \
+    && apt-get install -y --no-install-recommends ca-certificates curl jq xz-utils \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /opt
