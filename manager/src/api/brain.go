@@ -246,19 +246,28 @@ func harvestEvents(node nodes.Node) {
 	}
 }
 
-// topologySignature renders the topology as a stable string, so "did this change"
-// has an answer that does not depend on map iteration order.
-func topologySignature() string {
+// destinationTable is what a node's mod is told about the other servers: each one's id, name,
+// the address a *player* dials, and its kind.
+//
+// The address is the owner's choice where they have made one, not the address the manager
+// reaches the node on: a fleet dials its servers by container name or loopback, which no
+// player's game can use. The mod hands this address to a player it sends to another planet, so
+// getting it from anywhere else is how the mod came to name a different machine entirely.
+func destinationTable() map[string]map[string]string {
 	topology := registry.Topology()
 
-	// The address in here is what a player's game is handed, so it is the owner's choice
-	// where they have made one rather than the address the manager itself dials.
-	for id, entry := range topology {
-		if node, known := registry.Get(id); known {
+	for _, node := range registry.List() {
+		if entry, known := topology[node.ID]; known {
 			entry["address"] = dialAddress(node)
 		}
 	}
 
+	return topology
+}
+
+// topologySignature renders a destination table as a stable string, so "did this change" has
+// an answer that does not depend on map iteration order.
+func topologySignature(topology map[string]map[string]string) string {
 	lines := make([]string, 0, len(topology))
 	for id, entry := range topology {
 		lines = append(lines, fmt.Sprintf("%s=%s@%s", id, entry["name"], entry["address"]))
@@ -291,8 +300,8 @@ func reportedDestinations(id string) (int, bool) {
 }
 
 func pushTopology() {
-	topology := registry.Topology()
-	signature := topologySignature()
+	topology := destinationTable()
+	signature := topologySignature(topology)
 
 	topologyMu.Lock()
 	defer topologyMu.Unlock()
