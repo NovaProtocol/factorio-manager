@@ -482,7 +482,24 @@ func LoadFleetSaveHandler(w http.ResponseWriter, r *http.Request) {
 	if need := fleetSaveTotalRAM(path); need > 0 && need > hostRAMMiB() {
 		log.Printf("load: %s is expected to need about %.0f MiB; leaving the fleet stopped", name, need)
 	} else {
-		started = fleetAction("/start", map[string]string{}, nodes.LifecycleTimeout, false)
+		// Started by name, not "load latest".
+		//
+		// Each server has just been handed the save this archive holds for it. Asking for
+		// "latest" instead means any other world on that node which happens to be newer --
+		// a blank one made by an accidental start, an old autosave -- is opened in its place,
+		// which is how loading a real world put somebody on a new one with the crash site
+		// still running.
+		for _, id := range restored {
+			node, known := registry.Get(id)
+			if !known {
+				continue
+			}
+			if err := registry.Post(node, "/start", map[string]string{"save": id + ".zip"}, nil, nodes.LifecycleTimeout); err != nil {
+				started[id] = err.Error()
+				continue
+			}
+			started[id] = "ok"
+		}
 	}
 
 	WriteResponse(w, map[string]any{"restored": restored, "started": started, "bodies": len(body)})
