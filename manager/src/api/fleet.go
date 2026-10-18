@@ -52,6 +52,9 @@ type fleetMetadata struct {
 	CreatedAt           time.Time                 `json:"created_at"`
 	Planets             map[string]map[string]any `json:"planets"`
 	TotalExpectedRAMMiB float64                   `json:"total_expected_ram_mib"`
+	// The speeds the servers were running at when the archive was written. They belong to the
+	// world rather than to the session that set them, so loading it puts them back.
+	Speeds map[string]float64 `json:"speeds,omitempty"`
 }
 
 // readFleetMetadata pulls metadata.json out of an opened archive, or nil when it is not a
@@ -171,6 +174,10 @@ func FleetStartHandler(w http.ResponseWriter, r *http.Request) {
 
 	fleetOperation()
 	results := fleetAction("/start", map[string]string{}, nodes.LifecycleTimeout, false)
+
+	// Whatever speed each server is kept at goes back on as it comes up: nothing the game reads
+	// holds it, so a boot is 1x until this says otherwise.
+	enforceStoredSpeeds()
 
 	// The world is open again: what is on disk is what is in play, so the interface's clock starts
 	// from here rather than from whenever the last save before the shutdown happened.
@@ -482,6 +489,13 @@ func LoadFleetSaveHandler(w http.ResponseWriter, r *http.Request) {
 		bodyMu.Unlock()
 	}
 
+	// And so do the speeds: the archive's metadata is where they stood when it was taken.
+	if metadata := readFleetMetadata(archive.File); metadata != nil {
+		if err := adoptStoredSpeeds(metadata.Speeds); err != nil {
+			log.Printf("load: the archive's speeds were not taken: %v", err)
+		}
+	}
+
 	_ = os.WriteFile(filepath.Join(statePath("loaded")), []byte(name), 0o644)
 
 	// Started here rather than left to the caller: a world that has been restored but not
@@ -520,6 +534,9 @@ func LoadFleetSaveHandler(w http.ResponseWriter, r *http.Request) {
 			started[id] = "ok"
 			opened[id] = id + ".zip"
 			log.Printf("load: %s starts on %s", id, opened[id])
+
+			// The world's speeds go back on with it.
+			go enforceStoredSpeed(id)
 		}
 	}
 
