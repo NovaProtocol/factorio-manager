@@ -104,16 +104,30 @@ func NewRouter() *mux.Router {
 		mainRouter.Path(page.pattern).
 			Methods("GET").
 			Name(page.name).
-			Handler(http.StripPrefix(page.pattern, http.FileServer(http.Dir("./app/"))))
+			Handler(http.StripPrefix(page.pattern, appFiles()))
 	}
 
 	// catch all route
 	mainRouter.PathPrefix("/").
 		Methods("GET").
 		Name("Index").
-		Handler(http.FileServer(http.Dir("./app/")))
+		Handler(appFiles())
 
 	return mainRouter
+}
+
+// appFiles serves the interface, and tells every browser to revalidate it.
+//
+// Go's file server sends Last-Modified and nothing else, and a browser with no Cache-Control
+// falls back to guessing how long a file stays good for from how old it is. The interface is
+// rebuilt on every deploy, so that guess is how a page keeps running the bundle from before it:
+// the page changes, the browser has no reason to look, and nothing on screen says why. "no-cache"
+// is revalidate, not "do not store" -- an unchanged file is still a 304.
+func appFiles() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-cache")
+		http.FileServer(http.Dir("./app/")).ServeHTTP(w, r)
+	})
 }
 
 // Defines the routes answered by a node, prefixed with /api/n/{node}.
