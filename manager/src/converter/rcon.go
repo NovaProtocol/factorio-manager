@@ -1,0 +1,156 @@
+package converter
+
+import (
+	"encoding/binary"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"strings"
+	"time"
+)
+
+// A Source-protocol RCON client, held for the life of one conversion. The manager owns this
+// connection because it owns the instance; no node is involved.
+type rconConn struct {
+	conn     net.Conn
+	password string
+}
+
+func dialRcon(port int, password string, timeout time.Duration) (*rconConn, error) {
+	deadline := time.Now().Add(timeout)
+	for {
+		conn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), 2*time.Second)
+		if err == nil {
+			client := &rconConn{conn: conn, password: password}
+			if err := client.auth(); err == nil {
+				return client, nil
+			}
+			_ = conn.Close()
+		}
+		if time.Now().After(deadline) {
+			return nil, fmt.Errorf("the conversion instance never answered on rcon")
+		}
+		time.Sleep(time.Second)
+	}
+}
+
+func (r *rconConn) auth() error {
+	if _, err := r.conn.Write(packet(1, rconTypeAuth, r.password)); err != nil {
+		return err
+	}
+	id, _, _, err := readPacket(r.conn, 10*time.Second)
+	if err != nil {
+		return err
+	}
+	if id == -1 {
+		return fmt.Errorf("rcon authentication failed")
+	}
+	return nil
+}
+
+func packet(id, kind int32, body string) []byte {
+	payload := append([]byte(body), 0x00, 0x00)
+	buf := make([]byte, 12+len(payload))
+	binary.LittleEndian.PutUint32(buf[0:], uint32(len(payload)+8))
+	binary.LittleEndian.PutUint32(buf[4:], uint32(id))
+	binary.LittleEndian.PutUint32(buf[8:], uint32(kind))
+	copy(buf[12:], payload)
+	return buf
+}
+
+func readPacket(conn net.Conn, timeout time.Duration) (id, kind int32, body string, err error) {
+	if err := conn.SetReadDeadline(time.Now().Add(timeout)); err != nil {
+		return 0, 0, "", err
+	}
+	header := make([]byte, 4)
+	if _, err := io.ReadFull(conn, header); err != nil {
+		return 0, 0, "", err
+	}
+	length := int(binary.LittleEndian.Uint32(header))
+	if length < 8 {
+		return 0, 0, "", fmt.Errorf("rcon: short packet (%d)", length)
+	}
+	data := make([]byte, length)
+	if _, err := io.ReadFull(conn, data); err != nil {
+		return 0, 0, "", err
+	}
+	id = int32(binary.LittleEndian.Uint32(data[0:]))
+	kind = int32(binary.LittleEndian.Uint32(data[4:]))
+	body = strings.TrimRight(string(data[8:]), "\x00")
+	return id, kind, body, nil
+}
+
+func (r *rconConn) command(text string) ([]string, error) {
+	if _, err := r.conn.Write(packet(2, rconTypeCommand, text)); err != nil {
+		return nil, err
+	}
+
+	var parts []string
+	first := true
+	for {
+		timeout := rconQuietWindow
+		if first {
+			timeout = rconFirstTimeout
+		}
+		_, kind, body, err := readPacket(r.conn, timeout)
+		if err != nil {
+			if len(parts) == 0 {
+				if netErr, ok := err.(net.Error); ok && netErr.Timeout() {
+					return nil, nil
+				}
+				return nil, err
+			}
+			break
+		}
+		first = false
+		if kind == rconTypeResponse && strings.TrimSpace(body) != "" {
+			parts = append(parts, strings.TrimSpace(body))
+		}
+	}
+	return parts, nil
+}
+
+// call asks one mod something and returns the last JSON object in the reply. The instance's
+// own housekeeping shares this connection, so a reply can carry another line in front of it.
+func (r *rconConn) call(mod, fn string, args ...any) (map[string]any, error) {
+	payload, _ := json.Marshal(map[string]any{"fn": fn, "args": args})
+	lines, err := r.command(fmt.Sprintf("/%s-call %s", mod, payload))
+	if err != nil {
+		return nil, err
+	}
+
+	var answer map[string]any
+	for _, line := range lines {
+		var candidate map[string]any
+		if err := json.Unmarshal([]byte(line), &candidate); err == nil {
+			answer = candidate
+		}
+	}
+	if answer == nil {
+		return nil, fmt.Errorf("the converter answered %q", strings.Join(lines, " | "))
+	}
+	return answer, nil
+}
+
+func (r *rconConn) tick() (uint64, error) {
+	lines, err := r.command(`/server-connector-call {"fn":"report"}`)
+	if err != nil {
+		return 0, err
+	}
+	for _, line := range lines {
+		var report struct {
+			Tick uint64 `json:"tick"`
+		}
+		if err := json.Unmarshal([]byte(line), &report); err == nil && report.Tick > 0 {
+			return report.Tick, nil
+		}
+	}
+	return 0, fmt.Errorf("no tick in the report")
+}
+
+func (r *rconConn) close() {
+	if r.conn != nil {
+		_ = r.conn.Close()
+	}
+}

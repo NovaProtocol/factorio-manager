@@ -73,12 +73,18 @@ func (j *convertJob) at(node, surface, phase string, index int, entities, chunks
 	j.Index, j.Entities, j.Chunks = index, entities, chunks
 }
 
-// step records one line of what the conversion is doing, for the page.
+// step records one timestamped line of what the conversion is actually doing, for the page.
+// Bounded: a long conversion reports progress every few seconds, and an unbounded log is its
+// own problem.
 func (j *convertJob) step(format string, args ...any) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 
-	j.Steps = append(j.Steps, fmt.Sprintf(format, args...))
+	line := "[" + time.Now().Format("15:04:05") + "] " + fmt.Sprintf(format, args...)
+	j.Steps = append(j.Steps, line)
+	if len(j.Steps) > 400 {
+		j.Steps = j.Steps[len(j.Steps)-400:]
+	}
 }
 
 // converted records a server that finished, and how big the save it produced is: the

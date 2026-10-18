@@ -168,6 +168,10 @@ const Saves = ({serverStatus, board}) => {
                                     A conversion is running. The drop zone comes back when it
                                     has finished with all six servers.
                                 </p>
+                                {conversion.steps && conversion.steps.length > 0 &&
+                                    <pre className="mb-4 max-h-64 overflow-y-auto text-xs text-gray-light whitespace-pre-wrap">
+                                        {conversion.steps.slice(-40).join("\n")}
+                                    </pre>}
                                 <Button type="danger"
                                         isLoading={cancelling}
                                         onClick={async () => {
