@@ -37,6 +37,11 @@ What is new is what can only be true of several servers at once:
   the two contributions.
 * **Saves as one archive** — every server is asked to write its save now and all six
   arrive as a single `.tar.gz`, named by server, so a whole world moves as one thing.
+* **The manager owns saving** — the game's own autosave is forced off (`autosave_interval` is set to
+  zero on every write) and the manager saves instead: pause all six, ask each for its save, wait for
+  the writes, collect them into one archive, read it back to check it is whole, unpause. The
+  interval is the manager's, set on the Server Settings page, because six independent autosaves are
+  six different moments of one world. Saving is what the buttons on Controls do by hand.
 * **One world, loaded as one thing** — a save taken from the fleet is one archive holding all six
   servers' saves, written at the same moment. Loading it puts the whole world back the same way,
   and *Controls* picks either an archive or *latest* (each server's own newest save).

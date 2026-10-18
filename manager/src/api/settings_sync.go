@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/json"
 	"io"
 	"log"
 	"net/http"
@@ -26,6 +27,38 @@ type canonicalSettings struct {
 // brought into line with. A server being used as the source the first time is deliberate:
 // on a fleet that is already in step, any of them is the fleet's settings.
 var canonical = &canonicalSettings{}
+
+// withoutGameAutosave turns the game's own autosave off, wherever a server-settings.json comes from.
+//
+// A dedicated server autosaves on its own timer, and six of those are six different moments of one
+// world -- which is exactly what the manager's own save exists to avoid (see savecycle.go). The key
+// is forced rather than left to whoever edits the file, because a settings file that turns it back
+// on would quietly reintroduce the split the manager is here to prevent.
+func withoutGameAutosave(raw json.RawMessage) json.RawMessage {
+	if len(raw) == 0 {
+		return raw
+	}
+
+	var settings map[string]any
+	if err := json.Unmarshal(raw, &settings); err != nil {
+		log.Printf("settings: could not read the server settings to switch the game's autosave off: %v", err)
+		return raw
+	}
+
+	if settings["autosave_interval"] == float64(0) {
+		return raw
+	}
+
+	settings["autosave_interval"] = 0
+	encoded, err := json.Marshal(settings)
+	if err != nil {
+		log.Printf("settings: could not write the server settings back: %v", err)
+		return raw
+	}
+
+	log.Print("settings: the game's own autosave is off; the manager saves the world")
+	return encoded
+}
 
 // normaliseSettings puts the fleet's copy of both settings files on every server.
 func normaliseSettings() {
@@ -57,7 +90,7 @@ func normaliseSettings() {
 		}
 
 		if len(canonical.Server) > 0 {
-			if err := put(node, "/settings", canonical.Server); err != nil {
+			if err := put(node, "/settings", withoutGameAutosave(canonical.Server)); err != nil {
 				log.Printf("settings: %s refused server-settings.json: %v", node.ID, err)
 			}
 		}

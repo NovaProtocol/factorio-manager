@@ -39,6 +39,11 @@ the connector mod's pinned build, so a first start works with nothing configured
   is summed onto one shared bar and the result is pushed back to all of them.
 * **Saves as one archive** — every server is asked to write its save now, and all six
   arrive as a single `.tar.gz` named by server, so a whole world moves as one thing.
+* **The manager owns saving** — the game's own autosave is forced off and the manager takes the
+  save instead: pause all six, ask each for its save, wait for the writes, collect them into one
+  archive, read that archive back to be sure it is whole, unpause. The schedule is the manager's
+  (set on the Server Settings page), because six independent autosaves are six different moments of
+  one world.
 * **One world, loaded as one thing** — a save taken from the fleet is one archive holding all
   six servers' saves, written at the same moment. Loading it puts the whole world back the same
   way, and the control on *Controls* picks either an archive or *latest*, which is each server's

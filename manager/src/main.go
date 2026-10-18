@@ -28,6 +28,10 @@ func main() {
 	api.StartPoller()
 	api.StartFanIn()
 
+	// And save the world on the manager's own timer: the game's autosave cannot know about the
+	// other five servers.
+	api.StartSaveSchedule()
+
 	log.Printf("Starting server on: %s:%s", config.ServerIP, config.ServerPort)
 	log.Fatal(http.ListenAndServe(config.ServerIP+":"+config.ServerPort, router))
 }
