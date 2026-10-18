@@ -6,6 +6,8 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -717,30 +719,42 @@ func GameSettingsHandler(w http.ResponseWriter, r *http.Request) {
 	log.Printf("Sent game settings response for %s", node.ID)
 }
 
-// fetchSettingsReference asks the node what the enabled mods declare.
+// fetchSettingsReference asks the manager's own Factorio what the enabled mods declare.
 //
-// The node has already resolved each setting's readable label from the mods' own
-// locale files: that means reading mod archives, which is work for the machine the
-// archives are on.
+// Running the game with --dump-data executes the mods' settings.lua in the game's own Lua,
+// which is the only way to know what they actually declare rather than guessing at it. That
+// used to be asked of a node, so a reference lookup depended on a server being up and
+// reachable -- and the page had nothing to show when it was not, which is what "downloading :
+// 404" was. The manager has its own Factorio and its own copy of the mods, so it does the
+// dump itself, in its own workspace, and no node is involved.
 func fetchSettingsReference(node nodes.Node) *factorio.SettingsReferenceResponse {
-	response, err := registry.Stream(node, "/settings-reference", nodes.ReadTimeout)
-	if err != nil {
-		log.Printf("no settings reference from %s: %v", node.ID, err)
+	dir := statePath("converter")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		log.Printf("settings reference: %v", err)
 		return nil
 	}
-	defer response.Body.Close()
 
-	raw, err := io.ReadAll(response.Body)
+	command := exec.Command("/opt/fsm/factorio/bin/x64/factorio",
+		"--dump-data", "--mod-directory", statePath("mods"))
+	command.Dir = dir
+
+	if output, err := command.CombinedOutput(); err != nil {
+		log.Printf("settings reference: the game could not dump its data: %v (%s)",
+			err, strings.TrimSpace(string(output)))
+		return nil
+	}
+
+	raw, err := os.ReadFile(filepath.Join(dir, "script-output", "mod-settings-dump.json"))
 	if err != nil {
+		log.Printf("settings reference: the game wrote no dump: %v", err)
 		return nil
 	}
 
 	parsed, err := factorio.ParseSettingsReference(raw)
 	if err != nil {
-		log.Printf("unreadable settings reference from %s: %v", node.ID, err)
+		log.Printf("settings reference: the dump is unreadable: %v", err)
 		return nil
 	}
-
 	return parsed
 }
 
