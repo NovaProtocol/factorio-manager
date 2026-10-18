@@ -140,16 +140,24 @@ func Run(ctx context.Context, cfg Config) (Result, error) {
 
 		if surface, _ := status["surface"].(string); surface != "" && surface != lastSurface {
 			lastSurface = surface
-			cfg.Progress("deleting %s, detected %v entities", surface, status["total"])
+			cfg.Progress("deleting %s, detected %.0f entities", surface, number(status["total"]))
 		}
 		if entities, ok := status["entities"].(float64); ok {
-			cfg.Progress("deleting %.0f/%v entities (%.2f%%)",
-				entities, status["total"], status["percent"])
+			cfg.Progress("deleting %.0f/%.0f entities (%.2f%%)",
+				entities, number(status["total"]), number(status["percent"]))
 		}
 		if done, _ := status["done"].(bool); done {
 			break
 		}
 		time.Sleep(3 * time.Second)
+	}
+
+	// The soft launch's check, before anything is saved: a converted world carries one planet
+	// per server and the fleet's platforms, and nothing else. Every surface is named with
+	// what is on it, and one that still carries entities or chunks fails the conversion
+	// rather than being written into an archive as if it were clean.
+	if err := verify(rcon, cfg); err != nil {
+		return Result{}, err
 	}
 
 	result := measure(cmd.Process.Pid, rcon)
@@ -279,6 +287,57 @@ func measure(pid int, rcon *rconConn) Result {
 	}
 	result.UPS = float64(second-first) / 3.0
 	return result
+}
+
+// number reads a JSON number: encoding/json hands every one over as a float64.
+func number(value any) float64 {
+	parsed, _ := value.(float64)
+	return parsed
+}
+
+// verify counts what is on every surface and refuses a world that still carries something it
+// was meant to lose.
+func verify(rcon *rconConn, cfg Config) error {
+	answer, err := rcon.call("server-connector-converter", "audit", cfg.Keep)
+	if err != nil {
+		cfg.Progress("could not audit the converted world: %v", err)
+		return nil
+	}
+
+	entries, _ := answer["surfaces"].([]any)
+	var leftovers []string
+
+	for _, entry := range entries {
+		surface, ok := entry.(map[string]any)
+		if !ok {
+			continue
+		}
+
+		name, _ := surface["name"].(string)
+		entities := number(surface["entities"])
+		chunks := number(surface["chunks"])
+		platform, _ := surface["platform"].(bool)
+		keep, _ := surface["keep"].(bool)
+
+		switch {
+		case platform:
+			cfg.Progress("audit: %s (platform) %.0f entities, %.0f chunks", name, entities, chunks)
+		case keep:
+			cfg.Progress("audit: %s (kept) %.0f entities, %.0f chunks", name, entities, chunks)
+		default:
+			cfg.Progress("audit: %s (should be empty) %.0f entities, %.0f chunks",
+				name, entities, chunks)
+			if entities > 0 || chunks > 0 {
+				leftovers = append(leftovers,
+					fmt.Sprintf("%s still has %.0f entities and %.0f chunks", name, entities, chunks))
+			}
+		}
+	}
+
+	if len(leftovers) > 0 {
+		return fmt.Errorf("the converted world is not clean: %s", strings.Join(leftovers, "; "))
+	}
+	return nil
 }
 
 func kilobytes(line string) float64 {
