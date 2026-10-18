@@ -24,6 +24,11 @@ const (
 	rconDialTimeout = 2 * time.Second
 	rconReadTimeout = 2 * time.Second
 
+	// The first packet of an answer is not the same wait as the gap between two packets.
+	// A conversion runs the game at a few UPS and a command is only serviced on a tick, so a
+	// 600ms window expired before the answer existed and the call came back empty.
+	rconFirstTimeout = 10 * time.Second
+
 	// One command's answer can arrive as more than one packet -- each line printed
 	// by rcon.print is its own -- so reads continue until the socket goes quiet.
 	rconQuietWindow = 600 * time.Millisecond
@@ -87,8 +92,13 @@ func (r *rconConn) attempt(command string) (string, error) {
 	}
 
 	var parts []string
+	first := true
 	for {
-		_, kind, body, err := rconRead(r.conn, rconQuietWindow)
+		timeout := rconQuietWindow
+		if first {
+			timeout = rconFirstTimeout
+		}
+		_, kind, body, err := rconRead(r.conn, timeout)
 		if err != nil {
 			// Going quiet is how a response normally ends, so a timeout with
 			// nothing read at all is an empty answer rather than a failure.
@@ -100,6 +110,7 @@ func (r *rconConn) attempt(command string) (string, error) {
 			}
 			break
 		}
+		first = false
 		if kind == rconTypeResponse && strings.TrimSpace(body) != "" {
 			parts = append(parts, strings.TrimSpace(body))
 		}
