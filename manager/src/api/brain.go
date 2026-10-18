@@ -127,11 +127,13 @@ func runPoll() {
 					state.Tick = &tick
 
 					// What the world is running at, and what the machine is actually
-					// managing. The mod reports the target as game.speed * 60, so the speed
-					// is that divided back out: the number the console sets, rather than a
-					// second value that has to be kept in step with it.
+					// managing. The mod reports the speed itself; a node running an older
+					// mod reports only its UPS target, which is game.speed * 60, so that is
+					// divided back out rather than left as the speed.
 					state.UPS = cached.Telemetry.UPS
-					if cached.Telemetry.UPSTarget > 0 {
+					if cached.Telemetry.Speed != nil {
+						state.Speed = cached.Telemetry.Speed
+					} else if cached.Telemetry.UPSTarget > 0 {
 						speed := cached.Telemetry.UPSTarget / 60
 						state.Speed = &speed
 					}

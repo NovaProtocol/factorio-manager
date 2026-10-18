@@ -69,6 +69,9 @@ type Telemetry struct {
 	// What the game is actually getting, measured by the node between two housekeeping
 	// passes. UPSTarget is what the speed asks for; this is what the machine manages.
 	UPS *float64 `json:"ups,omitempty"`
+
+	// The simulation speed the mod reports, which is the game's own game.speed.
+	Speed *float64 `json:"speed,omitempty"`
 }
 
 type Player struct {

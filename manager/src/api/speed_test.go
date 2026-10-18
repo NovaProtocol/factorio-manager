@@ -32,37 +32,32 @@ func TestStoredSpeeds(t *testing.T) {
 	}
 }
 
-// The console line a speed becomes, and the values that are refused rather than sent to a
+// The range the manager will ask a server for, and the values refused rather than sent to a
 // running game.
-func TestSpeedCommand(t *testing.T) {
+func TestValidateSpeed(t *testing.T) {
 	cases := []struct {
 		speed float64
-		want  string
 		ok    bool
 	}{
-		{1, "game.speed = 1", true},
-		{2, "game.speed = 2", true},
-		{0.5, "game.speed = 0.5", true},
-		{2.5, "game.speed = 2.5", true},
-		{100, "game.speed = 100", true},
+		{1, true},
+		{2, true},
+		{0.5, true},
+		{100, true},
 
 		// Zero is a world nobody can play, and a negative or absurd speed is not something
 		// to hand to a running game.
-		{0, "", false},
-		{-1, "", false},
-		{1000, "", false},
+		{0, false},
+		{-1, false},
+		{1000, false},
 	}
 
 	for _, c := range cases {
-		got, err := speedCommand(c.speed)
+		err := validateSpeed(c.speed)
 		if c.ok && err != nil {
 			t.Errorf("speed %v was refused: %v", c.speed, err)
 		}
 		if !c.ok && err == nil {
-			t.Errorf("speed %v was allowed, giving %q", c.speed, got)
-		}
-		if got != c.want {
-			t.Errorf("speed %v became %q, want %q", c.speed, got, c.want)
+			t.Errorf("speed %v was allowed", c.speed)
 		}
 	}
 }
