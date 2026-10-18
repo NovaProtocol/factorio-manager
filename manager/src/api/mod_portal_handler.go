@@ -130,8 +130,11 @@ func ModPortalModInfoHandler(w http.ResponseWriter, r *http.Request) {
 		// error and a question nobody could answer, and the interface asks this once per installed
 		// mod -- so a portal that is unreachable used to mean a page of 500s and a console full of
 		// them. The answer says so instead, and a mod nobody could check simply has no update.
+		//
+		// resp rather than writing here: the deferred write is the one that sends the body, and
+		// writing twice puts two JSON objects in it.
+		resp = map[string]any{"unavailable": true, "mod": modId, "reason": err.Error()}
 		log.Printf("mod portal: no details for %s: %v", modId, err)
-		WriteResponse(w, map[string]any{"unavailable": true, "mod": modId, "reason": err.Error()})
 		return
 	}
 
