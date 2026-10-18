@@ -54,7 +54,7 @@ instance and reaches it [over RCON](../game-interface/README.md), never by writi
 | `POST /mods`, `POST /mods/toggle`, `DELETE /mods/{name}` | Install / enable / remove. |
 | `GET /mods/archive` | This node's whole mod set, for the manager to compare against the fleet's. |
 | `GET /settings` / `PUT /settings` | `server-settings.json`. |
-| `GET /settings/defaults`, `GET/POST /settings-reference*` | The game's own example values. |
+| `GET /settings/defaults` | The values the game ships in its own example file. |
 | `GET /game-settings` / `PUT /game-settings` | `mod-settings.dat`. |
 | `GET /config`, `GET /adminlist` / `PUT /adminlist` | Instance config and the admin list. |
 | `GET/PUT/DELETE /files/{root}/{path...}` | Browse and edit the mounted roots. |

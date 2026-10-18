@@ -14,11 +14,15 @@ It is one of three parts:
 | **node** | The API for one Factorio server, in its own container. Six of them: five planets and one for the whole of space. |
 | **server-connector-mod** | Runs inside each server, routes players between them, and reports what only Lua can see. |
 
-**The manager runs no Factorio.** It has no game binary, no saves directory and no
-RCON connection of its own, and it never talks to a game directly — every question
-about a server is answered by that server's node over HTTP. That is what keeps RCON
-in one place per server, and it is why the servers can run on different machines
-from the interface.
+**The manager runs no server.** It has no saves directory, no RCON connection and no world of its
+own, and it never talks to a running game — every question about a server is answered by that
+server's node over HTTP. That is what keeps RCON in one place per server, and it is why the servers
+can run on different machines from the interface.
+
+It does hold its own Factorio, and its own copy of the fleet's mods, for the two jobs that belong
+to the manager rather than to a server: converting a save into the fleet's format, and running
+`--dump-data` to learn what the enabled mods declare. Neither is a question about one server, so
+neither is asked of one.
 
 The interface is unchanged in shape: pick a server in the sidebar and Controls,
 Saves, Mods, Console, Logs and the settings pages all become about that server.
@@ -86,7 +90,7 @@ re-applies the configured credentials.
 | `SERVERS_JSON` | yes | — | The topology: a JSON array of `{id, name, api, address, kind}` |
 | `COOKIE_SECURE` | no | `true` | Behind plain HTTP set `false`, or the browser discards the `Secure` cookie and login never sticks |
 | `POLL_SECONDS` | no | `5` | How often every node is polled |
-| `FSM_STATE_DIR` | no | `/opt/fsm-data` | Where the manager keeps its own state: its accounts, the mod set and the packs |
+| `FSM_STATE_DIR` | no | `/opt/fsm-data` | Where the manager keeps its own state: its accounts, the mod set, the packs, the dial addresses, what each server opens on a load, and the settings reference |
 
 `SERVERS_JSON` is where each server's **api** (the node's address on the stack
 network, e.g. `http://fmp_nauvis:8080`) and **address** (the one a *client* dials, e.g.
@@ -114,8 +118,9 @@ The interface answers on port 80 inside the container, which the compose publish
 ## Container
 
 The image is built from two stages: the SPA is compiled with webpack and served from
-`./app/`, and the Go binary is built beside it. There is no Factorio in the image and no
-glibc for one.
+`./app/`, and the Go binary is built beside it. Factorio is fetched into the image at build
+time, because the manager's own two jobs need it — a conversion, and the `--dump-data` run
+behind the settings reference. It is never started as a server.
 
 ## Deploying it
 
