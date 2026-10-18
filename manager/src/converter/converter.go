@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -29,6 +30,10 @@ const (
 	rconFirstTimeout = 15 * time.Second
 	rconQuietWindow  = 600 * time.Millisecond
 )
+
+// errCancelled is not a failure: the owner asked for the job to stop, and a stop is reported
+// as a stop rather than as something going wrong.
+var ErrCancelled = errors.New("cancelled")
 
 // Config is one conversion: the world, what to keep, the mods to run it with, and where the
 // manager's own Factorio lives.
@@ -118,7 +123,7 @@ func Run(ctx context.Context, cfg Config) (Result, error) {
 	}
 	defer stop()
 
-	rcon, err := dialRcon(port, password, 10*time.Minute)
+	rcon, err := dialRcon(port, password, 10*time.Minute, cfg.Cancelled)
 	if err != nil {
 		return Result{}, err
 	}
@@ -133,7 +138,7 @@ func Run(ctx context.Context, cfg Config) (Result, error) {
 
 	if cfg.Cancelled != nil && cfg.Cancelled() {
 		cfg.Progress("cancelled; stopping the instance")
-		return Result{}, fmt.Errorf("cancelled")
+		return Result{}, ErrCancelled
 	}
 
 	if !cfg.Measure {

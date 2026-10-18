@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -69,6 +70,12 @@ func ConvertSaveHandler(w http.ResponseWriter, r *http.Request) {
 
 	result, err := convertSave(name, save)
 	conversion.finish(err)
+	if errors.Is(err, converter.ErrCancelled) {
+		// Stopped on purpose. Answering with an error would have the page report a fault
+		// where the owner simply changed their mind.
+		WriteResponse(w, map[string]any{"cancelled": true, "save": name})
+		return
+	}
 	if err != nil {
 		fail(w, http.StatusBadGateway, "%s", err)
 		return

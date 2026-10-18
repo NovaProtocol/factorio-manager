@@ -408,6 +408,15 @@ func ModToggleHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The connector mod is what routes a player between these servers, and how the manager
+	// learns where anybody is. Turning it off is not a preference -- without it nobody can
+	// reach the world their body is on -- so it stays enabled whatever the page asks for.
+	if request.Name == connectorMod {
+		WriteResponse(w, fmt.Sprintf(
+			"%s is what routes players between these servers; it cannot be disabled", connectorMod))
+		return
+	}
+
 	setMu.Lock()
 	set := loadModSet()
 
