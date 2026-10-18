@@ -92,7 +92,6 @@ const Mods = ({serverStatus, currentUser}) => {
 
     return (
         <div>
-            <ConnectorPanel installedMods={installedMods}/>
             {!readOnly &&
         <Panel
                     title="Upload Mods"
@@ -127,6 +126,8 @@ const Mods = ({serverStatus, currentUser}) => {
                     </>
                 }
             />
+
+            <ConnectorPanel installedMods={installedMods} serverRunning={serverStatus?.running}/>
 
             <Panel
                 title="Mod packs"

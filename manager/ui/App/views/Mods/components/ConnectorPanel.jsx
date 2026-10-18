@@ -1,54 +1,69 @@
 import React from "react";
+import {FontAwesomeIcon} from "@fortawesome/react-fontawesome";
+import {faCheck, faTimes} from "@fortawesome/free-solid-svg-icons";
 import Panel from "../../../components/Panel";
 
-// The connector mod, on its own.
+// The connector mod, on its own, in the shape the manager's other required mod gets.
 //
-// This is the mod the whole fleet depends on: it routes a player to the server that owns the
-// surface they are looking at, it is how the manager learns where anybody is, and it is what
-// holds the join rule. It is not another entry in the list to be toggled -- turning it off
-// breaks routing for everyone -- so it is shown as what it is: installed, enabled, pinned by
-// the manager, and not something the page can turn off.
+// It is the mod the whole fleet depends on: it routes a player to the server that owns the
+// surface they are looking at, it is how the manager learns where anybody is, and it holds
+// the join rule. So it is shown for what it is -- pinned, and not something the page can
+// turn off -- rather than as one more row in the list that can be toggled away.
 const CONNECTOR = "server-connector-mod";
 
-const ConnectorPanel = ({installedMods}) => {
+const ConnectorPanel = ({installedMods, serverRunning}) => {
     const mod = (installedMods || []).find(entry => entry.name === CONNECTOR);
+
+    const installed = Boolean(mod);
+    const enabled = installed && mod.enabled;
+
+    const state = !installed
+        ? {text: "Not installed", className: "text-red"}
+        : enabled
+            ? {text: "Installed and enabled", className: "text-green"}
+            : {text: "Installed but disabled", className: "text-orange"};
+
+    const release = mod
+        ? `https://github.com/NovaProtocol/${CONNECTOR}/releases/download/v${mod.version}/${CONNECTOR}_${mod.version}.zip`
+        : `https://github.com/NovaProtocol/${CONNECTOR}/releases`;
 
     return (
         <Panel
-            className="mb-4"
             title="Server Connector"
+            className="mb-6"
             content={
-                <>
-                    <p className="mb-2">
-                        <span className={mod ? "text-green" : "text-red-light"}>
-                            {mod ? "Installed and enabled" : "Not installed"}
-                        </span>
-                    </p>
-
-                    <p className="mb-2 text-gray-light">
-                        {mod ? `${mod.name} ${mod.version}` : CONNECTOR}
-                        {mod && ` (manager pins ${mod.version})`}
-                    </p>
-
-                    <p className="mb-4 text-gray-light">from the GitHub release</p>
-
-                    <div className="mb-4">
-                        <a className="mr-4"
-                           href={`https://github.com/NovaProtocol/${CONNECTOR}/releases`}
-                           target="_blank" rel="noreferrer">
-                            Download
-                        </a>
-                        <a href={`https://mods.factorio.com/mod/${CONNECTOR}`}
-                           target="_blank" rel="noreferrer">
-                            Mod portal
-                        </a>
+                <div className="flex items-center justify-between">
+                    <div className="flex flex-wrap items-center">
+                        <FontAwesomeIcon className={state.className} icon={enabled ? faCheck : faTimes}/>
+                        <span className={`ml-2 whitespace-nowrap font-bold ${state.className}`}>{state.text}</span>
+                        {installed &&
+                            <span className="ml-2 whitespace-nowrap text-gray-light">{CONNECTOR} {mod.version}</span>
+                        }
+                        {installed &&
+                            <span className="ml-2 whitespace-nowrap text-gray-light">(manager pins {mod.version})</span>
+                        }
+                        <span className="ml-2 whitespace-nowrap text-gray-light">from the GitHub release</span>
                     </div>
-
-                    <p className="text-gray-light">
-                        Pinned by the manager: it is drawn fresh from its release on every
-                        start, and cannot be disabled or removed.
-                    </p>
-                </>
+                    <div className="ml-6 shrink-0 text-right">
+                        <div className="flex items-center">
+                            <a className="mr-2 bg-gray-light py-1 px-2 hover:glow-orange hover:bg-orange inline-block accentuated text-black font-bold"
+                               href={release}>Download</a>
+                            <a className="bg-gray-light py-1 px-2 hover:glow-orange hover:bg-orange inline-block accentuated text-black font-bold"
+                               href={`https://mods.factorio.com/mod/${CONNECTOR}`}
+                               target="_blank"
+                               rel="noreferrer">Mod portal</a>
+                        </div>
+                        <div className="mt-2 text-xs text-gray-light">
+                            Pinned by the manager: it is drawn fresh from its release on every
+                            start, and cannot be disabled or removed.
+                        </div>
+                        {serverRunning &&
+                            <div className="mt-1 text-xs text-gray-light">
+                                Stop the server to change this.
+                            </div>
+                        }
+                    </div>
+                </div>
             }
         />
     );
