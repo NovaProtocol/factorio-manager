@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -88,6 +89,40 @@ func fleetSaveTotalRAM(path string) float64 {
 	return 0
 }
 
+// hostRAMMiB is what the machine has to give the fleet, less a margin: the six servers, the
+// manager and the kernel all live in it, and an OOM kill takes the whole stack with it.
+func hostRAMMiB() float64 {
+	raw, err := os.ReadFile("/proc/meminfo")
+	if err != nil {
+		return 0
+	}
+	for _, line := range strings.Split(string(raw), "\n") {
+		if !strings.HasPrefix(line, "MemTotal:") {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) < 2 {
+			return 0
+		}
+		kb, err := strconv.ParseFloat(fields[1], 64)
+		if err != nil {
+			return 0
+		}
+		return kb / 1024 * 0.85
+	}
+	return 0
+}
+
+// loadedArchive is the archive the nodes are holding and what it is expected to cost.
+func loadedArchive() (string, float64) {
+	raw, err := os.ReadFile(filepath.Join(statePath("loaded")))
+	if err != nil {
+		return "", 0
+	}
+	name := strings.TrimSpace(string(raw))
+	return name, fleetSaveTotalRAM(filepath.Join(fleetSavesDir(), name+".zip"))
+}
+
 func fleetSavesDir() string {
 	dir := filepath.Join(statePath("saves"))
 	_ = os.MkdirAll(dir, 0o755)
@@ -122,6 +157,18 @@ func fleetAction(path string, payload any, timeout time.Duration, onlyRunning bo
 
 // FleetStartHandler brings the whole world up.
 func FleetStartHandler(w http.ResponseWriter, r *http.Request) {
+	// The whole fleet only starts if the planet saves it is holding are expected to fit. Six
+	// servers each holding a planet is more than this host has, and starting them anyway is
+	// an OOM kill rather than a fleet.
+	if name, need := loadedArchive(); need > 0 {
+		if budget := hostRAMMiB(); budget > 0 && need > budget {
+			fail(w, http.StatusConflict,
+				"%s is expected to need about %.0f MiB across the fleet and this host has about %.0f MiB to give; start the servers you want one at a time",
+				name, need, budget)
+			return
+		}
+	}
+
 	fleetOperation()
 	results := fleetAction("/start", map[string]string{}, nodes.LifecycleTimeout, false)
 
@@ -426,9 +473,17 @@ func LoadFleetSaveHandler(w http.ResponseWriter, r *http.Request) {
 		bodyMu.Unlock()
 	}
 
+	_ = os.WriteFile(filepath.Join(statePath("loaded")), []byte(name), 0o644)
+
 	// Started here rather than left to the caller: a world that has been restored but not
-	// started is a world nobody can join.
-	started := fleetAction("/start", map[string]string{}, nodes.LifecycleTimeout, false)
+	// started is a world nobody can join -- unless it cannot fit, in which case starting all
+	// six is the thing that takes the host down rather than the thing that serves anybody.
+	started := map[string]string{}
+	if need := fleetSaveTotalRAM(path); need > 0 && need > hostRAMMiB() {
+		log.Printf("load: %s is expected to need about %.0f MiB; leaving the fleet stopped", name, need)
+	} else {
+		started = fleetAction("/start", map[string]string{}, nodes.LifecycleTimeout, false)
+	}
 
 	WriteResponse(w, map[string]any{"restored": restored, "started": started, "bodies": len(body)})
 }
@@ -657,6 +712,14 @@ var (
 // Only a change is sent. The list is the same on almost every poll, and an RCON round trip
 // per server per poll to say "still nothing" is a cost with no answer to it.
 func pushPlatforms() {
+	// Never during a conversion. The fleet is stopped and the manager is rebuilding the
+	// worlds, so a mirror pushed now would land on servers that are about to be replaced --
+	// and a copy taken while a surface is being taken apart is a copy of something that is
+	// halfway gone. It runs again as soon as the conversion ends.
+	if conversion.isRunning() {
+		return
+	}
+
 	space, known := registry.Get("space")
 	if !known {
 		return
