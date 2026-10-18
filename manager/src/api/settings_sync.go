@@ -106,6 +106,47 @@ func normaliseSettings() {
 	log.Printf("settings: put the fleet's copy on every server")
 }
 
+// The fleet's copy, kept on disk as well as in memory.
+//
+// One copy of the settings for the whole fleet is the point, and a manager that restarts with the
+// world down has nobody to read them from: without this the settings pages would come back empty
+// until some server was started. Saved on every change, loaded at startup.
+const canonicalSettingsFile = "settings-canonical.json"
+
+// LoadCanonical reads the fleet's copy back at startup.
+func LoadCanonical() {
+	loadCanonical()
+}
+
+func loadCanonical() {
+	raw, err := os.ReadFile(statePath(canonicalSettingsFile))
+	if err != nil {
+		return
+	}
+
+	var stored canonicalSettings
+	if err := json.Unmarshal(raw, &stored); err != nil {
+		log.Printf("settings: ignoring an unreadable copy of the fleet's settings: %v", err)
+		return
+	}
+
+	canonical.Server = stored.Server
+	canonical.Game = stored.Game
+}
+
+func storeCanonical() {
+	encoded, err := json.MarshalIndent(canonical, "", "  ")
+	if err != nil {
+		log.Printf("settings: could not encode the fleet's copy: %v", err)
+		return
+	}
+
+	if err := os.WriteFile(statePath(canonicalSettingsFile), encoded, 0o644); err != nil {
+		log.Printf("settings: could not keep the fleet's copy: %v", err)
+	}
+}
+
+// readCanonical takes the fleet's copy from a server that is up, and keeps it.
 func readCanonical(node nodes.Node) error {
 	server, err := readAll(node, "/settings")
 	if err != nil {
@@ -119,6 +160,7 @@ func readCanonical(node nodes.Node) error {
 
 	canonical.Server = server
 	canonical.Game = game
+	storeCanonical()
 	return nil
 }
 
