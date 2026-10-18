@@ -201,6 +201,7 @@ var fleetRoutes = Routes{
 	{"FleetSaveDetail", "GET", "/fleet/saves/{save}", FleetSaveDetailHandler, false},
 	{"FleetSaveDownload", "GET", "/fleet/saves/{save}/download", FleetSaveDownloadHandler, false},
 	{"FleetSaveLoad", "POST", "/fleet/saves/{save}/load", RequireAdmin(LoadFleetSaveHandler), false},
+	{"FleetSaveMeasure", "POST", "/fleet/saves/{save}/measure", RequireAdmin(MeasureFleetSaveHandler), false},
 	{"FleetSaveDelete", "DELETE", "/fleet/saves/{save}", RequireAdmin(FleetSaveDeleteHandler), false},
 	{"FleetBundle", "POST", "/fleet/saves/bundle", RequireAdmin(BundleHandler), false},
 	{"FleetRestore", "POST", "/fleet/saves/restore", RequireAdmin(RestoreHandler), false},

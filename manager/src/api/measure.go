@@ -1,0 +1,231 @@
+package api
+
+import (
+	"archive/zip"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/OpenFactorioServerManager/factorio-server-manager/converter"
+)
+
+// MeasureFleetSaveHandler re-measures an archive that already exists.
+//
+// The numbers a conversion writes are taken while the world is still being put back together
+// and on whatever speed the save was left at. Re-running the measurement loads each world on
+// its own, at 1x, and writes back what it actually costs -- RAM, peak and UPS -- without
+// touching the worlds themselves. Only metadata.json is replaced.
+func MeasureFleetSaveHandler(w http.ResponseWriter, r *http.Request) {
+	name := strings.TrimSuffix(filepath.Base(muxVar(r, "save")), ".zip")
+
+	for _, node := range registry.List() {
+		if health, err := registry.Health(node); err == nil && health.Running {
+			fail(w, http.StatusConflict, "%s is running; stop the fleet before measuring", node.ID)
+			return
+		}
+	}
+
+	fleetOperation()
+	holdWatchdogFor(6 * time.Hour)
+	defer holdWatchdogFor(watchdogQuiet)
+
+	conversion.start(name, len(registry.List()))
+	measurements, err := measureArchive(name)
+	conversion.finish(err)
+	if err != nil {
+		fail(w, http.StatusBadGateway, "%s", err)
+		return
+	}
+
+	log.Printf("measure: %s re-measured", name)
+	WriteResponse(w, map[string]any{"measured": measurements})
+}
+
+// measureArchive loads every world in an archive in turn and writes their numbers back.
+func measureArchive(name string) (map[string]map[string]any, error) {
+	path := filepath.Join(fleetSavesDir(), name+".zip")
+
+	worlds, facts, order, err := readArchiveWorlds(path)
+	if err != nil {
+		return nil, err
+	}
+	if len(order) == 0 {
+		return nil, fmt.Errorf("%s holds no worlds to measure", name)
+	}
+
+	modArchive, err := fleetModArchive()
+	if err != nil {
+		return nil, err
+	}
+	converterZip, err := os.ReadFile(converterZip())
+	if err != nil {
+		return nil, fmt.Errorf("the converter is not in the image: %w", err)
+	}
+
+	measurements := map[string]map[string]any{}
+	for i, id := range order {
+		if conversion.cancelled() {
+			return nil, fmt.Errorf("cancelled")
+		}
+
+		conversion.at(id, "", "measuring", i+1, 0, 0)
+		conversion.step("measuring %s at 1x", id)
+
+		result, err := converter.Run(context.Background(), converter.Config{
+			FactorioDir:  "/opt/fsm/factorio",
+			WorkDir:      filepath.Join(statePath("converter")),
+			Save:         worlds[id],
+			SaveName:     id + ".zip",
+			Keep:         []string{id},
+			ModArchive:   modArchive,
+			ConverterZip: converterZip,
+			Measure:      true,
+			Progress:     func(format string, args ...any) { conversion.step(format, args...) },
+			Cancelled:    conversion.cancelled,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", id, err)
+		}
+
+		measurements[id] = map[string]any{
+			"rss_mib": result.RSSMiB, "peak_mib": result.PeakMiB, "ups": result.UPS,
+		}
+		conversion.step("%s: %.0f MiB, %.0f UPS", id, result.RSSMiB, result.UPS)
+	}
+
+	if err := writeArchiveSaves(path, worlds, order, facts, measurements); err != nil {
+		return nil, err
+	}
+	return measurements, nil
+}
+
+// readArchiveWorlds opens an archive and hands back its worlds, its facts, and the order the
+// worlds are measured in. metadata.json is deliberately dropped: it is what is being rebuilt.
+func readArchiveWorlds(path string) (map[string][]byte, []byte, []string, error) {
+	archive, err := zip.OpenReader(path)
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("no save called %q: %w", filepath.Base(path), err)
+	}
+	defer archive.Close()
+
+	worlds := map[string][]byte{}
+	var facts []byte
+	var order []string
+
+	for _, file := range archive.File {
+		switch {
+		case file.Name == "metadata.json":
+			continue
+		case file.Name == "fleet.json":
+			handle, err := file.Open()
+			if err != nil {
+				return nil, nil, nil, err
+			}
+			facts, err = io.ReadAll(handle)
+			handle.Close()
+			if err != nil {
+				return nil, nil, nil, err
+			}
+		default:
+			handle, err := file.Open()
+			if err != nil {
+				return nil, nil, nil, err
+			}
+			raw, err := io.ReadAll(handle)
+			handle.Close()
+			if err != nil {
+				return nil, nil, nil, err
+			}
+			id := strings.TrimSuffix(filepath.Base(file.Name), ".zip")
+			worlds[id] = raw
+			order = append(order, id)
+		}
+	}
+
+	sort.Strings(order)
+	return worlds, facts, order, nil
+}
+
+// writeArchiveSaves puts the same worlds back with a fresh metadata.json, in place. It is
+// written beside the original and moved over it, so a failure part way through leaves the
+// archive that was there.
+func writeArchiveSaves(path string, worlds map[string][]byte, order []string, facts []byte, measurements map[string]map[string]any) error {
+	temp := path + ".measuring"
+
+	file, err := os.Create(temp)
+	if err != nil {
+		return err
+	}
+
+	archive := zip.NewWriter(file)
+	fail := func(err error) error {
+		archive.Close()
+		file.Close()
+		os.Remove(temp)
+		return err
+	}
+
+	for _, id := range order {
+		header := &zip.FileHeader{Name: id + ".zip", Method: zip.Deflate, Modified: time.Now()}
+		entry, err := archive.CreateHeader(header)
+		if err != nil {
+			return fail(err)
+		}
+		if _, err := entry.Write(worlds[id]); err != nil {
+			return fail(err)
+		}
+	}
+
+	if len(facts) > 0 {
+		entry, err := archive.Create("fleet.json")
+		if err != nil {
+			return fail(err)
+		}
+		if _, err := entry.Write(facts); err != nil {
+			return fail(err)
+		}
+	}
+
+	total := 0.0
+	for _, measured := range measurements {
+		if rss, ok := measured["rss_mib"].(float64); ok {
+			total += rss
+		}
+	}
+
+	encoded, err := json.MarshalIndent(map[string]any{
+		"created_at":             time.Now().UTC(),
+		"planets":                measurements,
+		"total_expected_ram_mib": total,
+	}, "", "  ")
+	if err != nil {
+		return fail(err)
+	}
+	entry, err := archive.Create("metadata.json")
+	if err != nil {
+		return fail(err)
+	}
+	if _, err := entry.Write(encoded); err != nil {
+		return fail(err)
+	}
+
+	if err := archive.Close(); err != nil {
+		file.Close()
+		os.Remove(temp)
+		return err
+	}
+	if err := file.Close(); err != nil {
+		os.Remove(temp)
+		return err
+	}
+
+	return os.Rename(temp, path)
+}
