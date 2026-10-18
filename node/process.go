@@ -54,6 +54,10 @@ type Node struct {
 	desired     []Mod
 	desiredPath string
 
+	// The last telemetry sample, so the next one can turn two ticks into a real UPS.
+	lastTelemetryTick uint64
+	lastTelemetryAt   time.Time
+
 	// The seed every world this fleet makes is generated from.
 	mapSeed string
 }

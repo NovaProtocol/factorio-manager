@@ -403,16 +403,20 @@ func registerProcess(mux *http.ServeMux, node *Node, cfg Config) {
 	// the result back.
 	mux.HandleFunc("POST /convert", func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
-			Save    string `json:"save"`
-			Keep    string `json:"keep"`
-			Version string `json:"version"`
+			Save string `json:"save"`
+			// The surfaces this server keeps. A list, not one name: the base build keeps
+			// four planets and strips the fifth, which is the whole point of it.
+			Keep    []string `json:"keep"`
+			Version string   `json:"version"`
 		}
 		if err := decode(r, &body); err != nil {
 			errorJSON(w, http.StatusBadRequest, err)
 			return
 		}
-		if body.Save == "" || body.Keep == "" {
-			errorJSON(w, http.StatusBadRequest, fmt.Errorf("a save and the surface to keep are required"))
+		// An empty keep is legitimate: the space server keeps no planet, only its platforms,
+		// and the converter knows that without being told.
+		if body.Save == "" {
+			errorJSON(w, http.StatusBadRequest, fmt.Errorf("a save is required"))
 			return
 		}
 

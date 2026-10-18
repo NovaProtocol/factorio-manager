@@ -37,6 +37,9 @@ WORKDIR /opt
 COPY --from=gobuild /build/factorio-server-manager /opt/fsm/factorio-server-manager
 COPY --from=ui /build/app /opt/fsm/app
 COPY conf.json.example /opt/fsm/conf.json
+# The private converter mod. It is not published anywhere -- the manager is the only thing
+# that installs it, for the length of a conversion.
+COPY assets/converter-mod/server-connector-converter_0.1.0.zip /opt/fsm/assets/server-connector-converter_0.1.0.zip
 COPY docker-entrypoint.sh /opt/docker-entrypoint.sh
 RUN chmod 0755 /opt/docker-entrypoint.sh
 

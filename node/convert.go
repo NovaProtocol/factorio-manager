@@ -23,7 +23,7 @@ var convertCancel atomic.Bool
 //
 // It must be run with nobody connected. Everything here is a world change, world changes are
 // not replicated to clients, and a client that is joining still counts as a player.
-func (n *Node) convert(save, keep, version string) (any, error) {
+func (n *Node) convert(save string, keep []string, version string) (any, error) {
 	// A cancel is for one conversion. Left set, it would stop the next one before it began --
 	// which is exactly what a test of mine did to nauvis.
 	convertCancel.Store(false)
@@ -70,43 +70,44 @@ func (n *Node) convert(save, keep, version string) (any, error) {
 		return nil, fmt.Errorf("cancelled")
 	}
 
-	surfaces, err := n.modSurfaces()
-	if err != nil {
-		return nil, fmt.Errorf("could not list the surfaces: %w", err)
+	// The cutting belongs to the private converter mod, not to this node. It decides per
+	// surface -- delete and re-create the ones this build can delete, strip the one it
+	// cannot, a batch per tick -- and it counts what it has to do, so its progress is a real
+	// percentage. The node says what to keep and watches it run.
+	if _, err := n.converterCall("start", keep); err != nil {
+		_ = n.kill()
+		return nil, fmt.Errorf("the converter refused the job: %w", err)
 	}
 
-	// A space server keeps its platforms, and they are surfaces of their own: keeping "space"
-	// is not a surface name, so without this the space server would clear the very platforms
-	// the fleet intends it to hold.
-	platforms := map[string]bool{}
-	for _, name := range n.platformSurfaces() {
-		platforms[name] = true
-	}
+	status := map[string]any{}
+	deadline := time.Now().Add(4 * time.Hour)
+	for {
+		answer, err := n.converterCall("status")
+		if err != nil {
+			log.Printf("[%s] could not read the converter's status: %v", n.instance, err)
+		} else {
+			status = answer
+			log.Printf("[%s] converting: %v", n.instance, answer)
+			if done, _ := answer["done"].(bool); done {
+				break
+			}
+		}
 
-	cleared := map[string]any{}
-	for _, name := range surfaces {
 		if convertCancel.Load() {
 			// Stopped without saving: half a world is not a world anybody should keep.
 			_ = n.kill()
-			return nil, fmt.Errorf("cancelled after clearing %d surface(s)", len(cleared))
+			return nil, fmt.Errorf("cancelled")
 		}
-
-		if name == "" || name == keep {
-			continue
+		if time.Now().After(deadline) {
+			_ = n.kill()
+			return nil, fmt.Errorf("the conversion did not finish in four hours")
 		}
-		if keep == "space" && platforms[name] {
-			continue
-		}
-
-		answer, err := n.modCall("delete_surface_chunks", name)
-		if err != nil {
-			log.Printf("[%s] could not clear %s: %v", n.instance, name, err)
-			cleared[name] = err.Error()
-			continue
-		}
-		cleared[name] = answer
-		log.Printf("[%s] cleared %s: %s", n.instance, name, answer)
+		time.Sleep(5 * time.Second)
 	}
+
+	// What the stripped world costs, measured with the game idle and before it is stopped:
+	// these are the numbers the manager shows per planet.
+	measured := n.measureLoad()
 
 	if convertCancel.Load() {
 		_ = n.kill()
@@ -128,9 +129,70 @@ func (n *Node) convert(save, keep, version string) (any, error) {
 		"instance": n.instance,
 		"save":     save,
 		"keep":     keep,
-		"surfaces": strings.Join(surfaces, ","),
-		"cleared":  cleared,
+		"entities": status["entities"],
+		"total":    status["total"],
+		"chunks":   status["chunks"],
+		"percent":  status["percent"],
+		"rss_mib":  measured["rss_mib"],
+		"peak_mib": measured["peak_mib"],
+		"ups":      measured["ups"],
 	}, nil
+}
+
+// measureLoad reads what the loaded, stripped world is actually costing: its RSS and peak
+// from /proc, and UPS from two tick samples three seconds apart. Measured here rather than
+// from housekeeping because the conversion holds the loop, so the last housekeeping sample
+// is stale by however long the strip took.
+func (n *Node) measureLoad() map[string]any {
+	first, err := n.readTelemetry()
+	if err != nil {
+		return map[string]any{}
+	}
+
+	time.Sleep(3 * time.Second)
+
+	second, err := n.readTelemetry()
+	if err != nil {
+		return map[string]any{}
+	}
+
+	rss, peak := n.gameMemory()
+
+	ups := 0.0
+	if second.Tick > first.Tick {
+		ups = float64(second.Tick-first.Tick) / 3.0
+	}
+
+	return map[string]any{"rss_mib": rss, "peak_mib": peak, "ups": ups}
+}
+
+const converterInterface = "server-connector-converter"
+
+// converterCall invokes the private converter's interface. It is a mod of its own with its
+// own command, so it cannot share modCall: one command name per mod. The converter answers
+// with plain JSON rather than the public mod's envelope.
+func (n *Node) converterCall(fn string, args ...any) (map[string]any, error) {
+	payload, err := json.Marshal(map[string]any{"fn": fn, "args": args})
+	if err != nil {
+		return nil, err
+	}
+
+	out, err := n.rconCommand(fmt.Sprintf("/%s-call %s", converterInterface, payload))
+	if err != nil {
+		return nil, err
+	}
+
+	var answer map[string]any
+	if err := json.Unmarshal([]byte(out), &answer); err != nil {
+		return nil, fmt.Errorf("the converter answered %q, which is not readable: %w", out, err)
+	}
+
+	if ok, present := answer["ok"]; present {
+		if okBool, isBool := ok.(bool); isBool && !okBool {
+			return answer, fmt.Errorf("the converter refused %s: %v", fn, answer["error"])
+		}
+	}
+	return answer, nil
 }
 
 // modSurfaces asks the mod what surfaces this world has. It answers with one comma-joined
