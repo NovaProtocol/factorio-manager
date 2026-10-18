@@ -126,14 +126,23 @@ func Run(ctx context.Context, cfg Config) (Result, error) {
 
 	cfg.Progress("conversion instance ready")
 
-	// The simulation runs at 1x, whatever the save was last left at: a strip, or a
-	// measurement, taken at another speed is taken against the wrong clock.
-	if _, err := rcon.call("server-connector-converter", "speed", 1); err != nil {
-		cfg.Progress("could not set the simulation speed: %v", err)
+	// Every launch is put on a 1x clock, and held there: see forceSpeed.
+	if err := forceSpeed(rcon, cfg, "at launch"); err != nil {
+		return Result{}, err
 	}
 
 	if !cfg.Measure {
+		// And again around the job itself, so the speed the strip actually ran at is on the
+		// record rather than assumed from the one reading at launch.
+		if err := forceSpeed(rcon, cfg, "before converting"); err != nil {
+			return Result{}, err
+		}
+
 		if _, err := rcon.call("server-connector-converter", "start", cfg.Keep); err != nil {
+			return Result{}, err
+		}
+
+		if err := forceSpeed(rcon, cfg, "while converting"); err != nil {
 			return Result{}, err
 		}
 
@@ -163,6 +172,12 @@ func Run(ctx context.Context, cfg Config) (Result, error) {
 			}
 			time.Sleep(3 * time.Second)
 		}
+	}
+
+	// And once more immediately before the numbers are taken: that is the reading that has
+	// to be true, whether this is a conversion being measured or a re-measurement.
+	if err := forceSpeed(rcon, cfg, "before measuring"); err != nil {
+		return Result{}, err
 	}
 
 	// The soft launch's check, before anything is saved: a converted world carries one planet
@@ -327,6 +342,37 @@ func measure(pid int, rcon *rconConn, cfg Config) Result {
 func number(value any) float64 {
 	parsed, _ := value.(float64)
 	return parsed
+}
+
+// forceSpeed pins the simulation at 1x, and makes sure it stayed there.
+//
+// A world can come up at whatever speed it was left at, and a strip or a measurement taken
+// on a clock that is not 1x is taken against the wrong clock. Setting it once is not enough:
+// the value is read back a second later, and set again if something put it back.
+func forceSpeed(rcon *rconConn, cfg Config, when string) error {
+	for attempt := 1; attempt <= 5; attempt++ {
+		if _, err := rcon.call("server-connector-converter", "speed", 1); err != nil {
+			return err
+		}
+
+		time.Sleep(time.Second)
+
+		answer, err := rcon.call("server-connector-converter", "speed")
+		if err != nil {
+			return err
+		}
+
+		speed := number(answer["speed"])
+		if speed == 1 {
+			cfg.Progress("simulation speed is 1x (%s)", when)
+			return nil
+		}
+
+		cfg.Progress("simulation speed is %.2f, not 1x (%s); setting it again (attempt %d)",
+			speed, when, attempt)
+	}
+
+	return fmt.Errorf("the simulation would not stay at 1x (%s)", when)
 }
 
 // verify counts what is on every surface and refuses a world that still carries something it
