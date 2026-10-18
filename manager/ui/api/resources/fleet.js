@@ -7,5 +7,10 @@ export default {
     kill: async () => (await client.post('/api/fleet/kill')).data,
     pause: async paused => (await client.post('/api/fleet/pause', {paused})).data,
     logs: async () => (await client.get('/api/fleet/logs')).data,
-    takeSave: async name => (await client.post('/api/fleet/saves/take', {name})).data
+    takeSave: async name => (await client.post('/api/fleet/saves/take', {name})).data,
+    // Saving is the manager's, not the game's: one moment of the world across six servers.
+    saveStatus: async () => (await client.get('/api/fleet/save')).data,
+    saveNow: async () => (await client.post('/api/fleet/save')).data,
+    saveAndStop: async name => (await client.post('/api/fleet/save-and-stop', {name})).data,
+    setSaveSchedule: async interval_minutes => (await client.put('/api/fleet/save/schedule', {interval_minutes})).data
 }

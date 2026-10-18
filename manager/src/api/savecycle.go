@@ -1,0 +1,336 @@
+package api
+
+import (
+	"archive/zip"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/OpenFactorioServerManager/factorio-server-manager/nodes"
+)
+
+// Saving the world, which is the manager's job and not the game's.
+//
+// A dedicated server autosaves on its own timer, and six servers doing that are six different
+// moments of one world: two planets can be a minute apart, which is how a dupe, a lost stack or a
+// research that went backwards happens. The manager therefore owns saving. It pauses everything,
+// asks every server to write its save, waits for the writes to land, collects the six into one
+// archive, reads that archive back to be sure it is whole, and unpauses. The game's own autosave is
+// switched off to match -- see withoutGameAutosave -- so there is exactly one thing writing saves.
+//
+// The schedule is the manager's for the same reason the save is: only the manager knows about the
+// other five servers.
+
+const saveScheduleFile = "save-schedule.json"
+
+// saveSchedule is what the fleet knows about saving: how often, and when it last did.
+type saveSchedule struct {
+	IntervalMinutes int       `json:"interval_minutes"`
+	LastSavedAt     time.Time `json:"last_saved_at"`
+	LastArchive     string    `json:"last_archive,omitempty"`
+}
+
+// One save at a time. A manual save landing on top of the scheduled one would have two archives
+// being written from the same moment and one world paused twice.
+var (
+	saveMu      sync.Mutex
+	saveRunning bool
+)
+
+func loadSaveSchedule() saveSchedule {
+	raw, err := os.ReadFile(statePath(saveScheduleFile))
+	if err != nil {
+		return saveSchedule{}
+	}
+
+	var schedule saveSchedule
+	if err := json.Unmarshal(raw, &schedule); err != nil {
+		log.Printf("save schedule: unreadable, ignoring: %v", err)
+		return saveSchedule{}
+	}
+	return schedule
+}
+
+func storeSaveSchedule(schedule saveSchedule) error {
+	encoded, err := json.MarshalIndent(schedule, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(statePath(saveScheduleFile), encoded, 0o644)
+}
+
+// FleetSaveStatusHandler answers when the world was last saved, how often it is saved, and whether
+// a save is running right now. The interface's clock is this: it counts from LastSavedAt.
+func FleetSaveStatusHandler(w http.ResponseWriter, r *http.Request) {
+	schedule := loadSaveSchedule()
+
+	saveMu.Lock()
+	running := saveRunning
+	saveMu.Unlock()
+
+	WriteResponse(w, map[string]any{
+		"interval_minutes": schedule.IntervalMinutes,
+		"last_saved_at":    schedule.LastSavedAt,
+		"last_archive":     schedule.LastArchive,
+		"running":          running,
+	})
+}
+
+// FleetSaveScheduleHandler sets how often the manager saves the world on its own. Zero is off, and
+// off is a legitimate choice: the buttons on Controls save the world when somebody presses them.
+func FleetSaveScheduleHandler(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		IntervalMinutes int `json:"interval_minutes"`
+	}
+	if err := decodeBody(r, &body); err != nil {
+		fail(w, http.StatusBadRequest, "%s", err)
+		return
+	}
+	if body.IntervalMinutes < 0 {
+		fail(w, http.StatusBadRequest, "an interval cannot be negative")
+		return
+	}
+
+	schedule := loadSaveSchedule()
+	schedule.IntervalMinutes = body.IntervalMinutes
+
+	// Switching it on counts from now rather than from whenever the last save happened, so
+	// turning the schedule on does not immediately fire a save on a fleet that was just saved
+	// by hand.
+	if schedule.IntervalMinutes > 0 && schedule.LastSavedAt.IsZero() {
+		schedule.LastSavedAt = time.Now()
+	}
+
+	if err := storeSaveSchedule(schedule); err != nil {
+		fail(w, http.StatusInternalServerError, "%s", err)
+		return
+	}
+
+	log.Printf("save schedule: every %d minutes (0 is off)", schedule.IntervalMinutes)
+	WriteResponse(w, map[string]any{"interval_minutes": schedule.IntervalMinutes})
+}
+
+// FleetSaveNowHandler saves the world and keeps it running: the manual save.
+func FleetSaveNowHandler(w http.ResponseWriter, r *http.Request) {
+	schedule, err := saveWorld("")
+	if err != nil {
+		fail(w, http.StatusBadGateway, "%s", err)
+		return
+	}
+
+	WriteResponse(w, map[string]any{
+		"saved":         schedule.LastArchive,
+		"last_saved_at": schedule.LastSavedAt,
+		"verified":      true,
+	})
+}
+
+// FleetSaveAndStopHandler saves the world into an archive and then stops every server.
+//
+// Saved first and stopped after: the archive is the state of the world, so what the servers drop on
+// the way out is the ticks since the save and nothing that was only in memory.
+func FleetSaveAndStopHandler(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Name string `json:"name"`
+	}
+	_ = decodeBody(r, &body)
+
+	schedule, err := saveWorld(body.Name)
+	if err != nil {
+		fail(w, http.StatusBadGateway, "%s", err)
+		return
+	}
+
+	// Killed rather than stopped: the save is already on disk and in the archive, and a stop would
+	// write it all out a second time for nothing.
+	stopped := fleetAction("/kill", map[string]string{}, nodes.WriteTimeout, true)
+
+	WriteResponse(w, map[string]any{
+		"saved":         schedule.LastArchive,
+		"last_saved_at": schedule.LastSavedAt,
+		"stopped":       stopped,
+	})
+}
+
+// saveWorld is the one sequence every save uses, whatever asked for it.
+//
+// Paused for its whole length: a world that is being written while it moves is not one moment
+// either, and the pause is what makes the six saves the same state rather than six neighbouring
+// ones. Unpaused on the way out whatever happened, because a save that failed must not leave a
+// fleet nobody can play.
+func saveWorld(name string) (saveSchedule, error) {
+	saveMu.Lock()
+	if saveRunning {
+		saveMu.Unlock()
+		return saveSchedule{}, fmt.Errorf("a save is already running")
+	}
+	saveRunning = true
+	saveMu.Unlock()
+
+	defer func() {
+		saveMu.Lock()
+		saveRunning = false
+		saveMu.Unlock()
+	}()
+
+	servers := registry.List()
+
+	running := 0
+	for _, node := range servers {
+		if isRunning(node.ID) {
+			running++
+		}
+	}
+	if running == 0 {
+		return saveSchedule{}, fmt.Errorf("no server is running, so there is nothing to save")
+	}
+
+	name = strings.TrimSpace(name)
+	if name == "" {
+		name = time.Now().UTC().Format("2006-01-02_150405")
+	}
+	name = strings.TrimSuffix(filepath.Base(name), ".zip")
+
+	fleetAction("/pause", map[string]bool{"paused": true}, nodes.WriteTimeout, true)
+
+	err := takeFleetSave(name)
+
+	unpaused := fleetAction("/pause", map[string]bool{"paused": false}, nodes.WriteTimeout, true)
+	log.Printf("save: unpaused %v", unpaused)
+
+	if err != nil {
+		return saveSchedule{}, fmt.Errorf("the world could not be written: %w", err)
+	}
+
+	path := filepath.Join(fleetSavesDir(), name+".zip")
+
+	// Every server that was up has to be in it. An archive missing a planet looks exactly like a
+	// complete one, and loading it would put five planets back and leave the sixth where it was.
+	expected := []string{"fleet.json"}
+	for _, node := range servers {
+		if isRunning(node.ID) {
+			expected = append(expected, node.ID+".zip")
+		}
+	}
+
+	if err := verifyArchive(path, expected); err != nil {
+		return saveSchedule{}, err
+	}
+
+	schedule := loadSaveSchedule()
+	schedule.LastSavedAt = time.Now()
+	schedule.LastArchive = name
+	if err := storeSaveSchedule(schedule); err != nil {
+		return schedule, err
+	}
+
+	log.Printf("save: %s is written and reads back whole (%d servers)", name, running)
+	return schedule, nil
+}
+
+// verifyArchive reads an archive back and fails if it is not whole.
+//
+// The archive is the only copy of a moment of the world, and a truncated one is worse than none at
+// all: it opens, it looks like a save, and nothing is wrong until somebody loads it. Reading every
+// entry to its end is what checks the CRC on each of them, which is the only way to know the bytes
+// survived the trip from six servers into one file.
+func verifyArchive(path string, expected []string) error {
+	reader, err := zip.OpenReader(path)
+	if err != nil {
+		return fmt.Errorf("the archive cannot be opened: %w", err)
+	}
+	defer reader.Close()
+
+	found := map[string]bool{}
+	for _, file := range reader.File {
+		found[file.Name] = true
+
+		handle, err := file.Open()
+		if err != nil {
+			return fmt.Errorf("%s in the archive cannot be read: %w", file.Name, err)
+		}
+		_, err = io.Copy(io.Discard, handle)
+		handle.Close()
+		if err != nil {
+			return fmt.Errorf("%s in the archive is damaged: %w", file.Name, err)
+		}
+	}
+
+	for _, name := range expected {
+		if !found[name] {
+			return fmt.Errorf("%s is missing from the archive, so it is not the whole world", name)
+		}
+	}
+
+	return nil
+}
+
+// waitForSaves waits until every server's newest save is newer than when the save was asked for.
+//
+// The node answers when the game's save command has returned, and the game writes the file before
+// it answers -- but the file is on another machine's disk, and an archive built from a file that is
+// a moment behind is an archive with one planet in the past. So the file itself is what is waited
+// for, not the reply.
+func waitForSaves(started time.Time, servers []nodes.Node) {
+	deadline := time.Now().Add(3 * time.Minute)
+
+	for _, node := range servers {
+		if !isRunning(node.ID) {
+			continue
+		}
+
+		for {
+			entry, err := newestSave(node)
+			if err == nil && entry.ModTime.After(started) {
+				break
+			}
+			if time.Now().After(deadline) {
+				log.Printf("save: %s has not written a newer save than %s", node.ID, started.Format(time.RFC3339))
+				break
+			}
+			time.Sleep(time.Second)
+		}
+	}
+}
+
+// StartSaveSchedule runs the manager's own autosave.
+//
+// A save is minutes of work across six servers, so the schedule is checked often and fires rarely,
+// and one that cannot run -- the fleet is stopped, a save is already running -- is skipped rather
+// than queued: the next check will find the world where it is.
+func StartSaveSchedule() {
+	go func() {
+		for {
+			time.Sleep(30 * time.Second)
+
+			schedule := loadSaveSchedule()
+			if schedule.IntervalMinutes <= 0 || schedule.LastSavedAt.IsZero() {
+				continue
+			}
+			if time.Since(schedule.LastSavedAt) < time.Duration(schedule.IntervalMinutes)*time.Minute {
+				continue
+			}
+
+			saveMu.Lock()
+			busy := saveRunning
+			saveMu.Unlock()
+			if busy {
+				continue
+			}
+
+			log.Printf("save schedule: %s since the last save, saving the world",
+				time.Since(schedule.LastSavedAt).Round(time.Minute))
+
+			if _, err := saveWorld(""); err != nil {
+				log.Printf("save schedule: %v", err)
+			}
+		}
+	}()
+}

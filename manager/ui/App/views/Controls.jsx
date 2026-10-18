@@ -8,191 +8,166 @@ import saves from "../../api/resources/saves";
 
 // The world's controls.
 //
-// The fleet is one world, so a control is about all of it: saving and stopping the world is
-// six servers stopping together, and killing it is six servers dropping what they have.
+// One world, so every control is about all of it: the save that is taken, the servers that stop and
+// the world that is started are the whole fleet's, never one server's.
 const Controls = ({board, isAdmin}) => {
     const [busy, setBusy] = useState("");
     const [confirm, setConfirm] = useState(null);
     const [result, setResult] = useState(null);
 
-    // The saved worlds, and which one a load would open. "latest" is the default because it is
-    // what starting a stopped fleet has always meant: every server opens its own newest save.
+    // Which world Start opens: "Latest" is each server's own newest save, and an archive is the
+    // whole world as it was when it was taken.
+    const [target, setTarget] = useState("latest");
     const [archives, setArchives] = useState([]);
-    const [choice, setChoice] = useState("latest");
-    const [loadingWorld, setLoadingWorld] = useState(false);
-    const [loadError, setLoadError] = useState(null);
+
+    // When the world was last saved. The manager owns saving, so this is the manager's answer and
+    // not the game's; the clock below counts from it.
+    const [saveState, setSaveState] = useState(null);
+    const [now, setNow] = useState(Date.now());
 
     const running = (board || []).filter(server => server.running).length;
-    const total = (board || []).length;
-    const paused = (board || []).some(server => server.paused);
 
-    // An archive is the only place a whole fleet's saves exist together, so the list is the
-    // manager's own: one entry per take, named by when it was taken.
     useEffect(() => {
         saves.list().then(list => setArchives(list || [])).catch(() => setArchives([]));
     }, []);
 
+    useEffect(() => {
+        const poll = () => fleet.saveStatus().then(setSaveState).catch(() => setSaveState(null));
+        poll();
+        const timer = setInterval(poll, 10000);
+        return () => clearInterval(timer);
+    }, []);
+
+    useEffect(() => {
+        const timer = setInterval(() => setNow(Date.now()), 1000);
+        return () => clearInterval(timer);
+    }, []);
+
+    const sinceLastSave = () => {
+        if (!saveState || !saveState.last_saved_at) {
+            return "--:--:--";
+        }
+
+        const savedAt = new Date(saveState.last_saved_at).getTime();
+        if (!savedAt) {
+            return "--:--:--";
+        }
+
+        const seconds = Math.max(0, Math.floor((now - savedAt) / 1000));
+        const pad = value => String(value).padStart(2, "0");
+        return `${pad(Math.floor(seconds / 3600))}:${pad(Math.floor(seconds / 60) % 60)}:${pad(seconds % 60)}`;
+    };
+
     const act = async (label, action) => {
         setBusy(label);
+        setResult(null);
         try {
-            setResult({label, servers: await action()});
+            const answer = await action();
+            setResult({label, answer});
+        } catch (error) {
+            setResult({label, error: error && error.response ? String(error.response.data) : "it did not finish"});
         } finally {
             setBusy("");
+            fleet.saveStatus().then(setSaveState).catch(() => setSaveState(null));
         }
     };
 
-    // Loading a saved world is one action for all six: the archive was written with every
-    // server's save in it at the same moment, so it goes back the same way. Pointing the fleet
-    // at one server's file instead is how a world ends up with two of the same thing.
-    const loadWorld = async () => {
-        setLoadingWorld(true);
-        setLoadError(null);
-        setResult(null);
+    // Start opens the chosen world. An archive goes back on all six before they start: half a world
+    // loaded is not the world that was saved.
+    const startWorld = () =>
+        target === "latest" ? act("start", () => fleet.start()) : act(`load ${target}`, () => saves.load(target));
 
-        try {
-            if (choice === "latest") {
-                setResult({label: "started on each server's newest save", servers: await fleet.start()});
-            } else {
-                const answer = await saves.load(choice);
-                setResult({
-                    label: `loaded ${choice}`,
-                    servers: answer && answer.started,
-                    opened: (answer && answer.opened) || {},
-                });
-            }
-        } catch (error) {
-            setLoadError(error && error.response ? String(error.response.data) : "the load did not finish");
-        } finally {
-            setLoadingWorld(false);
+    const answers = () => {
+        if (!result) {
+            return null;
         }
-    };
+        if (result.error) {
+            return <p className="mt-3 text-red font-bold">{result.error}</p>;
+        }
 
-    const archiveOptions = () => {
-        const options = [{value: "latest", label: "Load latest (each server's own newest save)"}];
+        // A save answers with what each server did on the way out, a start with what each server
+        // said. Both are a map of server to answer.
+        const answer = result.answer || {};
+        const servers = answer.stopped || answer.restored;
+        if (!servers) {
+            return null;
+        }
 
-        archives.forEach(archive => {
-            const taken = archive.created_at ? ` - taken ${new Date(archive.created_at).toLocaleString()}` : "";
-            options.push({value: archive.name, label: `${archive.name}${taken}`});
-        });
-
-        return options;
+        return (
+            <div className="mt-3 text-sm">
+                <div className="text-gray-light">{result.label}:</div>
+                {Object.entries(servers).map(([server, said]) => (
+                    <div key={server} className={said === "ok" ? "" : "text-red-light"}>
+                        <span className="text-gray-light">{server}: </span>{said}
+                    </div>
+                ))}
+            </div>
+        );
     };
 
     return (
         <>
-            <Panel
-                className="mb-6"
-                title="Load a saved world"
-                actions={
-                    isAdmin &&
-                        <Button size="sm" type="success"
-                                isLoading={loadingWorld}
-                                onClick={() => choice === "latest" ? loadWorld() : setConfirm("load")}>
-                            {choice === "latest" ? "Start on the latest" : `Load ${choice}`}
-                        </Button>
-                }
-                content={
-                    <>
-                        <p className="mb-4 text-gray-light">
-                            One world at a time. An archive holds every server's save, all taken at
-                            the same moment, so loading one puts the whole world back as it was —
-                            six separate saves are how a fleet ends up with two of the same thing.
-                        </p>
-
-                        <div className="flex flex-wrap items-center gap-3">
-                            <div className="w-full md:w-2/3">
-                                <Dropdown value={choice} onChange={setChoice} options={archiveOptions()}/>
-                            </div>
-                        </div>
-
-                        {archives.length === 0 &&
-                            <p className="mt-3 text-gray-light">
-                                No saved worlds yet. "Save the world now" on the Saves page puts all six
-                                into one archive.
-                            </p>
-                        }
-
-                        {loadError &&
-                            <p className="mt-3 text-red font-bold">{loadError}</p>
-                        }
-
-                        {result && !loadError &&
-                            <div className="mt-4 text-sm">
-                                <div className="text-gray-light">{result.label}:</div>
-                                {Object.entries(result.servers || {}).map(([server, answer]) => {
-                                    const opened = result.opened && result.opened[server];
-                                    return (
-                                        <div key={server} className={answer === "ok" ? "" : "text-red-light"}>
-                                            <span className="text-gray-light">{server}: </span>
-                                            {answer === "ok" ? (opened || "started") : answer}
-                                        </div>
-                                    );
-                                })}
-                            </div>}
-                    </>
-                }
-            />
-
             <ConfirmDialog
-                title={`Load ${confirm === "load" ? choice : ""}?`}
-                confirmLabel="Load it"
-                isOpen={Boolean(confirm)}
+                title="Force stop the world?"
+                confirmLabel="Force stop"
+                isOpen={confirm === "stop"}
                 close={() => setConfirm(null)}
-                onSuccess={loadWorld}
-                content={
-                    <>
-                        <p className="mb-3">
-                            Every server is stopped <span className="text-dirty-white">without saving</span>, because a
-                            server saving on its way down would put the world being replaced straight back over the one
-                            being loaded.
-                        </p>
-                        <p>
-                            Then each server is handed the save this archive holds for it and started on it. The
-                            whole world goes back together, not server by server.
-                        </p>
-                    </>
-                }
+                onSuccess={() => act("force stop", () => fleet.kill())}
+                content={<p>
+                    Every server is killed on the spot and nothing is saved: everything since the last
+                    save is lost. The fastest way down and the least careful.
+                </p>}
             />
 
             <Panel
                 className="mb-6"
-                title="The world"
+                title="Server Control"
                 content={
-                    <>
-                        <p className="mb-4">
-                            {running} of {total} servers running{paused ? ", paused" : ""}.
-                            Everything here acts on all of them.
-                        </p>
+                    !isAdmin
+                        ? <p className="text-gray-light">Only an admin controls the world.</p>
+                        : <>
+                            <div className="mb-4">
+                                <div className="font-bold mb-1">Target save</div>
+                                <div className="w-full md:w-1/2">
+                                    <Dropdown value={target} onChange={setTarget}
+                                              options={[{value: "latest", label: "Latest"}].concat(
+                                                  archives.map(archive => ({value: archive.name, label: archive.name}))
+                                              )}/>
+                                </div>
+                            </div>
 
-                        {isAdmin &&
                             <div className="flex flex-wrap gap-3">
-                                <Button isLoading={busy === "start"} onClick={() => act("start", () => fleet.start())}>
-                                    Start
-                                </Button>
-                                <Button isLoading={busy === "stop"} onClick={() => act("stop", () => fleet.stop())}>
-                                    Save and stop
-                                </Button>
-                                <Button isLoading={busy === "pause"}
-                                        onClick={() => act("pause", () => fleet.pause(!paused))}>
-                                    {paused ? "Resume" : "Pause"}
-                                </Button>
-                                <Button type="danger" onClick={() => setConfirm(true)}>
-                                    Kill without saving
-                                </Button>
+                                {running > 0
+                                    ? <>
+                                        <Button isLoading={busy === "save and stop"}
+                                                onClick={() => act("save and stop", () => fleet.saveAndStop(""))}>
+                                            Save and Stop
+                                        </Button>
+                                        <Button isLoading={busy === "manual save"}
+                                                onClick={() => act("manual save", () => fleet.saveNow())}>
+                                            Manual Save
+                                        </Button>
+                                        <Button type="danger"
+                                                isLoading={busy === "force stop"}
+                                                onClick={() => setConfirm("stop")}>
+                                            Force Stop
+                                        </Button>
+                                    </>
+                                    : <Button type="success"
+                                              isLoading={busy === "start" || busy.startsWith("load ")}
+                                              onClick={startWorld}>
+                                        Start
+                                    </Button>}
                             </div>
-                        }
 
-                        {result &&
-                            <div className="mt-4 text-sm">
-                                <div className="text-gray-light">{result.label}:</div>
-                                {Object.entries(result.servers || {}).map(([server, answer]) => (
-                                    <div key={server}>
-                                        <span className="text-gray-light">{server}: </span>{answer}
-                                    </div>
-                                ))}
-                            </div>
-                        }
-                    </>
+                            <p className="mt-4">
+                                Time since last saved: <span className="text-dirty-white">{sinceLastSave()}</span>
+                                {saveState && saveState.running &&
+                                    <span className="text-orange ml-2">saving now ...</span>}
+                            </p>
+
+                            {answers()}
+                        </>
                 }
             />
 
@@ -228,19 +203,6 @@ const Controls = ({board, isAdmin}) => {
                         </tbody>
                     </table>
                 }
-            />
-
-            <ConfirmDialog
-                title="Kill the world without saving?"
-                content={<p>
-                    Every server stops immediately and nothing is saved, deliberately: five
-                    servers saving while one is missing is a world that has moved on without a
-                    part of itself, and losing the ticks since the last save is the lesser thing.
-                </p>}
-                isOpen={confirm === true}
-                close={() => setConfirm(null)}
-                confirmLabel="Kill it"
-                onSuccess={() => act("kill", () => fleet.kill())}
             />
         </>
     );

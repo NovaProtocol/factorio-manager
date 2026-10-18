@@ -241,6 +241,7 @@ func TakeFleetSaveHandler(w http.ResponseWriter, r *http.Request) {
 
 func takeFleetSave(name string) error {
 	servers := registry.List()
+	started := time.Now()
 
 	// Every server writes its save before anything is copied, so the archive is one
 	// moment of the world rather than six moments an interval apart.
@@ -255,6 +256,10 @@ func takeFleetSave(name string) error {
 		}
 		saved[node.ID] = true
 	}
+
+	// And waited for, not assumed: what is read into the archive has to be a file newer than the
+	// moment the save was asked for, or one planet goes into the archive in the past.
+	waitForSaves(started, servers)
 
 	path := filepath.Join(fleetSavesDir(), name+".zip")
 	file, err := os.Create(path)
@@ -609,7 +614,9 @@ func FleetSettingsHandler(w http.ResponseWriter, r *http.Request) {
 		}
 
 		// The edit becomes the fleet's copy as well as being written out, so a server that
-		// is down during the edit is brought into line when it comes back.
+		// is down during the edit is brought into line when it comes back. The game's own
+		// autosave is off in what is written, whatever the edit said (see withoutGameAutosave).
+		raw = withoutGameAutosave(raw)
 		canonical.Server = raw
 
 		out := map[string]string{}

@@ -4,6 +4,7 @@ import settingsResource from "../../api/resources/settings";
 import Button from "../components/Button";
 import {CheckboxField, NumberField, SettingGroup, SettingRow, TextField} from "../components/SettingsControls";
 import Addresses from "./ServerSettings/components/Addresses";
+import Autosave from "./ServerSettings/components/Autosave";
 
 // The same shape as the game settings page: a label, one control, and the game's
 // own explanation behind a question mark. Booleans are checkboxes, numbers take
@@ -36,11 +37,9 @@ const CATEGORIES = [
                'minimum_segment_size', 'minimum_segment_size_peer_count'],
     },
     {
-        title: 'Autosave',
-        keys: ['autosave_interval', 'autosave_slots', 'autosave_only_on_server',
-               'non_blocking_saving'],
-    },
-    {
+        // Autosave is not a server setting here: the manager saves the world, on its own interval
+        // (the Autosave panel above), and it forces the game's own timer off on every write. A
+        // field for it would be a control that does nothing.
         title: 'Authentication',
         keys: ['username', 'password', 'token', 'game_password'],
     },
@@ -168,6 +167,7 @@ const ServerSettings = () => {
 
     return (
         <form className="mb-4" onSubmit={event => { event.preventDefault(); save(); }}>
+            <Autosave/>
             <Addresses/>
             <Panel
                 title="Server Settings"

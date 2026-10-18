@@ -217,6 +217,12 @@ var fleetRoutes = Routes{
 	{"FleetSaveDetail", "GET", "/fleet/saves/{save}", FleetSaveDetailHandler, false},
 	{"FleetSaveDownload", "GET", "/fleet/saves/{save}/download", FleetSaveDownloadHandler, false},
 	{"FleetSaveLoad", "POST", "/fleet/saves/{save}/load", RequireAdmin(LoadFleetSaveHandler), false},
+	// The manager owns saving: what the world's own saves are, when the last one was, and how
+	// often it takes one on its own.
+	{"FleetSaveStatus", "GET", "/fleet/save", FleetSaveStatusHandler, false},
+	{"FleetSaveNow", "POST", "/fleet/save", RequireAdmin(FleetSaveNowHandler), false},
+	{"FleetSaveSchedule", "PUT", "/fleet/save/schedule", RequireAdmin(FleetSaveScheduleHandler), false},
+	{"FleetSaveAndStop", "POST", "/fleet/save-and-stop", RequireAdmin(FleetSaveAndStopHandler), false},
 	{"FleetSaveMeasure", "POST", "/fleet/saves/{save}/measure", RequireAdmin(MeasureFleetSaveHandler), false},
 	{"FleetSaveClean", "POST", "/fleet/saves/{save}/clean", RequireAdmin(CleanFleetSaveHandler), false},
 	{"FleetSaveDelete", "DELETE", "/fleet/saves/{save}", RequireAdmin(FleetSaveDeleteHandler), false},

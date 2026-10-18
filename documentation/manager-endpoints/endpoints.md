@@ -18,6 +18,10 @@ The world as one object. Nothing here names a server.
 | route | what it does |
 |---|---|
 | `POST /fleet/start` | Start all six. A server with no save named opens its own newest, which is what "load latest" means here. |
+| `GET /fleet/save` | Saving as the manager sees it: `interval_minutes` (0 is off), `last_saved_at`, the last archive, and whether a save is running. |
+| `POST /fleet/save` | Save the world now: pause every server, ask each for its save, wait for the files, collect the six into one archive, verify it, unpause. The manager owns saving — the game's own autosave is off. |
+| `POST /fleet/save-and-stop` | The same save, then kill every server: the archive is on disk, so a stop would only write it all out again. |
+| `PUT /fleet/save/schedule` | `{interval_minutes}` — how often the manager saves on its own. 0 turns it off. |
 | `POST /fleet/stop` | **Save and stop** all six. |
 | `POST /fleet/kill` | Stop all six **without saving** — five saving while one is missing is a world that has moved on without a part of itself. |
 | `POST /fleet/pause` | `{paused}` — hold the world still, or let it run. |
