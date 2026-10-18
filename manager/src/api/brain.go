@@ -217,6 +217,14 @@ func harvestEvents(node nodes.Node) {
 func topologySignature() string {
 	topology := registry.Topology()
 
+	// The address in here is what a player's game is handed, so it is the owner's choice
+	// where they have made one rather than the address the manager itself dials.
+	for id, entry := range topology {
+		if node, known := registry.Get(id); known {
+			entry["address"] = dialAddress(node)
+		}
+	}
+
 	lines := make([]string, 0, len(topology))
 	for id, entry := range topology {
 		lines = append(lines, fmt.Sprintf("%s=%s@%s", id, entry["name"], entry["address"]))

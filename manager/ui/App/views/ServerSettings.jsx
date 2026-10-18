@@ -3,6 +3,7 @@ import React, {useEffect, useState} from "react";
 import settingsResource from "../../api/resources/settings";
 import Button from "../components/Button";
 import {CheckboxField, NumberField, SettingGroup, SettingRow, TextField} from "../components/SettingsControls";
+import Addresses from "./ServerSettings/components/Addresses";
 
 // The same shape as the game settings page: a label, one control, and the game's
 // own explanation behind a question mark. Booleans are checkboxes, numbers take
@@ -167,6 +168,7 @@ const ServerSettings = () => {
 
     return (
         <form className="mb-4" onSubmit={event => { event.preventDefault(); save(); }}>
+            <Addresses/>
             <Panel
                 title="Server Settings"
                 content={content}
