@@ -5,6 +5,8 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/OpenFactorioServerManager/factorio-server-manager/nodes"
@@ -155,5 +157,15 @@ func FleetSettingsDefaultsHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	fail(w, http.StatusBadGateway, "no server is running to read the defaults from")
+	// Nobody to ask, so the manager reads its own game: it ships the same example file the servers
+	// do, and the page only needs the defaults to mark a field that still holds one. Answering 502
+	// here made the settings page fail while the world was down.
+	if raw, err := os.ReadFile(filepath.Join(managerFactorioDir, "data", "server-settings.example.json")); err == nil {
+		w.Header().Set("Content-Type", "application/json;charset=UTF-8")
+		_, _ = w.Write(raw)
+		return
+	}
+
+	log.Print("settings defaults: no server is running and the manager's own copy is missing")
+	WriteResponse(w, map[string]any{})
 }
