@@ -71,6 +71,20 @@ func setLoadChoice(id, choice string) error {
 	return os.WriteFile(statePath(loadChoicesFile), encoded, 0o644)
 }
 
+// saveToOpen is the name a load hands a node when it starts it: the copy from the archive for
+// that server, an empty name for "your own newest", or the save it has been pointed at.
+func saveToOpen(id string) string {
+	switch choice := loadChoiceFor(id); choice {
+	case loadChoiceLatest:
+		// An empty name is what asks a node for its own newest save.
+		return ""
+	case loadChoiceArchive:
+		return id + ".zip"
+	default:
+		return choice
+	}
+}
+
 // loadTarget is one row of the Load panel: what that server will open, and what it could open
 // instead.
 type loadTarget struct {
