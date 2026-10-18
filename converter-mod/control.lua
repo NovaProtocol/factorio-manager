@@ -141,6 +141,27 @@ local function plan(keep)
     return job
 end
 
+-- Every planet has a surface before anything else happens.
+--
+-- Each server in the fleet holds all of them -- empty, but present -- so a player can be
+-- moved onto any of them at any time. A planet whose surface is missing is a planet nobody
+-- can be sent to, so it is made here. The manager does this as part of its own conversion
+-- rather than leaving it to a mod of its own: it already owns the instance doing the work.
+local function pregenerate()
+    local made = {}
+    for name, planet in pairs(game.planets or {}) do
+        if not game.surfaces[name] then
+            local ok = pcall(function() return planet.create_surface() end)
+            if ok then
+                made[#made + 1] = name
+            end
+        end
+    end
+    if #made > 0 then
+        say("pre-generated: %s", table.concat(made, ", "))
+    end
+end
+
 local function start(keep)
     if storage.job and not storage.job.done then
         return {ok = false, error = "a conversion is already running", status = "busy"}
@@ -150,6 +171,8 @@ local function start(keep)
     -- strip that runs at anything else is a strip measured against the wrong clock; the
     -- manager sets it again before it measures, for the same reason.
     game.speed = 1
+
+    pregenerate()
 
     local job = plan(keep)
     storage.job = job
