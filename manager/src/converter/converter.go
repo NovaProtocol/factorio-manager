@@ -426,6 +426,17 @@ func verify(rcon *rconConn, cfg Config) error {
 		}
 	}
 
+	// A planet with no surface is its own kind of wrong: nobody can be moved onto it, and the
+	// fleet expects every server to hold all of them.
+	if missing, _ := answer["missing_planets"].(string); missing != "" {
+		cfg.Progress("audit: these planets have no surface here: %s", missing)
+		for _, name := range strings.Split(missing, ",") {
+			if name != "" {
+				leftovers = append(leftovers, "the planet "+name+" has no surface")
+			}
+		}
+	}
+
 	if len(leftovers) > 0 {
 		// An audit changes nothing: it reports. Only a run that is going to write the world
 		// out -- a conversion or a clean -- refuses to save one that is not clean, because it
