@@ -16,10 +16,15 @@ it moves them there, because that is the picker the game already has.
 | `node/` | The API for one Factorio server: its process, version, files, RCON connection and health. Six of them. |
 | `../server-connector-mod/` | Runs inside each server, routes players between them, and reports what only Lua can see. Its own repository, distributed as a release. |
 
-**The manager runs no Factorio.** It has no game binary, no saves directory and no RCON
-connection of its own, and it never talks to a game directly — every question about a
-server is answered by that server's node over HTTP. That is what keeps RCON in one place
-per server, and it is why the six can be restarted, upgraded or moved independently.
+**The manager runs no server.** It has no saves directory and no RCON connection of its own, and
+it never talks to a running game: every question about a server is answered by that server's node
+over HTTP. That is what keeps RCON in one place per server, and it is why the six can be
+restarted, upgraded or moved independently.
+
+It does hold its own copy of Factorio, and its own copy of the fleet's mods. Both exist for the
+things that are the manager's alone: converting a save into the fleet's format, and reporting
+what the enabled mods declare so the settings editor knows what can be set. Neither of those is a
+question about one server, so neither is asked of one.
 
 The mod is not a directory here: it is a release the manager installs, fetched from
 `NovaProtocol/server-connector-mod`. A manager with no mod set of its own seeds one with

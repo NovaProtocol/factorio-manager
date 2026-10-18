@@ -829,27 +829,4 @@ func registerSettings(mux *http.ServeMux, node *Node) {
 
 		writeJSON(w, http.StatusOK, map[string]int{"admins": len(names)})
 	})
-
-	// What the enabled mods declare, with the readable labels already resolved from
-	// the mods' own locale files. Taken here because it reads this node's archives.
-	mux.HandleFunc("GET /settings-reference", func(w http.ResponseWriter, r *http.Request) {
-		reference := node.loadSettingsReference()
-		writeJSON(w, http.StatusOK, map[string]any{
-			"reference": reference,
-			"present":   reference != nil,
-			"current":   node.referenceCurrent(reference),
-			"path":      node.referencePath(),
-		})
-	})
-
-	mux.HandleFunc("POST /settings-reference/dump", func(w http.ResponseWriter, r *http.Request) {
-		value, err := node.submit("dump-settings", 5*time.Minute, func() (any, error) {
-			return node.dumpSettingsReference()
-		})
-		if err != nil {
-			errorJSON(w, http.StatusConflict, err)
-			return
-		}
-		writeJSON(w, http.StatusOK, value)
-	})
 }

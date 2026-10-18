@@ -52,7 +52,7 @@ chunk its reports at 4096 bytes for the same reason.
 | Files | `GET /files/{root}`, `GET/PUT/DELETE /files/{root}/{path}` over four roots: `saves`, `mods`, `config`, `data` |
 | Saves | `GET /saves`, `GET/PUT/DELETE /saves/{save}`, `POST /saves/{save}/restore`, `GET /saves/{save}/level` |
 | Mods | `GET /mods`, `POST /mods`, `POST /mods/toggle`, `DELETE /mods/{name}`, `GET /mods/archive` |
-| Settings | `GET /config`, `GET/PUT /settings`, `GET/PUT /game-settings`, `GET /settings/defaults`, `GET /settings-reference`, `POST /settings-reference/dump`, `GET/PUT /adminlist` |
+| Settings | `GET /config`, `GET/PUT /settings`, `GET/PUT /game-settings`, `GET /settings/defaults`, `GET/PUT /adminlist` |
 | Log | `GET /log/tail`, `GET /log/stream` (Server-Sent Events) |
 
 Paths under `/{root}/{path}` are cleaned and confined to their root, so a request
@@ -74,7 +74,7 @@ serves, because that code is its own and has tests.
 | `FACTORIO_VERSION` | no | `stable` | Fetched at start if it is not already on disk |
 | `FACTORIO_DIR` | no | `/opt/factorio` | Where the build, its saves, its mods and its config live |
 | `FACTORIO_CACHE` | no | `/cache` | Shared downloads, so a version is fetched once per host |
-| `NODE_STATE_DIR` | no | `/opt/node-state` | The mod set this node was last told, and its cached settings reference |
+| `NODE_STATE_DIR` | no | `/opt/node-state` | The mod set this node was last told, and whether it has applied it |
 | `API_ADDR` | no | `0.0.0.0:8080` | Where the manager reaches it |
 | `POLL_SECONDS` | no | `3` | How often the loop refreshes its cache |
 | `AUTOSTART` | no | `true` | Start the server when the node starts |

@@ -1,13 +1,13 @@
 package api
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
 	"log"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -20,10 +20,13 @@ import (
 
 // The pages that are about one server.
 //
-// Every handler here answers from the node named in the path and never from this
-// machine: the manager has no game, no saves directory and no settings file of its
-// own. What it does have is the code that reads what those files mean, and that is
-// what these handlers are -- a fetch from the node, then the decode.
+// Almost every handler here answers from the node named in the path and never from this
+// machine: the manager runs no server, holds no save of its own and opens no RCON. What it
+// does have is the code that reads what those files mean, and that is what these handlers
+// are -- a fetch from the node, then the decode.
+//
+// The exception is the settings reference. It describes the fleet's mod set, and the manager
+// is what holds that set, so the manager's own game is what reports it.
 
 // ListSaves reports the selected server's saves.
 func ListSaves(w http.ResponseWriter, r *http.Request) {
@@ -678,7 +681,7 @@ func GameSettingsHandler(w http.ResponseWriter, r *http.Request) {
 		sections = settings.Sections
 	}
 
-	reference := fetchSettingsReference(node)
+	reference := settingsReferenceResponse()
 	declarations := reference.SettingDeclarations()
 
 	for i := range sections {
@@ -707,11 +710,12 @@ func GameSettingsHandler(w http.ResponseWriter, r *http.Request) {
 		"found":    settings != nil,
 		"sections": sections,
 		"reference": map[string]interface{}{
-			// The node's own answer about whether it holds a reference at all, not
-			// whether this request reached it.
-			"present":  reference != nil && reference.Present,
-			"current":  reference != nil && reference.Current,
-			"settings": len(reference.SettingDeclarations()),
+			// The manager's own answer about the fleet's mod set, rather than a node's
+			// about its own directory: one set, one reference, and it does not depend on
+			// a server being up.
+			"present":  reference.Present,
+			"current":  reference.Current,
+			"settings": len(declarations),
 			"takenAt":  referenceTakenAt(reference),
 		},
 	}
@@ -719,56 +723,7 @@ func GameSettingsHandler(w http.ResponseWriter, r *http.Request) {
 	log.Printf("Sent game settings response for %s", node.ID)
 }
 
-// fetchSettingsReference asks the manager's own Factorio what the enabled mods declare.
-//
-// Running the game with --dump-data executes the mods' settings.lua in the game's own Lua,
-// which is the only way to know what they actually declare rather than guessing at it. That
-// used to be asked of a node, so a reference lookup depended on a server being up and
-// reachable -- and the page had nothing to show when it was not, which is what "downloading :
-// 404" was. The manager has its own Factorio and its own copy of the mods, so it does the
-// dump itself, in its own workspace, and no node is involved.
-func fetchSettingsReference(node nodes.Node) *factorio.SettingsReferenceResponse {
-	dir := statePath("converter")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		log.Printf("settings reference: %v", err)
-		return nil
-	}
-
-	command := exec.Command("/opt/fsm/factorio/bin/x64/factorio",
-		"--dump-data", "--mod-directory", statePath("mods"))
-	command.Dir = dir
-
-	if output, err := command.CombinedOutput(); err != nil {
-		log.Printf("settings reference: the game could not dump its data: %v (%s)",
-			err, strings.TrimSpace(string(output)))
-		return nil
-	}
-
-	// The game writes script-output under its own write path, which is the directory the
-	// binary lives in rather than whatever the process was started in, so both are tried.
-	var raw []byte
-	var err error
-	for _, candidate := range []string{
-		filepath.Join(dir, "script-output", "mod-settings-dump.json"),
-		filepath.Join("/opt/fsm/factorio", "script-output", "mod-settings-dump.json"),
-	} {
-		if raw, err = os.ReadFile(candidate); err == nil {
-			break
-		}
-	}
-	if err != nil {
-		log.Printf("settings reference: the game wrote no dump: %v", err)
-		return nil
-	}
-
-	parsed, err := factorio.ParseSettingsReference(raw)
-	if err != nil {
-		log.Printf("settings reference: the dump is unreadable: %v", err)
-		return nil
-	}
-	return parsed
-}
-
+// referenceTakenAt is when the manager's own game reported the fleet's declarations.
 func referenceTakenAt(reference *factorio.SettingsReferenceResponse) string {
 	if reference == nil || reference.Reference == nil {
 		return ""
@@ -847,9 +802,9 @@ func SaveGameSettingsHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Declarations come from the game's own dump, so a setting counts as known only
-	// when an enabled mod really declares it.
-	declarations := fetchSettingsReference(node).SettingDeclarations()
+	// Declarations come from the manager's own game, so a setting counts as known only when
+	// an enabled mod really declares it.
+	declarations := settingsReferenceResponse().SettingDeclarations()
 
 	for _, change := range request.Changes {
 		declaration, known := declarations[change.Name]
@@ -898,12 +853,17 @@ func SaveGameSettingsHandler(w http.ResponseWriter, r *http.Request) {
 	log.Printf("Wrote %d mod setting(s) to %s", len(request.Changes), node.ID)
 }
 
-// DumpGameSettingsHandler runs the game with --dump-data on the selected server.
+// DumpGameSettingsHandler takes the settings reference from the manager's own game.
 //
-// The game then evaluates every enabled mod's settings.lua itself and reports the
-// settings, which becomes the reference the editor checks values against. It has a
-// second effect worth knowing: if mod-settings.dat is missing, the game writes it
-// while doing this, so the same button also pre-generates the file.
+// The button is about the fleet's mod set, not about the server the page happens to be showing,
+// and the manager is what holds that set -- so the manager runs the game, with --dump-data
+// pointed at its own mods, and never a node. A dump needs no world, and it is not a server: it
+// is over in about three seconds and it starts, stops and asks nothing.
+//
+// The run has a second effect worth knowing. The game writes mod-settings.dat beside the mods
+// while it dumps, and a server that has none is handed that file -- so the same button also
+// pre-generates the file a server needs before it can hold settings at all, without a game ever
+// having run on that server.
 func DumpGameSettingsHandler(w http.ResponseWriter, r *http.Request) {
 	var resp interface{}
 	defer func() { WriteResponse(w, resp) }()
@@ -915,16 +875,18 @@ func DumpGameSettingsHandler(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json;charset=UTF-8")
 
-	var reference factorio.SettingsReference
-	if err := registry.Post(node, "/settings-reference/dump", map[string]string{}, &reference, nodes.WriteTimeout); err != nil {
+	reference, err := dumpSettingsReference()
+	if err != nil {
 		resp = err.Error()
 		log.Println(resp)
 		w.WriteHeader(http.StatusInternalServerError)
 		return
 	}
 
-	// Mods is the staleness key, which also carries the installed file names, so
-	// count only the entries that are mod names.
+	pregenerated := handSettingsFileTo(node)
+
+	// Mods is the staleness key, which also carries the installed file names, so count only
+	// the entries that are mod names.
 	enabled := 0
 	for _, entry := range reference.Mods {
 		if !strings.HasPrefix(entry, "file:") {
@@ -936,10 +898,36 @@ func DumpGameSettingsHandler(w http.ResponseWriter, r *http.Request) {
 		"settings":     len(reference.Settings),
 		"mods":         enabled,
 		"takenAt":      reference.TakenAt.Format(time.RFC3339),
-		"settingsFile": node.ID + ":mods/" + factorio.ModSettingsFile,
+		"pregenerated": pregenerated,
 	}
 
-	log.Printf("Dumped the settings reference for %s: %d settings", node.ID, len(reference.Settings))
+	log.Printf("Dumped the settings reference for the fleet: %d settings from %d enabled mods",
+		len(reference.Settings), enabled)
+}
+
+// handSettingsFileTo gives a server the mod-settings.dat the manager's own run wrote, when it
+// has none of its own.
+//
+// A file that is already there is never replaced: those are settings somebody has chosen, and
+// the point of the dump is to know what can be chosen, not to reset it.
+func handSettingsFileTo(node nodes.Node) bool {
+	raw, err := os.ReadFile(filepath.Join(statePath("mods"), factorio.ModSettingsFile))
+	if err != nil {
+		return false
+	}
+
+	if _, found, _ := fetchModSettingsBytes(node); found {
+		return false
+	}
+
+	if err := registry.Put(node, "/files/mods/"+factorio.ModSettingsFile,
+		bytes.NewReader(raw), nil, nodes.WriteTimeout); err != nil {
+		log.Printf("settings reference: %s would not take the %s: %v", node.ID, factorio.ModSettingsFile, err)
+		return false
+	}
+
+	log.Printf("settings reference: handed %s the %s the dump wrote", node.ID, factorio.ModSettingsFile)
+	return true
 }
 
 // NodeCommandHandler runs one console line on the selected server.

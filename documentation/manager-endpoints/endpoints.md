@@ -1,7 +1,9 @@
 # Manager endpoints
 
-The manager is a web app plus the fleet's brain. It runs no Factorio and **never opens an RCON
-connection** — it calls node APIs and nothing else. Two families of route:
+The manager is a web app plus the fleet's brain. It runs no server and **never opens an RCON
+connection** — every question about a game is answered by that server's node over HTTP. It does
+hold its own Factorio, which is what converts a save and what reports the settings reference for
+the fleet's mod set. Two families of route:
 
 - **the fleet's**, which are about the world as one thing
 - **the inherited OFSM ones**, which are about a single instance and are still there because
@@ -51,7 +53,8 @@ where they need one; the interface's few remaining per-machine calls use them.
 |---|---|
 | Sessions and users | `POST /login`, `GET /logout`, `GET /user/status`, `GET /user/list`, `POST /user/*` |
 | Server settings (legacy shape) | `GET /settings`, `GET /settings/defaults` |
-| Game settings | `GET/POST /game-settings`, `POST /game-settings/dump`, `GET /config` |
+| Game settings | `GET/POST /game-settings` — a server's `mod-settings.dat`, read and written through its node; `GET /config` |
+| Settings reference | `POST /game-settings/dump` — the manager runs **its own** Factorio with `--dump-data` over its own copy of the fleet's mods and stores what the enabled mods declare at `<state>/mod-settings-reference.json`. No server is asked anything, and none needs a build installed. The server named in the path is handed the `mod-settings.dat` the run wrote, but only when it has none. |
 | Saves (per-server) | `GET /saves/list`, `GET /saves/info/{save}`, `GET /saves/dl/{save}` |
 | Mods | `GET /mods/list`, `POST /mods/toggle`, `/mods/delete`, `/mods/upload`, `GET /mods/download`, the portal routes (`/mods/portal/*`), and mod packs (`/mods/packs/*`) |
 | Credentials | `GET /credentials/status`, `POST /credentials/login`, `POST /credentials/token`, `GET /credentials/logout` — the mod portal account |
