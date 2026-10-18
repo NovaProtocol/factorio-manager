@@ -2,6 +2,7 @@ package api
 
 import (
 	"archive/zip"
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -114,6 +115,38 @@ func convertSave(name string, save []byte) (*convertResult, error) {
 	}
 
 	stripped := map[string][]byte{}
+	measurements := map[string]map[string]any{}
+
+	// The slow part of a conversion is nauvis: it cannot be deleted, so it has to be taken
+	// apart entity by entity and chunk by chunk, and that is the same work for every server
+	// that does not keep it. Do it once, into a base with nauvis gone, and let the other
+	// planets derive from that base -- deleting and re-creating the planets they do not keep
+	// is instant. The nauvis server itself comes from the original, which already has it.
+	planetIDs := []string{}
+	for _, node := range registry.List() {
+		if node.ID != "space" && node.ID != "nauvis" {
+			planetIDs = append(planetIDs, node.ID)
+		}
+	}
+
+	var base []byte
+	if len(planetIDs) > 0 {
+		if anchor, found := firstReachableExcept(registry.List(), "space"); found {
+			conversion.at(anchor.ID, "", "base", 0, 0, 0)
+			log.Printf("convert: building the nauvisless base on %s", anchor.ID)
+
+			if err := installConverter(anchor); err != nil {
+				return nil, fmt.Errorf("could not install the converter on %s: %w", anchor.ID, err)
+			}
+			out, _, err := convertOnOne(anchor, name, save, planetIDs)
+			restoreMods(anchor)
+			if err != nil {
+				return nil, fmt.Errorf("the base build on %s failed: %w", anchor.ID, err)
+			}
+			base = out
+			log.Printf("convert: base built on %s (%d bytes)", anchor.ID, len(base))
+		}
+	}
 
 	for i, node := range registry.List() {
 		if !isReachable(node.ID) {
@@ -130,7 +163,31 @@ func convertSave(name string, save []byte) (*convertResult, error) {
 		conversion.at(node.ID, "", "converting", i+1, 0, 0)
 		log.Printf("convert: %s is being converted", node.ID)
 
-		out, err := convertOnOne(node, name, save)
+		// The converter has to be on the node before it can be asked to cut anything down.
+		// It is installed for the length of this server's conversion and removed after, so
+		// nothing about a conversion outlives it.
+		if err := installConverter(node); err != nil {
+			log.Printf("convert: %s: %v", node.ID, err)
+			result.Servers[node.ID] = err.Error()
+			continue
+		}
+
+		// Which world this server starts from, and what it keeps. A space server keeps no
+		// planet -- only its platforms, which the converter always leaves alone.
+		source, keep := save, []string{node.ID}
+		if node.ID == "space" {
+			source, keep = base, []string{}
+		} else if node.ID != "nauvis" && base != nil {
+			source = base
+		}
+		if source == nil {
+			restoreMods(node)
+			result.Servers[node.ID] = "no base to derive from"
+			continue
+		}
+
+		out, measured, err := convertOnOne(node, name, source, keep)
+		restoreMods(node)
 		if err != nil {
 			log.Printf("convert: %s: %v", node.ID, err)
 			result.Servers[node.ID] = err.Error()
@@ -138,6 +195,7 @@ func convertSave(name string, save []byte) (*convertResult, error) {
 		}
 
 		stripped[node.ID] = out
+		measurements[node.ID] = measured
 		result.Servers[node.ID] = "ok"
 		conversion.converted(node.ID, int64(len(out)))
 
@@ -168,7 +226,7 @@ func convertSave(name string, save []byte) (*convertResult, error) {
 		fleetAction("/start", map[string]string{}, nodes.LifecycleTimeout, false)
 	}()
 
-	path, err := writeConvertedArchive(name, stripped)
+	path, err := writeConvertedArchive(name, stripped, measurements)
 	if err != nil {
 		return nil, err
 	}
@@ -185,7 +243,7 @@ func convertSave(name string, save []byte) (*convertResult, error) {
 // before that happens -- commands still work while paused, and a world that is halfway
 // through cutting itself down should not also be running -- and saved on the way out, so
 // what comes back is the world as this server now has it.
-func convertOnOne(node nodes.Node, name string, save []byte) ([]byte, error) {
+func convertOnOne(node nodes.Node, name string, save []byte, keep []string) ([]byte, map[string]any, error) {
 	// The node drives the sequence now: it is placed on the server under a name of its own,
 	// one call does everything on that server -- start, every surface but this one cleared
 	// in turn, save, stop -- and the result is read back and the file removed.
@@ -195,7 +253,7 @@ func convertOnOne(node nodes.Node, name string, save []byte) ([]byte, error) {
 	fileName := name + "-converting.zip"
 
 	if err := registry.Put(node, "/saves/"+fileName, strings.NewReader(string(save)), nil, nodes.WriteTimeout); err != nil {
-		return nil, fmt.Errorf("could not place the save: %w", err)
+		return nil, nil, fmt.Errorf("could not place the save: %w", err)
 	}
 
 	defer func() {
@@ -204,20 +262,59 @@ func convertOnOne(node nodes.Node, name string, save []byte) ([]byte, error) {
 		}
 	}()
 
-	if err := registry.Post(node, "/convert", map[string]string{
+	// The node answers with what the stripped world costs -- rss, peak, actual UPS -- measured
+	// with the game idle before it is stopped. Those travel with the save into the archive.
+	var measured map[string]any
+	if err := registry.Post(node, "/convert", map[string]any{
 		"save": fileName,
-		"keep": node.ID,
-	}, nil, 2*time.Hour); err != nil {
-		return nil, fmt.Errorf("the conversion failed: %w", err)
+		"keep": keep,
+	}, &measured, 2*time.Hour); err != nil {
+		return nil, measured, fmt.Errorf("the conversion failed: %w", err)
 	}
 
 	response, err := registry.Stream(node, "/saves/"+fileName, nodes.WriteTimeout)
 	if err != nil {
-		return nil, fmt.Errorf("could not read the converted save back: %w", err)
+		return nil, measured, fmt.Errorf("could not read the converted save back: %w", err)
 	}
 	defer response.Body.Close()
 
-	return io.ReadAll(response.Body)
+	raw, err := io.ReadAll(response.Body)
+	return raw, measured, err
+}
+
+// installConverter puts the private converter on a node and makes it part of the set for the
+// length of a conversion. The zip goes on disk first -- applyMods leaves a version already
+// there alone -- and then the set that includes it is pushed.
+func installConverter(node nodes.Node) error {
+	raw, err := os.ReadFile(converterZip())
+	if err != nil {
+		return fmt.Errorf("the converter is not in the image: %w", err)
+	}
+
+	name := converterMod + "_" + converterVersion + ".zip"
+	if err := registry.Put(node, "/files/mods/"+name, bytes.NewReader(raw), nil, nodes.WriteTimeout); err != nil {
+		return fmt.Errorf("could not place the converter: %w", err)
+	}
+
+	set := conversionModSet()
+	if err := registry.Post(node, "/mods", map[string]any{"mods": set.Mods}, nil, nodes.LifecycleTimeout); err != nil {
+		return fmt.Errorf("could not apply the conversion mod set: %w", err)
+	}
+	return nil
+}
+
+// restoreMods puts the fleet's real set back and removes the converter, so the node ends up
+// exactly as it was: the production mod set, with no conversion machinery in it.
+func restoreMods(node nodes.Node) {
+	set := loadModSet()
+	if err := registry.Post(node, "/mods", map[string]any{"mods": set.Mods}, nil, nodes.LifecycleTimeout); err != nil {
+		log.Printf("convert: %s could not be put back on the fleet's mod set: %v", node.ID, err)
+	}
+
+	name := converterMod + "_" + converterVersion + ".zip"
+	if err := registry.Delete(node, "/files/mods/"+name, nodes.WriteTimeout); err != nil {
+		log.Printf("convert: %s still holds %s: %v", node.ID, name, err)
+	}
 }
 
 // waitForLoaded waits until a server is up and its mod has answered, which is the point at
@@ -237,7 +334,7 @@ func waitForLoaded(node nodes.Node, limit time.Duration) bool {
 
 // writeConvertedArchive writes the six stripped saves and the facts about them, named after
 // the save they came from.
-func writeConvertedArchive(name string, stripped map[string][]byte) (string, error) {
+func writeConvertedArchive(name string, stripped map[string][]byte, measurements map[string]map[string]any) (string, error) {
 	path := filepath.Join(fleetSavesDir(), name+"_converted.zip")
 
 	file, err := os.Create(path)
@@ -282,6 +379,35 @@ func writeConvertedArchive(name string, stripped map[string][]byte) (string, err
 		return "", err
 	}
 	if _, err := entry.Write(encoded); err != nil {
+		archive.Close()
+		return "", err
+	}
+
+	// What the fleet will cost to run, per planet and in total. The archive already holds the
+	// worlds, so the facts about loading them belong beside them: this is what the page shows
+	// when somebody picks a save to load.
+	total := 0.0
+	for _, measured := range measurements {
+		if rss, ok := measured["rss_mib"].(float64); ok {
+			total += rss
+		}
+	}
+	metadata := map[string]any{
+		"created_at":             time.Now().UTC(),
+		"planets":                measurements,
+		"total_expected_ram_mib": total,
+	}
+	encodedMetadata, err := json.MarshalIndent(metadata, "", "  ")
+	if err != nil {
+		archive.Close()
+		return "", err
+	}
+	entry, err = archive.Create("metadata.json")
+	if err != nil {
+		archive.Close()
+		return "", err
+	}
+	if _, err := entry.Write(encodedMetadata); err != nil {
 		archive.Close()
 		return "", err
 	}
@@ -375,4 +501,19 @@ func retryPost(node nodes.Node, path string, payload any) error {
 	}
 
 	return err
+}
+
+// firstReachableExcept is the node a base build runs on: any server that is there and is not
+// the one being skipped. Space is skipped because its save is the base's product, not its
+// source.
+func firstReachableExcept(list []nodes.Node, skip string) (nodes.Node, bool) {
+	for _, node := range list {
+		if node.ID == skip {
+			continue
+		}
+		if isReachable(node.ID) {
+			return node, true
+		}
+	}
+	return nodes.Node{}, false
 }

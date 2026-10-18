@@ -269,6 +269,17 @@ const Saves = ({serverStatus, board}) => {
                                         ` · mods: ${detail.facts.mods.map(mod => `${mod.name} ${mod.version}`).join(", ")}`}
                                 </p>
 
+                                {detail.metadata && detail.metadata.total_expected_ram_mib > 0 &&
+                                    <p className="mb-4 text-gray-light">
+                                        expected when loaded: <span className="text-dirty-white">
+                                            {Math.round(detail.metadata.total_expected_ram_mib)} MiB
+                                        </span> across the fleet
+                                        {detail.metadata.planets && Object.keys(detail.metadata.planets).sort().map(id => {
+                                            const planet = detail.metadata.planets[id];
+                                            return ` · ${id}: ${Math.round(planet.rss_mib || 0)} MiB${planet.ups ? `, ${Math.round(planet.ups)} UPS` : ""}`;
+                                        })}
+                                    </p>}
+
                                 <table className="w-full text-left">
                                     <thead>
                                     <tr className="text-gray-light">

@@ -29,6 +29,9 @@ type FleetSave struct {
 	Size      int64     `json:"size"`
 	CreatedAt time.Time `json:"created_at"`
 	Servers   []string  `json:"servers,omitempty"`
+	// What the whole fleet is expected to hold when this save is loaded, in MiB. Zero when
+	// the archive predates the measurement, which is the truth rather than a guess.
+	TotalExpectedRAMMiB float64 `json:"total_expected_ram_mib,omitempty"`
 }
 
 // fleetFacts travels inside the archive. A save is not only six zip files: the manager's
@@ -40,6 +43,49 @@ type fleetFacts struct {
 	Bodies    map[string]string `json:"bodies"`
 	Mods      []FleetMod        `json:"mods"`
 	Versions  map[string]string `json:"versions"`
+}
+
+// fleetMetadata travels inside a converted archive: what each planet's save costs to load
+// and how fast it runs. Written at conversion time, read when somebody picks a save.
+type fleetMetadata struct {
+	CreatedAt           time.Time                 `json:"created_at"`
+	Planets             map[string]map[string]any `json:"planets"`
+	TotalExpectedRAMMiB float64                   `json:"total_expected_ram_mib"`
+}
+
+// readFleetMetadata pulls metadata.json out of an opened archive, or nil when it is not a
+// converted save.
+func readFleetMetadata(files []*zip.File) *fleetMetadata {
+	for _, file := range files {
+		if file.Name != "metadata.json" {
+			continue
+		}
+		reader, err := file.Open()
+		if err != nil {
+			return nil
+		}
+		defer reader.Close()
+
+		var metadata fleetMetadata
+		if err := json.NewDecoder(reader).Decode(&metadata); err != nil {
+			return nil
+		}
+		return &metadata
+	}
+	return nil
+}
+
+func fleetSaveTotalRAM(path string) float64 {
+	archive, err := zip.OpenReader(path)
+	if err != nil {
+		return 0
+	}
+	defer archive.Close()
+
+	if metadata := readFleetMetadata(archive.File); metadata != nil {
+		return metadata.TotalExpectedRAMMiB
+	}
+	return 0
 }
 
 func fleetSavesDir() string {
@@ -263,9 +309,10 @@ func FleetSavesHandler(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		out = append(out, FleetSave{
-			Name:      strings.TrimSuffix(entry.Name(), ".zip"),
-			Size:      info.Size(),
-			CreatedAt: info.ModTime().UTC(),
+			Name:                strings.TrimSuffix(entry.Name(), ".zip"),
+			Size:                info.Size(),
+			CreatedAt:           info.ModTime().UTC(),
+			TotalExpectedRAMMiB: fleetSaveTotalRAM(filepath.Join(fleetSavesDir(), entry.Name())),
 		})
 	}
 
@@ -728,10 +775,11 @@ func FleetSaveDetailHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	out := struct {
-		Name    string      `json:"name"`
-		Size    int64       `json:"size"`
-		Entries []entry     `json:"entries"`
-		Facts   *fleetFacts `json:"facts,omitempty"`
+		Name     string         `json:"name"`
+		Size     int64          `json:"size"`
+		Entries  []entry        `json:"entries"`
+		Facts    *fleetFacts    `json:"facts,omitempty"`
+		Metadata *fleetMetadata `json:"metadata,omitempty"`
 	}{Name: name, Entries: []entry{}}
 
 	if info, err := os.Stat(path); err == nil {
@@ -739,7 +787,7 @@ func FleetSaveDetailHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	for _, file := range archive.File {
-		if file.Name == "fleet.json" {
+		if file.Name == "fleet.json" || file.Name == "metadata.json" {
 			continue
 		}
 		out.Entries = append(out.Entries, entry{
@@ -751,6 +799,7 @@ func FleetSaveDetailHandler(w http.ResponseWriter, r *http.Request) {
 
 	sort.Slice(out.Entries, func(i, j int) bool { return out.Entries[i].Server < out.Entries[j].Server })
 	out.Facts = readFleetFacts(archive.File)
+	out.Metadata = readFleetMetadata(archive.File)
 
 	WriteResponse(w, out)
 }

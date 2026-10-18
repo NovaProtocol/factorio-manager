@@ -3,6 +3,9 @@ package main
 import (
 	"encoding/json"
 	"log"
+	"os"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -37,6 +40,13 @@ type Telemetry struct {
 	Tick      uint64   `json:"tick"`
 	Players   []Player `json:"players"`
 	UPSTarget float64  `json:"ups_target,omitempty"`
+	// What the game is actually getting, measured between two housekeeping passes.
+	// UPSTarget is what it is set to reach; this is what it reaches.
+	UPS float64 `json:"ups,omitempty"`
+	// The Factorio process's memory, from /proc. The manager shows this per save so a
+	// fleet can be sized before it is started.
+	RSSMiB  float64 `json:"rss_mib,omitempty"`
+	PeakMiB float64 `json:"peak_mib,omitempty"`
 	// How many other servers this game's mod has been told about. A world that was just
 	// created knows none of them, and this is how the manager sees that rather than having
 	// to catch a restart between two polls.
@@ -76,6 +86,60 @@ func (s *stateStore) snapshot() State {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.state
+}
+
+// sampleTelemetry fills in what the mod cannot report: what the process is costing, and how
+// many ticks it is actually getting. UPS is measured between two housekeeping passes, so the
+// first pass after a load reports nothing rather than a made-up number.
+func (n *Node) sampleTelemetry(telemetry *Telemetry) {
+	telemetry.RSSMiB, telemetry.PeakMiB = n.gameMemory()
+
+	if !n.lastTelemetryAt.IsZero() && telemetry.Tick >= n.lastTelemetryTick {
+		if seconds := time.Since(n.lastTelemetryAt).Seconds(); seconds > 0 {
+			telemetry.UPS = float64(telemetry.Tick-n.lastTelemetryTick) / seconds
+		}
+	}
+	n.lastTelemetryTick = telemetry.Tick
+	n.lastTelemetryAt = time.Now()
+}
+
+// gameMemory reads the Factorio process's resident and peak memory from /proc, in MiB. The
+// OS is the only place that knows it: the game reports ticks, not bytes.
+func (n *Node) gameMemory() (rss, peak float64) {
+	n.mu.Lock()
+	cmd := n.cmd
+	n.mu.Unlock()
+
+	if cmd == nil || cmd.Process == nil {
+		return 0, 0
+	}
+
+	raw, err := os.ReadFile("/proc/" + strconv.Itoa(cmd.Process.Pid) + "/status")
+	if err != nil {
+		return 0, 0
+	}
+
+	for _, line := range strings.Split(string(raw), "\n") {
+		switch {
+		case strings.HasPrefix(line, "VmRSS:"):
+			rss = kilobytes(line)
+		case strings.HasPrefix(line, "VmHWM:"):
+			peak = kilobytes(line)
+		}
+	}
+	return rss, peak
+}
+
+func kilobytes(line string) float64 {
+	fields := strings.Fields(line)
+	if len(fields) < 2 {
+		return 0
+	}
+	value, err := strconv.ParseFloat(fields[1], 64)
+	if err != nil {
+		return 0
+	}
+	return value / 1024
 }
 
 // housekeep is the loop's own work: one refresh of everything the game can tell
@@ -122,6 +186,7 @@ func (n *Node) housekeep() {
 		state.LastError = err.Error()
 		log.Printf("[%s] housekeeping could not read telemetry: %v", n.instance, err)
 	} else {
+		n.sampleTelemetry(&telemetry)
 		state.Telemetry = &telemetry
 	}
 

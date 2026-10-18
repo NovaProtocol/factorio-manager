@@ -67,9 +67,44 @@ const (
 	// rather than floating: every server has to run the same build of the mod that
 	// routes between them, or routing behaves differently depending on which planet a
 	// player is standing on.
-	connectorVersion = "0.24.1"
-	connectorRelease = "https://github.com/NovaProtocol/server-connector-mod/releases/download/v0.24.1/server-connector-mod_0.24.1.zip"
+	connectorVersion = "0.25.0"
+	connectorRelease = "https://github.com/NovaProtocol/server-connector-mod/releases/download/v0.25.0/server-connector-mod_0.25.0.zip"
 )
+
+const converterMod = "server-connector-converter"
+
+const converterVersion = "0.1.0"
+
+// converterZip is where the image keeps the private converter. It is baked in because the
+// mod is not published anywhere: the manager is the only thing that installs it.
+func converterZip() string {
+	return "/opt/fsm/assets/" + converterMod + "_" + converterVersion + ".zip"
+}
+
+// conversionModSet is the fleet's enabled set plus the converter, which is what a node has to
+// be running before it can be asked to convert. The converter is never part of the fleet's
+// real set: it exists for the length of a conversion and is removed afterwards.
+func conversionModSet() ModSet {
+	set := loadModSet()
+	out := ModSet{}
+
+	for _, mod := range set.Mods {
+		if mod.Enabled {
+			out.Mods = append(out.Mods, mod)
+		}
+	}
+
+	for _, mod := range out.Mods {
+		if mod.Name == converterMod {
+			return out
+		}
+	}
+
+	out.Mods = append(out.Mods, FleetMod{
+		Name: converterMod, Version: converterVersion, Enabled: true,
+	})
+	return out
+}
 
 // ensureModSet writes the default set the first time the manager runs.
 //
