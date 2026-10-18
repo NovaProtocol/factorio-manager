@@ -20,9 +20,12 @@ const Controls = ({board, isAdmin}) => {
     const [target, setTarget] = useState("latest");
     const [archives, setArchives] = useState([]);
 
-    // When the world was last saved. The manager owns saving, so this is the manager's answer and
-    // not the game's; the clock below counts from it.
+    // When the world was last saved, and the clock the interface counts from it. It is the manager's
+    // clock and not the browser's: nothing at all while the world is down, and from the start of
+    // this session otherwise, so a world opened today reads 0 rather than the night since its last
+    // save.
     const [saveState, setSaveState] = useState(null);
+    const [readAt, setReadAt] = useState(Date.now());
     const [now, setNow] = useState(Date.now());
 
     const running = (board || []).filter(server => server.running).length;
@@ -32,7 +35,12 @@ const Controls = ({board, isAdmin}) => {
     }, []);
 
     useEffect(() => {
-        const poll = () => fleet.saveStatus().then(setSaveState).catch(() => setSaveState(null));
+        const poll = () => fleet.saveStatus()
+            .then(state => {
+                setSaveState(state);
+                setReadAt(Date.now());
+            })
+            .catch(() => setSaveState(null));
         poll();
         const timer = setInterval(poll, 10000);
         return () => clearInterval(timer);
@@ -44,16 +52,11 @@ const Controls = ({board, isAdmin}) => {
     }, []);
 
     const sinceLastSave = () => {
-        if (!saveState || !saveState.last_saved_at) {
-            return "--:--:--";
-        }
+        // The manager's own number, plus however long ago it was read: the world being down is
+        // nothing to count, and the manager says so by answering zero.
+        const base = (saveState && saveState.seconds_since_save) || 0;
+        const seconds = Math.max(0, Math.floor(base + (now - readAt) / 1000));
 
-        const savedAt = new Date(saveState.last_saved_at).getTime();
-        if (!savedAt) {
-            return "--:--:--";
-        }
-
-        const seconds = Math.max(0, Math.floor((now - savedAt) / 1000));
         const pad = value => String(value).padStart(2, "0");
         return `${pad(Math.floor(seconds / 3600))}:${pad(Math.floor(seconds / 60) % 60)}:${pad(seconds % 60)}`;
     };

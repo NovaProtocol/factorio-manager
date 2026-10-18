@@ -172,6 +172,10 @@ func FleetStartHandler(w http.ResponseWriter, r *http.Request) {
 	fleetOperation()
 	results := fleetAction("/start", map[string]string{}, nodes.LifecycleTimeout, false)
 
+	// The world is open again: what is on disk is what is in play, so the interface's clock starts
+	// from here rather than from whenever the last save before the shutdown happened.
+	noteSessionStart()
+
 	go func() {
 		waitForRunning(registry.List()[0], 5)
 		pushTopology()
@@ -500,6 +504,8 @@ func LoadFleetSaveHandler(w http.ResponseWriter, r *http.Request) {
 		// was written at the same moment, so loading it is one world going back, not six
 		// separate choices. Loading the latest save on each server instead is what the start
 		// control does, with no archive involved.
+		noteSessionStart()
+
 		for _, id := range restored {
 			node, known := registry.Get(id)
 			if !known {
@@ -604,7 +610,16 @@ func FleetSettingsHandler(w http.ResponseWriter, r *http.Request) {
 			}
 			return
 		}
-		fail(w, http.StatusBadGateway, "no server is running to read the settings from")
+
+		// The fleet's own copy, because there is nobody running to ask. Failing here is what made the
+		// settings page flash "Service not available" every time the world was down, which is a
+		// normal state rather than an error.
+		w.Header().Set("Content-Type", "application/json;charset=UTF-8")
+		if len(canonical.Server) > 0 {
+			WriteResponse(w, json.RawMessage(canonical.Server))
+			return
+		}
+		WriteResponse(w, map[string]any{})
 
 	case http.MethodPut:
 		raw, err := io.ReadAll(io.LimitReader(r.Body, 4<<20))

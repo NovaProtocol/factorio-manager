@@ -30,11 +30,14 @@ import (
 
 const saveScheduleFile = "save-schedule.json"
 
-// saveSchedule is what the fleet knows about saving: how often, and when it last did.
+// saveSchedule is what the fleet knows about saving: how often, and when it last did. SessionStartedAt
+// is when this world was last started or loaded, which is what the interface's clock counts from --
+// a world that was just opened has not been unsaved for a day.
 type saveSchedule struct {
-	IntervalMinutes int       `json:"interval_minutes"`
-	LastSavedAt     time.Time `json:"last_saved_at"`
-	LastArchive     string    `json:"last_archive,omitempty"`
+	IntervalMinutes  int       `json:"interval_minutes"`
+	LastSavedAt      time.Time `json:"last_saved_at"`
+	LastArchive      string    `json:"last_archive,omitempty"`
+	SessionStartedAt time.Time `json:"session_started_at,omitempty"`
 }
 
 // One save at a time. A manual save landing on top of the scheduled one would have two archives
@@ -67,7 +70,7 @@ func storeSaveSchedule(schedule saveSchedule) error {
 }
 
 // FleetSaveStatusHandler answers when the world was last saved, how often it is saved, and whether
-// a save is running right now. The interface's clock is this: it counts from LastSavedAt.
+// a save is running right now. The interface's clock is this: it counts the seconds it is given.
 func FleetSaveStatusHandler(w http.ResponseWriter, r *http.Request) {
 	schedule := loadSaveSchedule()
 
@@ -75,12 +78,54 @@ func FleetSaveStatusHandler(w http.ResponseWriter, r *http.Request) {
 	running := saveRunning
 	saveMu.Unlock()
 
+	started := false
+	for _, node := range registry.List() {
+		if isRunning(node.ID) {
+			started = true
+			break
+		}
+	}
+
 	WriteResponse(w, map[string]any{
-		"interval_minutes": schedule.IntervalMinutes,
-		"last_saved_at":    schedule.LastSavedAt,
-		"last_archive":     schedule.LastArchive,
-		"running":          running,
+		"interval_minutes":   schedule.IntervalMinutes,
+		"last_saved_at":      schedule.LastSavedAt,
+		"last_archive":       schedule.LastArchive,
+		"session_started_at": schedule.SessionStartedAt,
+		"seconds_since_save": secondsSinceSave(schedule, started),
+		"running":            running,
 	})
+}
+
+// noteSessionStart is the world being opened: a start or a load puts the state that is on disk in
+// play, so as far as the interface is concerned the world has just been saved. Without this the
+// clock counted wall-clock time across a night with nothing running.
+func noteSessionStart() {
+	schedule := loadSaveSchedule()
+	schedule.SessionStartedAt = time.Now()
+	if err := storeSaveSchedule(schedule); err != nil {
+		log.Printf("save schedule: could not note the start of the session: %v", err)
+	}
+}
+
+// secondsSinceSave is how long the world has been unsaved *this session*: nothing at all while it
+// is not running, and otherwise from whichever came last, the start of the session or the last save.
+func secondsSinceSave(schedule saveSchedule, started bool) int {
+	if !started {
+		return 0
+	}
+
+	from := schedule.LastSavedAt
+	if schedule.SessionStartedAt.After(from) {
+		from = schedule.SessionStartedAt
+	}
+	if from.IsZero() {
+		return 0
+	}
+
+	if seconds := int(time.Since(from).Seconds()); seconds > 0 {
+		return seconds
+	}
+	return 0
 }
 
 // FleetSaveScheduleHandler sets how often the manager saves the world on its own. Zero is off, and
