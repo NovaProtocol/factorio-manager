@@ -1,6 +1,6 @@
 {
   "name": "server-connector-converter",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "title": "Server Connector Converter (private)",
   "author": "NovaProtocol",
   "description": "Private conversion engine for the fleet. Empties or deletes every surface a server does not keep. Installed by the manager only for a conversion, then removed.",

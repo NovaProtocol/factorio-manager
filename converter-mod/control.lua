@@ -20,7 +20,7 @@
 -- destroy up front, so its progress is a real percentage rather than a guess.
 
 local MOD = "server-connector-converter"
-local VERSION = "0.1.0"
+local VERSION = "0.1.1"
 
 local ENTITIES_PER_TICK = 400
 local CHUNKS_PER_TICK = 512
@@ -425,8 +425,19 @@ script.on_configuration_changed(function()
     say("ready to convert (v%s)", VERSION)
 end)
 
+-- A failed step is a log line, not a stopped server.
+--
+-- An error raised from a handler is non-recoverable in Factorio, and a conversion that
+-- quits the game halfway through leaves the fleet with a half-cut world. The job is left
+-- exactly as it was, so the next tick tries again; the log is throttled so a step that
+-- fails every tick does not fill the disk.
+local last_fault = 0
 script.on_event(defines.events.on_tick, function()
-    advance()
+    local ok, err = pcall(advance)
+    if not ok and game.tick - last_fault >= REPORT_EVERY then
+        last_fault = game.tick
+        say("advance failed: %s", tostring(err))
+    end
 end)
 
 local calls = {
@@ -457,6 +468,15 @@ commands.add_command(
     MOD .. "-call",
     "Private: the conversion engine. Not for players.",
     function(event)
+        -- A player can type any command name. This one deletes surfaces.
+        if event.player_index then
+            local caller = game.get_player(event.player_index)
+            if caller then
+                caller.print("This command is not available to players.")
+            end
+            return
+        end
+
         local out = {ok = false}
 
         local decoded, payload = pcall(function()
