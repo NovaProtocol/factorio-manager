@@ -40,6 +40,10 @@ type Telemetry struct {
 	Tick      uint64   `json:"tick"`
 	Players   []Player `json:"players"`
 	UPSTarget float64  `json:"ups_target,omitempty"`
+	// The players whose body this world holds -- its save has their character -- whether or not
+	// they are connected. Passed through to the manager, which takes a body's home from it.
+	Bodies []string `json:"bodies,omitempty"`
+
 	// The simulation speed the mod reports: the game's own game.speed. The manager holds it
 	// for the fleet and puts it back when a server comes up at 1x.
 	Speed float64 `json:"speed,omitempty"`
