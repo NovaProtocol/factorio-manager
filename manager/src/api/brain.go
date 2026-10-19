@@ -198,23 +198,43 @@ func noteBodies(serverID string, telemetry *nodes.Telemetry) {
 		return
 	}
 
+	// A body this world holds is a body, whoever is connected: the save says so, and it outranks
+	// every claim.
+	for _, name := range telemetry.Bodies {
+		if name != "" {
+			claimBody(name, serverID, true)
+		}
+	}
+
+	// And a player standing here with a character is one too, but only a claim: a player no save
+	// has ever held has no body to find, and their first join is where it is.
 	for _, player := range telemetry.Players {
-		// A body's home is the world holding that body, not a world where somebody is not in
-		// remote view: with a spectator default every join looked like one, which is how the
-		// owner ended up with a body on every server he visited.
-		if !player.HasBody || player.Name == "" {
-			continue
+		if player.HasBody && player.Name != "" {
+			claimBody(player.Name, serverID, false)
 		}
+	}
+}
 
-		bodyMu.Lock()
-		previous, known := body[player.Name]
-		body[player.Name] = serverID
+// claimBody records where a player's body is.
+//
+// Definitive means a save holds the character, and that wins: it is the answer to "where is this
+// player's body", so a claim from a planet they merely joined cannot move it. The claim only
+// fills in a body nobody has spoken for, which is how a genuinely new player gets one.
+func claimBody(player, serverID string, definitive bool) {
+	bodyMu.Lock()
+	previous, known := body[player]
+	if definitive || !known {
+		body[player] = serverID
+	} else {
 		bodyMu.Unlock()
+		return
+	}
+	bodyMu.Unlock()
 
-		if !known || previous != serverID {
-			log.Printf("body: %s is on %s", player.Name, serverID)
-			pushBody(player.Name)
-		}
+	changed := !known || previous != serverID
+	if changed {
+		log.Printf("body: %s is on %s", player, serverID)
+		pushBody(player)
 	}
 }
 
