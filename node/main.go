@@ -58,7 +58,7 @@ func envInt(key string, fallback int) int {
 }
 
 func loadConfig() Config {
-	return Config{
+	cfg := Config{
 		Instance:    env("INSTANCE", "unconfigured"),
 		ServerName:  env("SERVER_NAME", "Factorio Server"),
 		GamePort:    envInt("GAME_PORT", 34197),
@@ -74,6 +74,14 @@ func loadConfig() Config {
 		LogRingSize: envInt("LOG_RING_LINES", 2000),
 		Autostart:   env("AUTOSTART", "true") == "true",
 	}
+
+	// A poll of zero would spin the loop and a negative one would stop it; neither is a
+	// configuration anyone means, so the default wins.
+	if cfg.PollEvery <= 0 {
+		cfg.PollEvery = 3 * time.Second
+	}
+
+	return cfg
 }
 
 // setInstanceOnMod tells the mod which server it is. Must be called from the loop.
@@ -162,7 +170,14 @@ func main() {
 		})
 	}
 
-	if err := http.ListenAndServe(cfg.APIAddr, recoverMiddleware(mux)); err != nil {
+	server := &http.Server{
+		Addr:              cfg.APIAddr,
+		Handler:           recoverMiddleware(mux),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+
+	// No write timeout: the log stream and the save downloads are long-lived by design.
+	if err := server.ListenAndServe(); err != nil {
 		log.Fatal(err)
 	}
 }

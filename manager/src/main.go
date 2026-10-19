@@ -4,6 +4,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"time"
 
 	"github.com/OpenFactorioServerManager/factorio-server-manager/api"
 	"github.com/OpenFactorioServerManager/factorio-server-manager/bootstrap"
@@ -36,6 +37,14 @@ func main() {
 	// other five servers.
 	api.StartSaveSchedule()
 
+	server := &http.Server{
+		Addr:    config.ServerIP + ":" + config.ServerPort,
+		Handler: router,
+		// A client that never finishes its headers is dropped instead of holding the
+		// connection. No write timeout: the websocket and the log streams are long-lived.
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+
 	log.Printf("Starting server on: %s:%s", config.ServerIP, config.ServerPort)
-	log.Fatal(http.ListenAndServe(config.ServerIP+":"+config.ServerPort, router))
+	log.Fatal(server.ListenAndServe())
 }
