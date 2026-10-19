@@ -392,7 +392,7 @@ func StartServer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	go enforceStoredSpeed(node.ID)
+	safeGo("a stored speed", func() { enforceStoredSpeed(node.ID) })
 
 	resp = fmt.Sprintf("Factorio server with save: %s started on %s", save, node.Name)
 	log.Println(resp)

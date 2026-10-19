@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"log"
+	"runtime/debug"
 	"time"
 )
 
@@ -76,7 +77,7 @@ func (n *Node) loop() {
 		// after a write from answering with the value that was being replaced.
 		case <-n.wake:
 			if n.idle(len(n.jobs)) {
-				n.housekeep()
+				safeDo("housekeeping", n.housekeep)
 			}
 			timer.Reset(n.interval)
 
@@ -86,7 +87,7 @@ func (n *Node) loop() {
 			// than likely: with work waiting, the loop goes straight back to it and
 			// the timer fires again on the next pass.
 			if n.idle(len(n.jobs)) {
-				n.housekeep()
+				safeDo("housekeeping", n.housekeep)
 			} else {
 				log.Printf("[%s] %d job(s) waiting, skipping housekeeping", n.instance, len(n.jobs))
 			}
@@ -104,9 +105,25 @@ func (n *Node) idle(queued int) bool {
 	return time.Since(n.lastHousekeep) >= n.interval
 }
 
+// runContained runs one job with its panic turned into an error.
+//
+// Every call into the game -- a start, a stop, a mod install, an RCON command -- goes
+// through the loop. A panic in one of them would otherwise end the goroutine that owns the
+// game, and the node would sit there with a process it can no longer drive.
+func runContained(run func() (any, error)) (value any, err error) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			err = fmt.Errorf("panic: %v", recovered)
+			log.Printf("job panicked: %v\n%s", recovered, debug.Stack())
+		}
+	}()
+
+	return run()
+}
+
 func (n *Node) runJob(queued job) {
 	started := time.Now()
-	value, err := queued.run()
+	value, err := runContained(queued.run)
 
 	if err != nil {
 		log.Printf("[%s] job %s failed after %s: %v", n.instance, queued.name, time.Since(started).Round(time.Millisecond), err)

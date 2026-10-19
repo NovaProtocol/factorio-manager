@@ -73,7 +73,7 @@ const (
 
 const converterMod = "server-connector-converter"
 
-const converterVersion = "0.1.0"
+const converterVersion = "0.1.1"
 
 // converterZip is where the image keeps the private converter. It is baked in because the
 // mod is not published anywhere: the manager is the only thing that installs it.
@@ -513,7 +513,7 @@ func ModToggleHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	go pushFleetMods()
+	safeGo("a mod push", pushFleetMods)
 	resp = fmt.Sprintf("Toggled mod: %s", request.Name)
 }
 
@@ -651,7 +651,7 @@ func ModUpdateHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	go pushFleetMods()
+	safeGo("a mod push", pushFleetMods)
 	resp = fmt.Sprintf("Updated mod %s to %s", name, version)
 }
 
@@ -754,7 +754,7 @@ func ModUploadHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	go pushFleetMods()
+	safeGo("a mod push", pushFleetMods)
 	resp = fmt.Sprintf("Uploaded: %s", strings.Join(added, ", "))
 }
 

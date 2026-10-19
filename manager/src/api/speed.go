@@ -237,6 +237,7 @@ func enforceStoredSpeed(id string) {
 // enforceStoredSpeeds is the same for every server, each on its own.
 func enforceStoredSpeeds() {
 	for _, node := range registry.List() {
-		go enforceStoredSpeed(node.ID)
+		node := node
+		safeGo("a stored speed", func() { enforceStoredSpeed(node.ID) })
 	}
 }

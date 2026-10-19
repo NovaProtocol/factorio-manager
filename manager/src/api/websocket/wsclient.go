@@ -85,8 +85,10 @@ func (client *wsClient) readPump() {
 					room := client.hub.GetRoom(message.Controls.Value)
 					room.unregister <- client
 				default:
-					for _, handler := range client.hub.controlHandlers {
-						go handler(message.Controls)
+					for _, controlHandler := range client.hub.controlHandlers {
+						controlHandler := controlHandler
+						controls := message.Controls
+						safeGo("a websocket control", func() { controlHandler(controls) })
 					}
 				}
 			} else {
@@ -166,6 +168,6 @@ func ServeWs(w http.ResponseWriter, r *http.Request) {
 	client.hub.register <- client
 
 	// start the pipes for the new client in goroutines
-	go client.writePump()
-	go client.readPump()
+	safeGo("a websocket writer", client.writePump)
+	safeGo("a websocket reader", client.readPump)
 }

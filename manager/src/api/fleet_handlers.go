@@ -75,8 +75,8 @@ func NodeStartHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	go pushTopology()
-	go enforceStoredSpeed(node.ID)
+	safeGo("a topology push", pushTopology)
+	safeGo("a stored speed", func() { enforceStoredSpeed(node.ID) })
 	WriteResponse(w, fmt.Sprintf("%s started", node.Name))
 }
 
@@ -106,14 +106,14 @@ func NodeRestartHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// A restart is a boot like any other: the speed it is kept at has to go back on.
-	go enforceStoredSpeed(node.ID)
+	safeGo("a stored speed", func() { enforceStoredSpeed(node.ID) })
 
 	// A server that just came back has no idea who the others are until it is told.
-	go func() {
+	safeGo("a restart follow-up", func() {
 		waitForRunning(node, 3)
 		pushTopology()
 		pushBodiesTo(node)
-	}()
+	})
 
 	WriteResponse(w, fmt.Sprintf("%s restarted", node.Name))
 }
@@ -224,7 +224,7 @@ func SetBodyHandler(w http.ResponseWriter, r *http.Request) {
 	body[name] = request.Server
 	bodyMu.Unlock()
 
-	go pushBody(name)
+	safeGo("a body push", func() { pushBody(name) })
 
 	WriteResponse(w, map[string]string{"player": name, "body": request.Server})
 }

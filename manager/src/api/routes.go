@@ -19,14 +19,17 @@ type Routes []Route
 
 func NewRouter() *mux.Router {
 	mainRouter := mux.NewRouter().StrictSlash(true)
+	mainRouter.Use(RecoverMiddleware)
 
 	// create subrouter for authenticated calls
 	subRouter := mainRouter.NewRoute().Subrouter()
+	subRouter.Use(RecoverMiddleware)
 	subRouter.Use(AuthMiddleware)
 
 	// API subrouter
 	// Serves all JSON REST handlers prefixed with /api
 	apiRouter := mainRouter.PathPrefix("/api").Subrouter()
+	apiRouter.Use(RecoverMiddleware)
 	apiRouter.Use(AuthMiddleware)
 
 	// A conversion owns the fleet while it runs: see ConversionLockMiddleware.
@@ -37,12 +40,14 @@ func NewRouter() *mux.Router {
 	// shows them is the page the switcher chose. The manager resolves the id to a
 	// node and never to a local directory.
 	nodeRouter := apiRouter.PathPrefix("/n/{node}").Subrouter()
+	nodeRouter.Use(RecoverMiddleware)
 	nodeRouter.Use(NodeMiddleware)
 
 	// A server's files are only its own while it is stopped: a mod toggled, a save
 	// replaced or a setting written while the game is up is overwritten by the game
 	// rather than applied.
 	nodeOffRouter := nodeRouter.NewRoute().Subrouter()
+	nodeOffRouter.Use(RecoverMiddleware)
 	nodeOffRouter.Use(ServerOffMiddleware)
 
 	for _, route := range nodeRoutes {

@@ -307,8 +307,8 @@ func (n *Node) start(version, save string) error {
 		return err
 	}
 
-	go n.tee(stdout)
-	go n.tee(stderr)
+	safeGo("the game's stdout reader", func() { n.tee(stdout) })
+	safeGo("the game's stderr reader", func() { n.tee(stderr) })
 
 	n.mu.Lock()
 	n.cmd = cmd
@@ -323,7 +323,7 @@ func (n *Node) start(version, save string) error {
 
 	// Reaped in the background so a crashed server is noticed rather than silently
 	// leaving the node believing it is Running.
-	go func() {
+	safeGo("the process reaper", func() {
 		err := cmd.Wait()
 
 		n.mu.Lock()
@@ -335,7 +335,7 @@ func (n *Node) start(version, save string) error {
 
 		n.game.close()
 		log.Printf("[%s] exited: %v", n.instance, err)
-	}()
+	})
 
 	return nil
 }
