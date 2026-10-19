@@ -9,6 +9,9 @@ does not keep:
 - **Deletable surfaces** (planets the conversion created, and mod surfaces such as
   `bpsb-lab-*`) are deleted. A planet is created again immediately, so the fleet still has
   every planet to look at; a surface with no planet behind it is only deleted.
+- **A failed step is a log line.** The tick handler is wrapped, so an error mid-conversion
+  leaves the job where it was and the next tick tries again instead of quitting the game
+  with a half-cut world. The `-call` command refuses players: it deletes surfaces.
 - **Non-deletable surfaces** (the native one, nauvis) have their entities destroyed 400 per
   tick, then every chunk deleted 512 per tick. Slow, bounded, and watchable.
 
@@ -21,7 +24,7 @@ marked as cheated.
 At load, and again from `on_init` / `on_configuration_changed`:
 
 ```
-[server-connector-converter] ready to convert (v0.1.0)
+[server-connector-converter] ready to convert (v0.1.1)
 ```
 
 The manager waits for that line before calling the engine.
@@ -51,7 +54,7 @@ Platforms are never touched. The entity total is counted once at the start with
 ## Building
 
 ```
-python3 scripts/build.py     # -> server-connector-converter_0.1.0.zip
+python3 scripts/build.py     # -> server-connector-converter_0.1.1.zip
 ```
 
 The manager needs that zip. It is not uploaded anywhere.
