@@ -3,6 +3,7 @@ package api
 import (
 	"archive/tar"
 	"compress/gzip"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log"
@@ -38,6 +39,10 @@ var (
 	topologyMu   sync.Mutex
 	topologySeen = map[string]string{}
 	wasUp        = map[string]bool{}
+
+	// Which servers are known to have refused the last push because somebody was connected.
+	// The refusal is repeated on every poll until it clears, and saying it once is enough.
+	topologyBusy = map[string]bool{}
 )
 
 // ServerState is one row of the board: what the manager knows about a node, which
@@ -322,6 +327,23 @@ func reportedDestinations(id string) (int, bool) {
 	return state.Destinations, state.Destinations > 0 || state.Running
 }
 
+// skippedReason is why the mod refused a world change, or "" when it took the push.
+//
+// The node hands back the mod's own answer, JSON inside "output". Since 0.30.0 the mod
+// refuses a topology change while anybody is connected -- an RCON-driven world change is not
+// replicated to a client, and the next crc comparison desyncs it -- and answering the request
+// with 200 does not make it applied. Reading the answer is what stops a busy planet being
+// left on an old destination table with nothing said about it.
+func skippedReason(output string) string {
+	var answer struct {
+		Skipped string `json:"skipped"`
+	}
+	if err := json.Unmarshal([]byte(output), &answer); err != nil {
+		return ""
+	}
+	return answer.Skipped
+}
+
 func pushTopology() {
 	topology := destinationTable()
 	signature := topologySignature(topology)
@@ -351,10 +373,27 @@ func pushTopology() {
 			continue
 		}
 
-		if err := registry.Post(node, "/topology", map[string]any{"servers": topology}, nil, nodes.WriteTimeout); err == nil {
-			topologySeen[node.ID] = signature
-			pushed++
+		var answer struct {
+			Output string `json:"output"`
 		}
+		if err := registry.Post(node, "/topology", map[string]any{"servers": topology}, &answer, nodes.WriteTimeout); err != nil {
+			continue
+		}
+
+		// A refusal is not an application. The signature stays unrecorded, so the next poll
+		// sends it again, and the reason is said once rather than every few seconds until it
+		// clears.
+		if reason := skippedReason(answer.Output); reason != "" {
+			if !topologyBusy[node.ID] {
+				topologyBusy[node.ID] = true
+				log.Printf("topology: %s is not applying it yet (%s), will retry", node.ID, reason)
+			}
+			continue
+		}
+
+		topologyBusy[node.ID] = false
+		topologySeen[node.ID] = signature
+		pushed++
 	}
 
 	if pushed > 0 {
