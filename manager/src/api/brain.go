@@ -84,17 +84,18 @@ func SetRegistry(list *nodes.Registry) {
 // StartPoller runs the fleet's own loop: refresh the board, push what changed, and
 // merge the research. The manager polls; it never makes a game do work on demand.
 func StartPoller() {
-	go func() {
+	safeGo("the fleet poll", func() {
 		// One pass before the first sleep, so the interface has rows the moment it
 		// is opened rather than a table of "not polled yet".
-		runPoll()
+		safeDo("a fleet poll", runPoll)
 
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
 		for range ticker.C {
-			runPoll()
+			// One bad poll is a log line; it must not end the loop that drives the fleet.
+			safeDo("a fleet poll", runPoll)
 		}
-	}()
+	})
 }
 
 func runPoll() {
@@ -169,7 +170,7 @@ func runPoll() {
 		// and it notices on the server after the one that restarted too.
 		if state.Running && state.Speed != nil && !state.Paused {
 			if stored, has := storedSpeedOf(node.ID); has && !sameSpeed(*state.Speed, stored) {
-				go applyStoredSpeed(node.ID, stored)
+				safeGo("a stored speed", func() { applyStoredSpeed(node.ID, stored) })
 			}
 		}
 
@@ -262,7 +263,7 @@ func harvestEvents(node nodes.Node) {
 		// at home or only looking is the manager's call, because only the manager
 		// knows where their body is -- so the manager answers it.
 		if event.Kind == "joined" && event.Player != "" {
-			go pushBody(event.Player)
+			safeGo("a body push", func() { pushBody(event.Player) })
 		}
 
 		// A server that has just started a research is a planet saying which research the

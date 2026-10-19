@@ -127,7 +127,7 @@ func main() {
 	node.loadDesired()
 
 	// The loop must be running before anything is submitted to it.
-	go node.loop()
+	safeGo("the game loop", node.loop)
 
 	mux := http.NewServeMux()
 	registerProcess(mux, node, cfg)
@@ -141,7 +141,7 @@ func main() {
 		cfg.Instance, cfg.APIAddr, cfg.GamePort, cfg.RCONPort, cfg.Version)
 
 	if cfg.Autostart {
-		go func() {
+		safeGo("autostart", func() {
 			// Retried rather than tried once. A node whose first start fails -- a mod set
 			// that has not arrived yet, a build still being fetched -- otherwise sits
 			// stopped for good, and the fleet with it.
@@ -159,10 +159,10 @@ func main() {
 			}
 
 			log.Printf("[%s] gave up starting after 20 attempts", cfg.Instance)
-		}()
+		})
 	}
 
-	if err := http.ListenAndServe(cfg.APIAddr, mux); err != nil {
+	if err := http.ListenAndServe(cfg.APIAddr, recoverMiddleware(mux)); err != nil {
 		log.Fatal(err)
 	}
 }

@@ -99,7 +99,7 @@ func init() {
 		UnregisterControlHandler: make(chan controlHandler),
 	}
 
-	go WebsocketHub.run()
+	safeGo("the websocket hub", WebsocketHub.run)
 }
 
 // remove a client from this hub and all of its rooms
@@ -114,26 +114,32 @@ func (hub *wsHub) removeClient(client *wsClient) {
 // run starts a websocket hub, this has to be done in a subroutine `go hub.run()`
 func (hub *wsHub) run() {
 	for {
-		select {
-		case client := <-hub.register:
-			hub.clients[client] = true
-		case client := <-hub.unregister:
-			if _, ok := hub.clients[client]; ok {
+		// One event per pass, contained: a closed client channel or a bad message must not
+		// end the hub and take every page's live updates with it.
+		safeDo("the websocket hub", hub.step)
+	}
+}
+
+func (hub *wsHub) step() {
+	select {
+	case client := <-hub.register:
+		hub.clients[client] = true
+	case client := <-hub.unregister:
+		if _, ok := hub.clients[client]; ok {
+			hub.removeClient(client)
+		}
+	case message := <-hub.broadcast:
+		for client := range hub.clients {
+			select {
+			case client.send <- message:
+			default:
 				hub.removeClient(client)
 			}
-		case message := <-hub.broadcast:
-			for client := range hub.clients {
-				select {
-				case client.send <- message:
-				default:
-					hub.removeClient(client)
-				}
-			}
-		case function := <-hub.RegisterControlHandler:
-			hub.controlHandlers[reflect.ValueOf(function)] = function
-		case function := <-hub.UnregisterControlHandler:
-			delete(hub.controlHandlers, reflect.ValueOf(function))
 		}
+	case function := <-hub.RegisterControlHandler:
+		hub.controlHandlers[reflect.ValueOf(function)] = function
+	case function := <-hub.UnregisterControlHandler:
+		delete(hub.controlHandlers, reflect.ValueOf(function))
 	}
 }
 
@@ -159,7 +165,7 @@ func (hub *wsHub) GetRoom(name string) *wsRoom {
 			send:       make(chan wsMessage),
 		}
 		hub.rooms[name] = room
-		go room.run()
+		safeGo("a websocket room", room.run)
 		return room
 	}
 }
@@ -167,47 +173,55 @@ func (hub *wsHub) GetRoom(name string) *wsRoom {
 // run starts a websocket room. This has to be run as a subroutine `go room.run()`
 func (room *wsRoom) run() {
 	for {
-		select {
-		case client := <-room.register:
-			room.clients[client] = true
+		// One event per pass, contained: one bad message must not end the room.
+		safeDo("websocket room "+room.name, room.step)
+	}
+}
 
-			// some hardcoded stuff for gamelog room
-			if room.name == "gamelog" {
-				// send cached log to registered client
-				for _, logLine := range LogCache {
-					client.send <- wsMessage{
-						RoomName: "gamelog",
-						Message:  logLine,
-					}
+func (room *wsRoom) step() {
+	select {
+	case client := <-room.register:
+		room.clients[client] = true
+
+		// some hardcoded stuff for gamelog room
+		if room.name == "gamelog" {
+			// send cached log to registered client
+			for _, logLine := range LogCache {
+				client.send <- wsMessage{
+					RoomName: "gamelog",
+					Message:  logLine,
 				}
 			}
-		case client := <-room.unregister:
-			if _, ok := room.clients[client]; ok {
-				delete(room.clients, client)
-				// FIXME when more rooms are used, remove empty rooms.
-				// Since we only have a few rooms at the same time, just keep them.
-				// This is code, that will cause a concurrent call on `wsHub.rooms`.
-				// To fix this, move the deletion into the hub.
-				// Be careful to think about race conditions, if a user registered to the room, before room was really deleted.
-				//if len(room.clients) == 0 {
-				//	//remove this room
-				//	delete(room.hub.rooms, room.name)
-				//	return
-				//}
+		}
+	case client := <-room.unregister:
+		if _, ok := room.clients[client]; ok {
+			delete(room.clients, client)
+			// FIXME when more rooms are used, remove empty rooms.
+			// Since we only have a few rooms at the same time, just keep them.
+			// This is code, that will cause a concurrent call on `wsHub.rooms`.
+			// To fix this, move the deletion into the hub.
+			// Be careful to think about race conditions, if a user registered to the room, before room was really deleted.
+			//if len(room.clients) == 0 {
+			//	//remove this room
+			//	delete(room.hub.rooms, room.name)
+			//	return
+			//}
+		}
+	case message := <-room.send:
+		for client := range room.clients {
+			select {
+			case client.send <- message:
+			default:
+				room.unregister <- client
 			}
-		case message := <-room.send:
-			for client := range room.clients {
-				select {
-				case client.send <- message:
-				default:
-					room.unregister <- client
-				}
-			}
+		}
 
-			// some hardcoded stuff for gamelog room
-			if room.name == "gamelog" {
-				// add the line to the cache
-				LogCache = append(LogCache, message.Message.(string))
+		// some hardcoded stuff for gamelog room
+		if room.name == "gamelog" {
+			// add the line to the cache, if it is a line: a message of another type
+			// must be ignored rather than panic the room.
+			if line, ok := message.Message.(string); ok {
+				LogCache = append(LogCache, line)
 				config := bootstrap.GetConfig()
 
 				// When cache is bigger than max size, delete one line

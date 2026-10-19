@@ -173,7 +173,7 @@ func ModPortalInstallHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	go pushFleetMods()
+	safeGo("a mod push", pushFleetMods)
 	resp = fmt.Sprintf("Installed %s into the fleet's mod set", data.ModName)
 }
 
@@ -409,6 +409,6 @@ func ModPortalInstallMultipleHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	go pushFleetMods()
+	safeGo("a mod push", pushFleetMods)
 	resp = fmt.Sprintf("Installed %d mods into the fleet's mod set", len(wanted))
 }

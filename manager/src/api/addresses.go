@@ -80,12 +80,12 @@ func FleetAddressHandler(w http.ResponseWriter, r *http.Request) {
 
 	// Sent out at once rather than on the next poll: the point of changing it is that the
 	// fleet starts using it, and waiting for a signature to expire is waiting for nothing.
-	go func() {
+	safeGo("a topology push", func() {
 		topologyMu.Lock()
 		topologySeen = map[string]string{}
 		topologyMu.Unlock()
 		pushTopology()
-	}()
+	})
 
 	WriteResponse(w, map[string]any{"id": body.ID, "address": dialAddress(node)})
 }

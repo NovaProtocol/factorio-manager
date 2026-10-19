@@ -351,31 +351,36 @@ func waitForSaves(started time.Time, servers []nodes.Node) {
 // and one that cannot run -- the fleet is stopped, a save is already running -- is skipped rather
 // than queued: the next check will find the world where it is.
 func StartSaveSchedule() {
-	go func() {
+	safeGo("the save schedule", func() {
 		for {
 			time.Sleep(30 * time.Second)
 
-			schedule := loadSaveSchedule()
-			if schedule.IntervalMinutes <= 0 || schedule.LastSavedAt.IsZero() {
-				continue
-			}
-			if time.Since(schedule.LastSavedAt) < time.Duration(schedule.IntervalMinutes)*time.Minute {
-				continue
-			}
-
-			saveMu.Lock()
-			busy := saveRunning
-			saveMu.Unlock()
-			if busy {
-				continue
-			}
-
-			log.Printf("save schedule: %s since the last save, saving the world",
-				time.Since(schedule.LastSavedAt).Round(time.Minute))
-
-			if _, err := saveWorld(""); err != nil {
-				log.Printf("save schedule: %v", err)
-			}
+			// One bad check is a log line; the schedule carries on.
+			safeDo("a scheduled save", checkSaveSchedule)
 		}
-	}()
+	})
+}
+
+func checkSaveSchedule() {
+	schedule := loadSaveSchedule()
+	if schedule.IntervalMinutes <= 0 || schedule.LastSavedAt.IsZero() {
+		return
+	}
+	if time.Since(schedule.LastSavedAt) < time.Duration(schedule.IntervalMinutes)*time.Minute {
+		return
+	}
+
+	saveMu.Lock()
+	busy := saveRunning
+	saveMu.Unlock()
+	if busy {
+		return
+	}
+
+	log.Printf("save schedule: %s since the last save, saving the world",
+		time.Since(schedule.LastSavedAt).Round(time.Minute))
+
+	if _, err := saveWorld(""); err != nil {
+		log.Printf("save schedule: %v", err)
+	}
 }

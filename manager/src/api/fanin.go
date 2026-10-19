@@ -25,10 +25,11 @@ type fleetLog struct {
 
 func StartFanIn() {
 	for _, node := range registry.List() {
-		go followNodeLogs(node)
+		node := node
+		safeGo("fan-in for "+node.ID, func() { followNodeLogs(node) })
 	}
 
-	go broadcastBoard()
+	safeGo("the board broadcast", broadcastBoard)
 }
 
 // followNodeLogs keeps a stream open on one node's game log, reconnecting for as
@@ -38,33 +39,39 @@ func StartFanIn() {
 // console page work again after a node restarts, without anybody reloading.
 func followNodeLogs(node nodes.Node) {
 	for {
-		response, err := registry.Follow(node, "/log/stream")
-		if err != nil {
-			time.Sleep(5 * time.Second)
+		// One attempt per pass: a stream that fails is reconnected, and a panic in one
+		// attempt does not end the goroutine that keeps the console page fed.
+		safeDo("fan-in for "+node.ID, func() { followNodeOnce(node) })
+		time.Sleep(2 * time.Second)
+	}
+}
+
+func followNodeOnce(node nodes.Node) {
+	response, err := registry.Follow(node, "/log/stream")
+	if err != nil {
+		time.Sleep(5 * time.Second)
+		return
+	}
+	defer response.Body.Close()
+
+	scanner := bufio.NewScanner(response.Body)
+	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+
+	for scanner.Scan() {
+		line := scanner.Text()
+		if !strings.HasPrefix(line, "data: ") {
 			continue
 		}
 
-		scanner := bufio.NewScanner(response.Body)
-		scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
-
-		for scanner.Scan() {
-			line := scanner.Text()
-			if !strings.HasPrefix(line, "data: ") {
-				continue
-			}
-
-			encoded, err := json.Marshal(fleetLog{Node: node.ID, Line: strings.TrimPrefix(line, "data: ")})
-			if err != nil {
-				continue
-			}
-
-			websocket.WebsocketHub.GetRoom("gamelog").Send(string(encoded))
+		encoded, err := json.Marshal(fleetLog{Node: node.ID, Line: strings.TrimPrefix(line, "data: ")})
+		if err != nil {
+			continue
 		}
 
-		response.Body.Close()
-		log.Printf("fan-in: %s log stream ended, reconnecting", node.ID)
-		time.Sleep(2 * time.Second)
+		websocket.WebsocketHub.GetRoom("gamelog").Send(string(encoded))
 	}
+
+	log.Printf("fan-in: %s log stream ended, reconnecting", node.ID)
 }
 
 // broadcastBoard keeps the sidebar current.
@@ -77,22 +84,26 @@ func broadcastBoard() {
 	defer ticker.Stop()
 
 	for range ticker.C {
-		boardMu.RLock()
-		out := make([]ServerState, 0, len(registry.List()))
-		for _, node := range registry.List() {
-			state, ok := board[node.ID]
-			if !ok {
-				state = ServerState{Node: node, Error: "not polled yet"}
-			}
-			out = append(out, state)
-		}
-		boardMu.RUnlock()
-
-		encoded, err := json.Marshal(out)
-		if err != nil {
-			continue
-		}
-
-		websocket.WebsocketHub.GetRoom("server_status").Send(string(encoded))
+		safeDo("the board broadcast", broadcastBoardOnce)
 	}
+}
+
+func broadcastBoardOnce() {
+	boardMu.RLock()
+	out := make([]ServerState, 0, len(registry.List()))
+	for _, node := range registry.List() {
+		state, ok := board[node.ID]
+		if !ok {
+			state = ServerState{Node: node, Error: "not polled yet"}
+		}
+		out = append(out, state)
+	}
+	boardMu.RUnlock()
+
+	encoded, err := json.Marshal(out)
+	if err != nil {
+		return
+	}
+
+	websocket.WebsocketHub.GetRoom("server_status").Send(string(encoded))
 }

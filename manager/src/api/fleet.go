@@ -183,12 +183,17 @@ func FleetStartHandler(w http.ResponseWriter, r *http.Request) {
 	// from here rather than from whenever the last save before the shutdown happened.
 	noteSessionStart()
 
-	go func() {
-		waitForRunning(registry.List()[0], 5)
-		pushTopology()
-		pushFleetMods()
-		normaliseSettings()
-	}()
+	// A start with an empty registry has nothing to wait for. Indexing it inside a goroutine
+	// would be a panic, and a panic outside an HTTP handler takes the whole manager down.
+	if list := registry.List(); len(list) > 0 {
+		first := list[0]
+		safeGo("the fleet start follow-up", func() {
+			waitForRunning(first, 5)
+			pushTopology()
+			pushFleetMods()
+			normaliseSettings()
+		})
+	}
 
 	WriteResponse(w, results)
 }
@@ -536,7 +541,7 @@ func LoadFleetSaveHandler(w http.ResponseWriter, r *http.Request) {
 			log.Printf("load: %s starts on %s", id, opened[id])
 
 			// The world's speeds go back on with it.
-			go enforceStoredSpeed(id)
+			safeGo("a stored speed", func() { enforceStoredSpeed(id) })
 		}
 	}
 
