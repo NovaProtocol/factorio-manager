@@ -1,0 +1,43 @@
+package api
+
+import (
+	"sync"
+	"testing"
+	"time"
+)
+
+// These tests would take the whole test binary down if the containment were missing: a
+// panic in a goroutine is not recovered by the test runner.
+
+func TestSafeDoContainsAPanic(t *testing.T) {
+	returned := false
+
+	safeDo("the test", func() { panic("boom") })
+
+	returned = true
+	if !returned {
+		t.Fatal("safeDo did not return")
+	}
+}
+
+func TestSafeGoContainsAPanic(t *testing.T) {
+	var done sync.WaitGroup
+	done.Add(1)
+
+	safeGo("the test", func() {
+		defer done.Done()
+		panic("boom")
+	})
+
+	finished := make(chan struct{})
+	go func() {
+		done.Wait()
+		close(finished)
+	}()
+
+	select {
+	case <-finished:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the goroutine did not finish")
+	}
+}
