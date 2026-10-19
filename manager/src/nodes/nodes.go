@@ -70,6 +70,10 @@ type Telemetry struct {
 	// passes. UPSTarget is what the speed asks for; this is what the machine manages.
 	UPS *float64 `json:"ups,omitempty"`
 
+	// The players whose *body* this world holds -- its save has their character -- whether or
+	// not they are connected. A body's home is stated by the world that owns it.
+	Bodies []string `json:"bodies,omitempty"`
+
 	// The simulation speed the mod reports, which is the game's own game.speed.
 	Speed *float64 `json:"speed,omitempty"`
 }
