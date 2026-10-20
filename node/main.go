@@ -41,6 +41,15 @@ type Config struct {
 	LogRingSize int
 	Autostart   bool
 	MapSeed     string
+
+	// Master mode: one process, many instances, each with its own API port and directory.
+	// A node with none of these set runs the single instance it always did.
+	FleetRoot     string
+	InstancesJSON string
+	MasterAddr    string
+	GamePortBase  int
+	RCONPortBase  int
+	APIPortBase   int
 }
 
 func env(key, fallback string) string {
@@ -73,6 +82,13 @@ func loadConfig() Config {
 		PollEvery:   time.Duration(envInt("POLL_SECONDS", 3)) * time.Second,
 		LogRingSize: envInt("LOG_RING_LINES", 2000),
 		Autostart:   env("AUTOSTART", "true") == "true",
+
+		FleetRoot:     os.Getenv("FLEET_ROOT"),
+		InstancesJSON: os.Getenv("INSTANCES_JSON"),
+		MasterAddr:    env("MASTER_ADDR", "0.0.0.0:8080"),
+		GamePortBase:  envInt("GAME_PORT_BASE", 34200),
+		RCONPortBase:  envInt("RCON_PORT_BASE", 27100),
+		APIPortBase:   envInt("API_PORT_BASE", 8081),
 	}
 
 	// A poll of zero would spin the loop and a negative one would stop it; neither is a
@@ -131,12 +147,21 @@ func main() {
 		log.Fatal("RCON_PASS is required")
 	}
 
-	node := NewNode(cfg)
-	node.loadDesired()
+	// A master has a fleet root or a seed; a single node has neither.
+	if cfg.FleetRoot != "" || cfg.InstancesJSON != "" {
+		if err := NewMaster(cfg).Run(); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 
-	// The loop must be running before anything is submitted to it.
-	safeGo("the game loop", node.loop)
+	if err := serveNode(cfg); err != nil {
+		log.Fatal(err)
+	}
+}
 
+// nodeMux is every route one instance answers.
+func nodeMux(node *Node, cfg Config) *http.ServeMux {
 	mux := http.NewServeMux()
 	registerProcess(mux, node, cfg)
 	registerModInterface(mux, node)
@@ -144,6 +169,30 @@ func main() {
 	registerSaves(mux, node)
 	registerMods(mux, node)
 	registerSettings(mux, node)
+	return mux
+}
+
+// newNodeServer builds one instance and its HTTP server, without starting either. The master
+// and the single-instance path both use this, so an instance is the same thing either way.
+func newNodeServer(cfg Config) (*Node, *http.Server) {
+	node := NewNode(cfg)
+	node.loadDesired()
+
+	// The loop must be running before anything is submitted to it.
+	safeGo("the game loop", node.loop)
+
+	server := &http.Server{
+		Addr:              cfg.APIAddr,
+		Handler:           recoverMiddleware(nodeMux(node, cfg)),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+
+	return node, server
+}
+
+// serveNode is the single-instance node: one API, one game, as the old compose runs it.
+func serveNode(cfg Config) error {
+	node, server := newNodeServer(cfg)
 
 	log.Printf("[%s] node listening on %s, game %d, rcon %d, factorio %s",
 		cfg.Instance, cfg.APIAddr, cfg.GamePort, cfg.RCONPort, cfg.Version)
@@ -170,16 +219,8 @@ func main() {
 		})
 	}
 
-	server := &http.Server{
-		Addr:              cfg.APIAddr,
-		Handler:           recoverMiddleware(mux),
-		ReadHeaderTimeout: 10 * time.Second,
-	}
-
 	// No write timeout: the log stream and the save downloads are long-lived by design.
-	if err := server.ListenAndServe(); err != nil {
-		log.Fatal(err)
-	}
+	return server.ListenAndServe()
 }
 
 func registerProcess(mux *http.ServeMux, node *Node, cfg Config) {
