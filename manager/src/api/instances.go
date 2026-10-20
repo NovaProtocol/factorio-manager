@@ -156,12 +156,12 @@ func CreateInstanceHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	for _, surface := range body.Surfaces {
-		if strings.TrimSpace(surface.ID) == "" {
-			fail(w, http.StatusBadRequest, "every surface needs a name")
-			return
-		}
+	surfaces, err := normaliseSurfaces(body.Surfaces)
+	if err != nil {
+		fail(w, http.StatusBadRequest, "%s", err)
+		return
 	}
+	body.Surfaces = surfaces
 
 	internal := body.Internal == nil || *body.Internal
 	if internal {
@@ -205,6 +205,39 @@ func CreateInstanceHandler(w http.ResponseWriter, r *http.Request) {
 	pushTopologySoon()
 
 	WriteResponse(w, instanceView{Node: node, Internal: false})
+}
+
+// normaliseSurfaces checks the declaration and makes the first surface primary when none is.
+// A custom instance with no surface has nowhere for its players to stand.
+func normaliseSurfaces(surfaces []nodes.Surface) ([]nodes.Surface, error) {
+	if len(surfaces) == 0 {
+		return nil, fmt.Errorf("a custom server needs at least one surface")
+	}
+
+	seen := map[string]bool{}
+	hasPrimary := false
+	for i := range surfaces {
+		id := strings.TrimSpace(surfaces[i].ID)
+		if id == "" {
+			return nil, fmt.Errorf("every surface needs a name")
+		}
+		if seen[id] {
+			return nil, fmt.Errorf("surface %q appears twice", id)
+		}
+		seen[id] = true
+		surfaces[i].ID = id
+		if surfaces[i].Name == "" {
+			surfaces[i].Name = id
+		}
+		if surfaces[i].Primary {
+			hasPrimary = true
+		}
+	}
+	if !hasPrimary {
+		surfaces[0].Primary = true
+	}
+
+	return surfaces, nil
 }
 
 // provisionInstance asks the node master to create a hosted instance and turns its answer
@@ -389,7 +422,12 @@ func UpdateInstanceHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	node.Editor = body.Editor
 	if body.Surfaces != nil {
-		node.Surfaces = body.Surfaces
+		surfaces, err := normaliseSurfaces(body.Surfaces)
+		if err != nil {
+			fail(w, http.StatusBadRequest, "%s", err)
+			return
+		}
+		node.Surfaces = surfaces
 	}
 
 	if body.Internal != nil {

@@ -1,7 +1,8 @@
 # server-connector-node
 
-The API for **one** Factorio server, in its own container. Five planets and one for
-the whole of space means six of these.
+The API for **one** Factorio server. The node master runs one of these per instance in a
+single container: the five planets, the space server, and any custom server the manager
+adds. The earlier six-container layout ran one per container.
 
 It is one of three parts:
 
@@ -24,6 +25,25 @@ to a new build is an API call rather than a redeploy of the stack.
 The node also does not decide what the fleet runs. The manager owns the mod set,
 because no single server knows what the others run, and a node is told what to fetch.
 
+## Master mode
+
+With `FLEET_ROOT` (or `INSTANCES_JSON`) set, the binary is a master and runs many instances
+in one process:
+
+- each instance lives at `<FLEET_ROOT>/<id>/`, with its own `saves`, `config`, `mods` and
+  `state`, and its own game, RCON and API ports. The directories are the same ones the
+  six-container layout used, so the master takes over an existing fleet without moving it;
+- `GET /instances` lists them, `POST /instances` creates one (`{id,name,game_port?,rcon_port?,api_port?}`),
+  and `DELETE /instances/{id}?force=true&purge=true` removes one;
+- each instance keeps every endpoint in the table below, on its own API port. Nothing inside
+  a node became multi-tenant; the manager talks to an instance exactly as it always did;
+- the master never starts a game. `AUTOSTART` is forced off for its instances, and the
+  manager starts what it was asked to start.
+
+The master's record file is `NODE_STATE_DIR/instances.json`; `INSTANCES_JSON` seeds it on
+first start and is ignored afterwards. Without those variables the binary runs exactly one
+instance, as it always did.
+
 ## One loop, one queue
 
 Everything that reaches into the game goes through **one loop**: an RCON command, a mod
@@ -35,8 +55,8 @@ two HTTP requests interleaving on one connection.
 The loop only does its own work when there is nothing else to do. Between jobs it
 refreshes what the game can tell it — telemetry, the technology tree, and the mod's
 event queue — into a cache, and every read the manager makes is answered from that
-cache. So a manager polling six nodes hard reads six caches and never makes a game do
-work; and a command that takes thirty seconds (a save, a start) simply pauses the
+cache. So a manager polling every instance hard reads each one's cache and never makes a
+game do work; and a command that takes thirty seconds (a save, a start) simply pauses the
 polling instead of waiting behind it.
 
 The technology tree is read a page at a time. A full tree does not fit in one RCON
