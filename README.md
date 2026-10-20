@@ -65,7 +65,7 @@ The values a host has to state for itself live in the stack's environment, not i
 |---|---|---|
 | `ADMIN_USER` | yes | The manager's own admin account |
 | `ADMIN_PASS` | yes | Its password |
-| `COOKIE_ENCRYPTION_KEY` | yes | Base64 signing key; must decode to 16, 24 or 32 bytes (`openssl rand -base64 32`) |
+| `COOKIE_ENCRYPTION_KEY` | yes | Base64 signing key; must decode to 16, 24 or 32 bytes (`openssl rand -base64 32`). **One per deployment, never copied between stacks** — managers sharing it share sessions |
 | `SERVERS_JSON` | yes | The core topology: a JSON array of `{id, name, address, kind}`. `api` is optional: the node master owns the API ports and the manager takes them at boot |
 | `FMP_ROOT` | yes | Where the fleet's state lives: saves, mods, config, the shared download cache, and the manager's own state |
 | `FMP_BIND` | yes | The address the game ports bind — the one a Factorio client dials |
