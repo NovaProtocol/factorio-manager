@@ -23,7 +23,7 @@ import (
 // research that went backwards happens. The manager therefore owns saving. It pauses everything,
 // asks every server to write its save, waits for the writes to land, collects the six into one
 // archive, reads that archive back to be sure it is whole, and unpauses. The game's own autosave is
-// switched off to match -- see withoutGameAutosave -- so there is exactly one thing writing saves.
+// switched off to match -- see withoutUnsafeSettings -- so there is exactly one thing writing saves.
 //
 // The schedule is the manager's for the same reason the save is: only the manager knows about the
 // other five servers.
