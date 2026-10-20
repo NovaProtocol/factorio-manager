@@ -32,11 +32,13 @@ const CustomServers = ({instances, planets, reload}) => {
     const [surfaceOwner, setSurfaceOwner] = useState(null);
     const [surfaceError, setSurfaceError] = useState(null);
     const [savingSurfaces, setSavingSurfaces] = useState(false);
+    const [serverError, setServerError] = useState(null);
 
     const openNew = () => {
         setForm({...blankForm});
         setSurfaces([]);
         setError(null);
+        setServerError(null);
         setEditing({new: true});
     };
 
@@ -50,6 +52,7 @@ const CustomServers = ({instances, planets, reload}) => {
         });
         setSurfaces((instance.surfaces || []).map(surface => ({...surface})));
         setError(null);
+        setServerError(null);
         setEditing(instance);
     };
 
@@ -75,11 +78,14 @@ const CustomServers = ({instances, planets, reload}) => {
             .finally(() => setSaving(false));
     };
 
-    const remove = instance => client.delete(`/api/instances/${instance.id}`).then(reload);
+    const remove = instance => client.delete(`/api/instances/${instance.id}`)
+        .then(reload)
+        .catch(err => setServerError(err.response?.data?.error || "could not delete the server"));
 
     const openSurfaces = instance => {
         setSurfaces((instance.surfaces || []).map(surface => ({...surface})));
         setSurfaceError(null);
+        setServerError(null);
         setSurfaceOwner(instance);
     };
 
@@ -119,9 +125,17 @@ const CustomServers = ({instances, planets, reload}) => {
         <>
             <Panel
                 className="mb-6"
-                title="Custom Server"
+                title="Custom Servers"
                 content={
                     <>
+                        {serverError && <p className="mb-3 text-red">{serverError}</p>}
+                        <div className="mb-4">
+                            <Button size="sm" type="success" onClick={openNew}>Add custom server</Button>
+                            <p className="mt-2 text-sm text-gray-light">
+                                A custom server is a world of its own, with a button on the in-game map.
+                                Open it here to set its name, hosting, research and surfaces.
+                            </p>
+                        </div>
                         {instances.map(instance => (
                             <div key={instance.id} className="flex flex-wrap items-center mb-2">
                                 <span className="w-48 shrink-0">{instanceName(instance)}</span>
@@ -135,15 +149,16 @@ const CustomServers = ({instances, planets, reload}) => {
                                 <Button size="sm" className="mr-2"
                                         onClick={() => openSurfaces(instance)}>Surfaces</Button>
                                 <Button size="sm" className="mr-2"
-                                        onClick={() => openEdit(instance)}>Edit</Button>
+                                        onClick={() => openEdit(instance)}>Edit server</Button>
                                 <Button size="sm" type="danger"
                                         onClick={() => setDeleting(instance)}>Delete</Button>
                             </div>
                         ))}
                         {instances.length === 0 && (
-                            <p className="mb-4 text-gray-light">No custom servers yet.</p>
+                            <p className="mb-4 text-gray-light">
+                                No custom servers yet. "Add custom server" opens the editor.
+                            </p>
                         )}
-                        <Button size="sm" type="success" onClick={openNew}>Add server</Button>
                     </>
                 }
             />
@@ -271,7 +286,9 @@ const CustomServers = ({instances, planets, reload}) => {
                 content={
                     <p>
                         Remove {deleting ? instanceName(deleting) : "this server"} from the fleet?
-                        Its surfaces and files are not touched until the node master purges them.
+                        {deleting && !deleting.internal
+                            ? " Nothing on the external machine is touched."
+                            : " Its instance and surfaces are deleted with it."}
                     </p>
                 }
                 isOpen={deleting !== null}
