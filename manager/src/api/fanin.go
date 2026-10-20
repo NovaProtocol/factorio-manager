@@ -24,7 +24,7 @@ type fleetLog struct {
 }
 
 func StartFanIn() {
-	for _, node := range registry.List() {
+	for _, node := range registry.Hosted() {
 		node := node
 		safeGo("fan-in for "+node.ID, func() { followNodeLogs(node) })
 	}

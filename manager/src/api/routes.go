@@ -222,6 +222,13 @@ var fleetRoutes = Routes{
 	{"FleetSaveConvertCancel", "POST", "/fleet/saves/convert/cancel", RequireAdmin(ConvertCancelHandler), false},
 	{"FleetAddresses", "GET", "/fleet/address", FleetAddressesHandler, false},
 	{"FleetAddress", "POST", "/fleet/address", RequireAdmin(FleetAddressHandler), false},
+
+	// The instances themselves. The fleet is data now: a custom server, an internal/external
+	// switch, and the surfaces each instance owns.
+	{"ListInstances", "GET", "/instances", ListInstancesHandler, false},
+	{"CreateInstance", "POST", "/instances", RequireAdmin(CreateInstanceHandler), false},
+	{"UpdateInstance", "POST", "/instances/{instance}", RequireAdmin(UpdateInstanceHandler), false},
+	{"DeleteInstance", "DELETE", "/instances/{instance}", RequireAdmin(DeleteInstanceHandler), false},
 	{"FleetSaveDetail", "GET", "/fleet/saves/{save}", FleetSaveDetailHandler, false},
 	{"FleetSaveDownload", "GET", "/fleet/saves/{save}/download", FleetSaveDownloadHandler, false},
 	{"FleetSaveLoad", "POST", "/fleet/saves/{save}/load", RequireAdmin(LoadFleetSaveHandler), false},

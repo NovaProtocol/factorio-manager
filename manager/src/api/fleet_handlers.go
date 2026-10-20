@@ -74,6 +74,7 @@ func NodeStartHandler(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusConflict, "could not start %s: %s", node.ID, err)
 		return
 	}
+	setExpected(node.ID, "running")
 
 	safeGo("a topology push", pushTopology)
 	safeGo("a stored speed", func() { enforceStoredSpeed(node.ID) })
@@ -90,6 +91,7 @@ func NodeStopHandler(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusConflict, "could not stop %s: %s", node.ID, err)
 		return
 	}
+	setExpected(node.ID, "stopped")
 
 	WriteResponse(w, fmt.Sprintf("%s stopped", node.Name))
 }
@@ -104,6 +106,7 @@ func NodeRestartHandler(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusConflict, "could not restart %s: %s", node.ID, err)
 		return
 	}
+	setExpected(node.ID, "running")
 
 	// A restart is a boot like any other: the speed it is kept at has to go back on.
 	safeGo("a stored speed", func() { enforceStoredSpeed(node.ID) })
@@ -176,13 +179,13 @@ func SyncHandler(w http.ResponseWriter, r *http.Request) {
 	pushFleetMods()
 
 	pushed := 0
-	for _, node := range registry.List() {
+	for _, node := range registry.Hosted() {
 		if isRunning(node.ID) {
 			pushed++
 		}
 	}
 
-	WriteResponse(w, map[string]int{"pushed_to": pushed, "of": len(registry.List())})
+	WriteResponse(w, map[string]int{"pushed_to": pushed, "of": len(registry.Hosted())})
 }
 
 func PlayersHandler(w http.ResponseWriter, r *http.Request) {

@@ -22,10 +22,36 @@ import (
 
 type Node struct {
 	ID      string `json:"id"`      // "nauvis"
-	Name    string `json:"name"`    // "Nauvis Server"
-	API     string `json:"api"`     // "http://fmp_nauvis:8080"
+	Name    string `json:"name"`    // "Nauvis Server", or the custom server's button label
+	API     string `json:"api"`     // "http://fmp_nauvis:8080"; empty for an external instance
 	Address string `json:"address"` // the address a *client* dials
-	Kind    string `json:"kind"`    // "planet" or "space"
+	Kind    string `json:"kind"`    // "planet", "space" or "custom"
+
+	// External means this manager does not host the instance and never contacts it. It is a
+	// destination and a map button: the manager assumes something exists at Address and
+	// assumes it works. A dedicated nauvis on another machine is this.
+	External bool `json:"external,omitempty"`
+
+	// Research is how an instance relates to the fleet's shared tree: sync (planets),
+	// copy (import once), all (unlock everything), none (independent). A custom instance
+	// is never a source; the manager ignores its report.
+	Research string `json:"research,omitempty"`
+
+	// Surfaces are the surfaces this instance owns. A planet has one, a custom instance
+	// may have several, and the space instance's list is its platforms (reported, not
+	// declared). The topology carries the names so the mod knows what is its own.
+	Surfaces []Surface `json:"surfaces,omitempty"`
+}
+
+// Surface is one surface an instance owns, and -- for a custom surface created by the
+// manager -- the form its generation was described with. Generation stays raw: the manager
+// passes it through and the mod is the thing that applies it.
+type Surface struct {
+	ID         string         `json:"id"`
+	Name       string         `json:"name,omitempty"`
+	Kind       string         `json:"kind,omitempty"` // planet | platform | custom
+	Primary    bool           `json:"primary,omitempty"`
+	Generation map[string]any `json:"generation,omitempty"`
 }
 
 // Health is what a node says about its own process. It never touches RCON, so it
@@ -182,6 +208,60 @@ func (r *Registry) Get(id string) (Node, bool) {
 	return node, ok
 }
 
+// Hosted is every instance this manager actually runs. External instances are destinations
+// and map buttons, not things to poll, start or push to.
+func (r *Registry) Hosted() []Node {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	out := make([]Node, 0, len(r.order))
+	for _, node := range r.order {
+		if !node.External {
+			out = append(out, node)
+		}
+	}
+	return out
+}
+
+// Add inserts or replaces one instance and keeps the order stable for signatures.
+func (r *Registry) Add(node Node) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	if _, known := r.index[node.ID]; !known {
+		r.order = append(r.order, node)
+	} else {
+		for i := range r.order {
+			if r.order[i].ID == node.ID {
+				r.order[i] = node
+				break
+			}
+		}
+	}
+	r.index[node.ID] = node
+	sort.Slice(r.order, func(i, j int) bool { return r.order[i].ID < r.order[j].ID })
+}
+
+// Remove drops one instance. The caller decides whether its files go too.
+func (r *Registry) Remove(id string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	if _, known := r.index[id]; !known {
+		return false
+	}
+	delete(r.index, id)
+
+	kept := r.order[:0]
+	for _, node := range r.order {
+		if node.ID != id {
+			kept = append(kept, node)
+		}
+	}
+	r.order = kept
+	return true
+}
+
 // IDs is the node set as a sorted list, which is what a stable signature is built
 // from.
 func (r *Registry) IDs() []string {
@@ -195,15 +275,27 @@ func (r *Registry) IDs() []string {
 // topology is what a node needs to hand to its mod: every server's id, name and the
 // address a client dials. Addresses come from the manager because no single server
 // knows them.
-func (r *Registry) Topology() map[string]map[string]string {
-	out := map[string]map[string]string{}
+func (r *Registry) Topology() map[string]map[string]any {
+	out := map[string]map[string]any{}
 	for _, node := range r.List() {
 		// The kind travels with the topology because a node has to know which of these
 		// is a planet: only a planet has a surface it can create, and its platforms are
-		// built rather than created.
-		out[node.ID] = map[string]string{
+		// built rather than created. The surface names are how a server knows which
+		// surfaces are its own now that no fake copies exist.
+		entry := map[string]any{
 			"name": node.Name, "address": node.Address, "kind": node.Kind,
 		}
+		if len(node.Surfaces) > 0 {
+			ids := make([]string, 0, len(node.Surfaces))
+			for _, surface := range node.Surfaces {
+				if surface.ID != "" {
+					ids = append(ids, surface.ID)
+				}
+			}
+			sort.Strings(ids)
+			entry["surfaces"] = ids
+		}
+		out[node.ID] = entry
 	}
 	return out
 }

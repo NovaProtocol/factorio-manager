@@ -17,7 +17,8 @@ func main() {
 
 	// The servers this manager runs. Nothing below knows how to start a game: it
 	// asks the node that owns one, over HTTP.
-	api.SetRegistry(nodes.NewRegistry(config.Nodes))
+	// The fleet is data: SERVERS_JSON seeds it once, servers.json is the source afterwards.
+	api.SetRegistry(nodes.NewRegistry(api.InstancesFromSeed(config.Nodes)))
 
 	// Initialize authentication system
 	api.SetupAuth()

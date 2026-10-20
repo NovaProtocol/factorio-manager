@@ -295,7 +295,7 @@ func pushFleetMods() {
 
 	pushed := 0
 
-	for _, node := range registry.List() {
+	for _, node := range registry.Hosted() {
 		// Reachable, not running: a node whose server is stopped is exactly the one that
 		// can take a new mod set -- and a node whose server cannot start because of the
 		// set it already has would otherwise never be given the one that fixes it.
@@ -396,7 +396,7 @@ func ListInstalledModsHandler(w http.ResponseWriter, r *http.Request) {
 	set := loadModSet()
 
 	installed := map[string]map[string]bool{}
-	for _, node := range registry.List() {
+	for _, node := range registry.Hosted() {
 		entries, err := fetchInstalled(node)
 		if err != nil {
 			continue
@@ -413,7 +413,7 @@ func ListInstalledModsHandler(w http.ResponseWriter, r *http.Request) {
 	// name, a version and a place to get it from, and the title, the author and the game
 	// version it targets are read out of the mod's own info.json on a server.
 	meta := map[string]nodes.ModEntry{}
-	for _, node := range registry.List() {
+	for _, node := range registry.Hosted() {
 		entries, err := fetchInstalled(node)
 		if err != nil {
 			continue
@@ -558,7 +558,7 @@ func ModDeleteHandler(w http.ResponseWriter, r *http.Request) {
 
 	// Removing it from the set stops it being installed anywhere again; taking the
 	// zip off each server is what makes the removal real.
-	for _, node := range registry.List() {
+	for _, node := range registry.Hosted() {
 		if err := registry.Delete(node, "/mods/"+request.Name, nodes.WriteTimeout); err != nil {
 			log.Printf("mods: %s could not remove %s: %v", node.ID, request.Name, err)
 		}
@@ -585,7 +585,7 @@ func ModDeleteAllHandler(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 
-		for _, node := range registry.List() {
+		for _, node := range registry.Hosted() {
 			if err := registry.Delete(node, "/mods/"+mod.Name, nodes.WriteTimeout); err != nil {
 				log.Printf("mods: %s could not remove %s: %v", node.ID, mod.Name, err)
 			}
@@ -707,7 +707,7 @@ func ModUploadHandler(w http.ResponseWriter, r *http.Request) {
 		}
 
 		fileName := fmt.Sprintf("%s_%s.zip", name, version)
-		for _, node := range registry.List() {
+		for _, node := range registry.Hosted() {
 			if err := registry.Put(node, "/files/mods/"+fileName, strings.NewReader(string(raw)), nil, nodes.WriteTimeout); err != nil {
 				log.Printf("mods: %s refused %s: %v", node.ID, fileName, err)
 			}
@@ -1137,7 +1137,7 @@ func archiveNode(w http.ResponseWriter, r *http.Request) (nodes.Node, bool) {
 		}
 	}
 
-	for _, node := range registry.List() {
+	for _, node := range registry.Hosted() {
 		if isRunning(node.ID) {
 			return node, true
 		}
@@ -1293,7 +1293,7 @@ func compatibleWithFleet(modTarget string) bool {
 		return true
 	}
 
-	for _, node := range registry.List() {
+	for _, node := range registry.Hosted() {
 		health, err := registry.Health(node)
 		if err != nil || !health.Running {
 			continue

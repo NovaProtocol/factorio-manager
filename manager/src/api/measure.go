@@ -26,7 +26,7 @@ import (
 func MeasureFleetSaveHandler(w http.ResponseWriter, r *http.Request) {
 	name := strings.TrimSuffix(filepath.Base(muxVar(r, "save")), ".zip")
 
-	for _, node := range registry.List() {
+	for _, node := range registry.Hosted() {
 		if health, err := registry.Health(node); err == nil && health.Running {
 			fail(w, http.StatusConflict, "%s is running; stop the fleet before measuring", node.ID)
 			return
@@ -37,7 +37,7 @@ func MeasureFleetSaveHandler(w http.ResponseWriter, r *http.Request) {
 	holdWatchdogFor(6 * time.Hour)
 	defer holdWatchdogFor(watchdogQuiet)
 
-	conversion.startKind("measure", name, len(registry.List()))
+	conversion.startKind("measure", name, len(registry.Hosted()))
 	measurements, err := processArchive(name, true)
 	conversion.finish(err)
 	if err != nil {
@@ -58,7 +58,7 @@ func MeasureFleetSaveHandler(w http.ResponseWriter, r *http.Request) {
 func CleanFleetSaveHandler(w http.ResponseWriter, r *http.Request) {
 	name := strings.TrimSuffix(filepath.Base(muxVar(r, "save")), ".zip")
 
-	for _, node := range registry.List() {
+	for _, node := range registry.Hosted() {
 		if health, err := registry.Health(node); err == nil && health.Running {
 			fail(w, http.StatusConflict, "%s is running; stop the fleet before cleaning", node.ID)
 			return
@@ -69,7 +69,7 @@ func CleanFleetSaveHandler(w http.ResponseWriter, r *http.Request) {
 	holdWatchdogFor(6 * time.Hour)
 	defer holdWatchdogFor(watchdogQuiet)
 
-	conversion.startKind("clean", name, len(registry.List()))
+	conversion.startKind("clean", name, len(registry.Hosted()))
 	measurements, err := processArchive(name, false)
 	conversion.finish(err)
 	if err != nil {

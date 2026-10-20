@@ -79,7 +79,7 @@ func FleetSaveStatusHandler(w http.ResponseWriter, r *http.Request) {
 	saveMu.Unlock()
 
 	started := false
-	for _, node := range registry.List() {
+	for _, node := range registry.Hosted() {
 		if isRunning(node.ID) {
 			started = true
 			break
@@ -225,7 +225,7 @@ func saveWorld(name string) (saveSchedule, error) {
 		saveMu.Unlock()
 	}()
 
-	servers := registry.List()
+	servers := registry.Hosted()
 
 	running := 0
 	for _, node := range servers {
