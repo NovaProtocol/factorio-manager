@@ -16,7 +16,9 @@
 # this file:
 #
 #   ADMIN_USER / ADMIN_PASS / COOKIE_ENCRYPTION_KEY   the manager's own account and the
-#                                                     key that signs its session cookie
+#                                                     key that signs its session cookie.
+#                                                     Give every deployment its own key:
+#                                                     managers sharing one share sessions.
 #   SERVERS_JSON     the topology: one entry per core instance, with the address a *client*
 #                    dials. The API addresses are taken from the node master at boot, so a
 #                    seed written for the six-container layout keeps working unchanged.

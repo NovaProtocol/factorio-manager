@@ -98,7 +98,7 @@ re-applies the configured credentials.
 |---|---|---|---|
 | `ADMIN_USER` | yes | — | Username of the manager's own admin account |
 | `ADMIN_PASS` | yes | — | Password of that account |
-| `COOKIE_ENCRYPTION_KEY` | yes | — | Base64 key signing the session cookie; must decode to 16, 24 or 32 bytes (`openssl rand -base64 32`) |
+| `COOKIE_ENCRYPTION_KEY` | yes | — | Base64 key signing the session cookie; must decode to 16, 24 or 32 bytes (`openssl rand -base64 32`). **Unique per deployment**: two managers sharing it accept each other's sessions, and two managers on one host with different keys are kept apart by a key-derived cookie name |
 | `SERVERS_JSON` | yes | — | The core topology: a JSON array of `{id, name, address, kind}`. `api` is optional when `NODE_MASTER` is set |
 | `NODE_MASTER` | no | — | The node master's URL (`http://fmp_node:8080`). Hosted instances' API ports are taken from it, and an instance it knows is adopted on a restart |
 | `COOKIE_SECURE` | no | `true` | Behind plain HTTP set `false`, or the browser discards the `Secure` cookie and login never sticks |
