@@ -302,6 +302,13 @@ func harvestEvents(node nodes.Node) {
 			safeGo("a body push", func() { pushBody(event.Player) })
 		}
 
+		// The map button is an explicit decision about where the body is going. An external
+		// instance cannot report it, so the manager records it here; a hosted one confirms it
+		// from its own save on the next poll.
+		if event.Kind == "connect" && event.Player != "" && event.Target != "" {
+			claimBody(event.Player, event.Target, true)
+		}
+
 		// A server that has just started a research is a planet saying which research the
 		// fleet should be on. Ordered by the tick the game reported, so when two planets
 		// pick different ones the later choice is the one everybody follows.

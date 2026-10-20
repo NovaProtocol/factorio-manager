@@ -37,6 +37,10 @@ type Node struct {
 	// is never a source; the manager ignores its report.
 	Research string `json:"research,omitempty"`
 
+	// Editor gives joining players the editor controller on this instance. A sandbox
+	// wants it; a planet does not.
+	Editor bool `json:"editor,omitempty"`
+
 	// Surfaces are the surfaces this instance owns. A planet has one, a custom instance
 	// may have several, and the space instance's list is its platforms (reported, not
 	// declared). The topology carries the names so the mod knows what is its own.
@@ -151,6 +155,8 @@ type Event struct {
 	Body    string `json:"body"`
 	Tech    string `json:"tech"`
 	Tick    uint64 `json:"tick"`
+	// Target is the instance a player chose on the map, for a "connect" event.
+	Target string `json:"target,omitempty"`
 }
 
 type Mod struct {
@@ -285,16 +291,33 @@ func (r *Registry) Topology() map[string]map[string]any {
 		entry := map[string]any{
 			"name": node.Name, "address": node.Address, "kind": node.Kind,
 		}
-		if len(node.Surfaces) > 0 {
-			ids := make([]string, 0, len(node.Surfaces))
-			for _, surface := range node.Surfaces {
-				if surface.ID != "" {
-					ids = append(ids, surface.ID)
+		if node.Editor {
+			entry["editor"] = true
+		}
+
+		// A planet declared without a surface list still owns its planet. Synthesising it
+		// keeps an older seed working: the mod falls back to the instance id anyway, and the
+		// interface should show the same thing the mod does.
+		surfaces := node.Surfaces
+		if len(surfaces) == 0 && node.Kind == "planet" {
+			surfaces = []Surface{{ID: node.ID, Kind: "planet", Primary: true}}
+		}
+
+		if len(surfaces) > 0 {
+			ids := make([]string, 0, len(surfaces))
+			for _, surface := range surfaces {
+				if surface.ID == "" {
+					continue
+				}
+				ids = append(ids, surface.ID)
+				if surface.Primary {
+					entry["primary"] = surface.ID
 				}
 			}
 			sort.Strings(ids)
 			entry["surfaces"] = ids
 		}
+
 		out[node.ID] = entry
 	}
 	return out

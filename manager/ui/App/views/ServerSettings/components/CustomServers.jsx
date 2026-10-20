@@ -1,0 +1,236 @@
+import React, {useState} from "react";
+import Panel from "../../../components/Panel";
+import Button from "../../../components/Button";
+import Modal from "../../../components/Modal";
+import ConfirmDialog from "../../../components/ConfirmDialog";
+import client from "../../../../api/client";
+import SurfaceEditor from "./SurfaceEditor";
+import {instanceName} from "./names";
+
+// Custom servers are instances whose name matters: it is the label of their button on the
+// in-game map. A planet's name does not matter, because it is the planet's; this name is the
+// button a player reads.
+const blankForm = {
+    name: "",
+    internal: true,
+    address: "",
+    research: "none",
+    editor: false,
+};
+
+const CustomServers = ({instances, planets, reload}) => {
+    const [editing, setEditing] = useState(null);
+    const [form, setForm] = useState(blankForm);
+    const [surfaces, setSurfaces] = useState([]);
+    const [error, setError] = useState(null);
+    const [saving, setSaving] = useState(false);
+    const [deleting, setDeleting] = useState(null);
+    const [surfaceEditing, setSurfaceEditing] = useState(null);
+    const [surfaceDeleting, setSurfaceDeleting] = useState(null);
+
+    const openNew = () => {
+        setForm({...blankForm});
+        setSurfaces([]);
+        setError(null);
+        setEditing({new: true});
+    };
+
+    const openEdit = instance => {
+        setForm({
+            name: instance.name,
+            internal: Boolean(instance.internal),
+            address: instance.address || "",
+            research: instance.research || "none",
+            editor: Boolean(instance.editor),
+        });
+        setSurfaces((instance.surfaces || []).map(surface => ({...surface})));
+        setError(null);
+        setEditing(instance);
+    };
+
+    const close = () => {
+        setEditing(null);
+        setSurfaceEditing(null);
+        setSurfaceDeleting(null);
+    };
+
+    const save = () => {
+        setSaving(true);
+        setError(null);
+
+        const payload = {...form, surfaces};
+        const request = editing?.new
+            ? client.post("/api/instances", payload)
+            : client.post(`/api/instances/${editing.id}`, payload);
+
+        request
+            .then(reload)
+            .then(close)
+            .catch(err => setError(err.response?.data?.error || "could not save the server"))
+            .finally(() => setSaving(false));
+    };
+
+    const remove = instance => client.delete(`/api/instances/${instance.id}`).then(reload);
+
+    const saveSurface = surface => {
+        if (surfaceEditing === "new") {
+            setSurfaces([...surfaces, {...surface, primary: surfaces.length === 0}]);
+        } else {
+            const next = [...surfaces];
+            next[surfaceEditing] = {...surface, primary: surfaces[surfaceEditing].primary};
+            setSurfaces(next);
+        }
+        setSurfaceEditing(null);
+    };
+
+    const removeSurface = index => {
+        setSurfaces(surfaces.filter((_, position) => position !== index));
+        setSurfaceDeleting(null);
+    };
+
+    return (
+        <>
+            <Panel
+                className="mb-6"
+                title="Custom Server"
+                content={
+                    <>
+                        {instances.map(instance => (
+                            <div key={instance.id} className="flex flex-wrap items-center mb-2">
+                                <span className="w-48 shrink-0">{instanceName(instance)}</span>
+                                <span className="w-20 text-xs text-gray-light">
+                                    {instance.internal ? "internal" : "external"}
+                                </span>
+                                <span className="w-56 text-gray-light">{instance.address}</span>
+                                <span className="w-28 mr-2 text-xs text-gray-light">
+                                    {(instance.research || "none")} research
+                                </span>
+                                <Button size="sm" className="mr-2"
+                                        onClick={() => openEdit(instance)}>Edit</Button>
+                                <Button size="sm" type="danger"
+                                        onClick={() => setDeleting(instance)}>Delete</Button>
+                            </div>
+                        ))}
+                        {instances.length === 0 && (
+                            <p className="mb-4 text-gray-light">No custom servers yet.</p>
+                        )}
+                        <Button size="sm" type="success" onClick={openNew}>Add server</Button>
+                    </>
+                }
+            />
+
+            <Modal
+                title={editing?.new ? "Add custom server" : "Edit custom server"}
+                isOpen={editing !== null}
+                content={
+                    <>
+                        {error && <p className="mb-3 text-red">{error}</p>}
+
+                        <label className="block mb-1 text-sm">Name (the map button's label)</label>
+                        <input
+                            className="shadow appearance-none border w-full py-1 px-2 mb-3 text-black"
+                            value={form.name}
+                            onChange={event => setForm({...form, name: event.target.value})}/>
+
+                        <label className="flex items-center mb-3 text-sm">
+                            <input
+                                type="checkbox"
+                                className="mr-2"
+                                checked={form.internal}
+                                onChange={event => setForm({...form, internal: event.target.checked})}/>
+                            Internal (this manager hosts it)
+                        </label>
+
+                        <label className="block mb-1 text-sm">Player-facing address (ip:port)</label>
+                        <input
+                            className="shadow appearance-none border w-full py-1 px-2 mb-3 text-black"
+                            value={form.address}
+                            disabled={form.internal}
+                            onChange={event => setForm({...form, address: event.target.value})}/>
+
+                        <label className="block mb-1 text-sm">Research</label>
+                        <select
+                            className="shadow appearance-none border w-full py-1 px-2 mb-3 text-black"
+                            value={form.research}
+                            onChange={event => setForm({...form, research: event.target.value})}>
+                            <option value="none">None: independent, never feeds the fleet</option>
+                            <option value="copy">Copy the fleet once, then independent</option>
+                            <option value="all">Unlock everything</option>
+                        </select>
+
+                        <label className="flex items-center mb-3 text-sm">
+                            <input
+                                type="checkbox"
+                                className="mr-2"
+                                checked={form.editor}
+                                onChange={event => setForm({...form, editor: event.target.checked})}/>
+                            Editor mode for players on this instance
+                        </label>
+
+                        <div className="mt-4 border-t border-gray-light pt-3">
+                            <p className="mb-2 font-bold">Surfaces</p>
+                            {surfaces.map((surface, index) => (
+                                <div key={surface.id || index} className="flex items-center mb-2">
+                                    <span className="w-44 shrink-0">{surface.id}</span>
+                                    <span className="w-24 text-xs text-gray-light">
+                                        {surface.primary ? "primary" : "custom"}
+                                    </span>
+                                    <Button size="sm" className="mr-2"
+                                            onClick={() => setSurfaceEditing(index)}>Edit</Button>
+                                    <Button size="sm" type="danger"
+                                            isDisabled={surface.primary}
+                                            onClick={() => setSurfaceDeleting(index)}>Delete</Button>
+                                </div>
+                            ))}
+                            <Button size="sm" onClick={() => setSurfaceEditing("new")}>Add surface</Button>
+                        </div>
+                    </>
+                }
+                actions={
+                    <>
+                        <Button size="sm" className="mr-2" onClick={close}>Cancel</Button>
+                        <Button size="sm" type="success" isLoading={saving} onClick={save}>Save</Button>
+                    </>
+                }
+            />
+
+            <SurfaceEditor
+                isOpen={surfaceEditing !== null}
+                surface={surfaceEditing === "new" ? null : surfaces[surfaceEditing]}
+                planets={planets}
+                close={() => setSurfaceEditing(null)}
+                onSave={saveSurface}
+            />
+
+            <ConfirmDialog
+                title="Delete this server?"
+                content={
+                    <p>
+                        Remove {deleting ? instanceName(deleting) : "this server"} from the fleet?
+                        Its surfaces and files are not touched until the node master purges them.
+                    </p>
+                }
+                isOpen={deleting !== null}
+                close={() => setDeleting(null)}
+                onSuccess={() => remove(deleting)}
+                confirmLabel="Delete"
+            />
+
+            <ConfirmDialog
+                title="Delete this surface?"
+                content={
+                    <p>
+                        Delete {surfaceDeleting === null ? "this surface" : surfaces[surfaceDeleting]?.id}?
+                        This cannot be undone.
+                    </p>
+                }
+                isOpen={surfaceDeleting !== null}
+                close={() => setSurfaceDeleting(null)}
+                onSuccess={() => Promise.resolve(removeSurface(surfaceDeleting))}
+                confirmLabel="Delete"
+            />
+        </>
+    );
+};
+
+export default CustomServers;
