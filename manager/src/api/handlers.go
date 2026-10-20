@@ -391,6 +391,7 @@ func StartServer(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
 		return
 	}
+	setExpected(node.ID, "running")
 
 	safeGo("a stored speed", func() { enforceStoredSpeed(node.ID) })
 
@@ -415,6 +416,7 @@ func StopServer(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
 		return
 	}
+	setExpected(node.ID, "stopped")
 
 	resp = "Factorio server stopped"
 	log.Println(resp)
@@ -436,6 +438,7 @@ func KillServer(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
 		return
 	}
+	setExpected(node.ID, "stopped")
 
 	resp = "Factorio server killed"
 	log.Println(resp)

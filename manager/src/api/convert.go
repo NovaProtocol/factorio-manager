@@ -43,7 +43,7 @@ func ConvertSaveHandler(w http.ResponseWriter, r *http.Request) {
 	// A conversion is a world change on every server, and it starts each one on the converting
 	// save. It runs only with the whole fleet stopped: a running server holds its own world in
 	// memory and would write it back over the conversion.
-	for _, node := range registry.List() {
+	for _, node := range registry.Hosted() {
 		if health, err := registry.Health(node); err == nil && health.Running {
 			fail(w, http.StatusConflict, "%s is running; stop the fleet before converting", node.ID)
 			return
@@ -66,7 +66,7 @@ func ConvertSaveHandler(w http.ResponseWriter, r *http.Request) {
 	// six nodes stay stopped throughout; starting them is the owner's decision, from an
 	// archive they have chosen. Starting all six here put a full save on every server at
 	// once, which is exactly the thing that takes the host down.
-	conversion.start(name, len(registry.List()))
+	conversion.start(name, len(registry.Hosted()))
 
 	result, err := convertSave(name, save)
 	conversion.finish(err)
@@ -144,7 +144,7 @@ func convertSave(name string, save []byte) (*convertResult, error) {
 	}
 
 	planetIDs := []string{}
-	for _, node := range registry.List() {
+	for _, node := range registry.Hosted() {
 		if node.ID != "space" && node.ID != "nauvis" {
 			planetIDs = append(planetIDs, node.ID)
 		}
@@ -162,7 +162,7 @@ func convertSave(name string, save []byte) (*convertResult, error) {
 	stripped := map[string][]byte{}
 	measurements := map[string]map[string]any{}
 
-	for i, node := range registry.List() {
+	for i, node := range registry.Hosted() {
 		if conversion.cancelled() {
 			return nil, fmt.Errorf("cancelled")
 		}
@@ -193,7 +193,7 @@ func convertSave(name string, save []byte) (*convertResult, error) {
 	}
 
 	var failed []string
-	for _, node := range registry.List() {
+	for _, node := range registry.Hosted() {
 		if result.Servers[node.ID] != "ok" {
 			failed = append(failed, node.ID+": "+result.Servers[node.ID])
 		}
@@ -201,7 +201,7 @@ func convertSave(name string, save []byte) (*convertResult, error) {
 	if len(failed) > 0 {
 		sort.Strings(failed)
 		return nil, fmt.Errorf("no archive written, %d of %d servers did not convert: %s",
-			len(failed), len(registry.List()), strings.Join(failed, "; "))
+			len(failed), len(registry.Hosted()), strings.Join(failed, "; "))
 	}
 	if len(stripped) == 0 {
 		return nil, fmt.Errorf("no server could take the save")
@@ -321,7 +321,7 @@ func seedModArchive(dir string) error {
 		return err
 	}
 
-	for _, node := range registry.List() {
+	for _, node := range registry.Hosted() {
 		response, err := registry.Stream(node, "/mods/archive", nodes.ReadTimeout)
 		if err != nil {
 			continue
@@ -420,7 +420,7 @@ func writeConvertedArchive(name string, stripped map[string][]byte, measurements
 
 	facts := fleetFacts{
 		CreatedAt: time.Now().UTC(),
-		Topology:  registry.List(),
+		Topology:  registry.Hosted(),
 		Bodies:    bodies,
 		Mods:      loadModSet().Mods,
 		Versions:  map[string]string{},

@@ -83,6 +83,20 @@ func watchdog(states map[string]ServerState) {
 			continue
 		}
 
+		// An external instance is not ours to judge: it never answers, by design.
+		if node.External {
+			continue
+		}
+
+		// Only a server the manager meant to be running can be missing. A stopped server, a
+		// provisioning one, or one nobody has formed an opinion about is not a fault -- and
+		// treating it as one is what used to kill a deliberately stopped fleet.
+		switch expectedFor(node.ID) {
+		case "running":
+		default:
+			continue
+		}
+
 		switch {
 		case !state.Reachable:
 			quiet = append(quiet, node.ID)
@@ -160,4 +174,29 @@ func watchdog(states map[string]ServerState) {
 // halfway through -- which is exactly what it did to a conversion here.
 func holdWatchdogFor(d time.Duration) {
 	busyUntil = time.Now().Add(d)
+}
+
+// setExpected records what the manager has decided a server should be doing.
+func setExpected(id, value string) {
+	expectedMu.Lock()
+	expected[id] = value
+	expectedMu.Unlock()
+}
+
+// expectedFor is that decision, or "" when the manager has not made one.
+func expectedFor(id string) string {
+	expectedMu.RLock()
+	defer expectedMu.RUnlock()
+	return expected[id]
+}
+
+// markExpected maps a lifecycle call to the state it asks for. A pause is not a lifecycle
+// change, and leaves the expectation alone.
+func markExpected(id, path string) {
+	switch path {
+	case "/start", "/restart":
+		setExpected(id, "running")
+	case "/stop", "/kill":
+		setExpected(id, "stopped")
+	}
 }

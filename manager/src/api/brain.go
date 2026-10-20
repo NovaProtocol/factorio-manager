@@ -43,24 +43,36 @@ var (
 	// Which servers are known to have refused the last push because somebody was connected.
 	// The refusal is repeated on every poll until it clears, and saying it once is enough.
 	topologyBusy = map[string]bool{}
+
+	// What each server is meant to be doing, when the manager has said so. A stopped server
+	// is not a fault; only one that was meant to be running and is not is. Empty means the
+	// manager has not formed an opinion yet, and the first poll fills it in from what it finds.
+	expectedMu sync.RWMutex
+	expected   = map[string]string{}
 )
 
 // ServerState is one row of the board: what the manager knows about a node, which
 // is its own health plus the state it last cached.
 type ServerState struct {
 	nodes.Node
-	Reachable    bool           `json:"reachable"`
-	Destinations int            `json:"destinations,omitempty"`
-	Paused       bool           `json:"paused"`
-	ReportedMods []nodes.Mod    `json:"reported_mods,omitempty"`
-	Installed    []nodes.Mod    `json:"installed_mods,omitempty"`
-	Running      bool           `json:"running"`
-	Version      string         `json:"version,omitempty"`
-	Identified   bool           `json:"identified"`
-	UptimeSec    int            `json:"uptime_seconds"`
-	Players      []nodes.Player `json:"players,omitempty"`
-	Tick         *uint64        `json:"tick,omitempty"`
-	UPS          *float64       `json:"ups,omitempty"`
+	Reachable    bool        `json:"reachable"`
+	Destinations int         `json:"destinations,omitempty"`
+	Paused       bool        `json:"paused"`
+	ReportedMods []nodes.Mod `json:"reported_mods,omitempty"`
+	Installed    []nodes.Mod `json:"installed_mods,omitempty"`
+	Running      bool        `json:"running"`
+	// What this server is meant to be doing. A row that is expected to be stopped is not a
+	// fault, and the watchdog must not treat it as one.
+	Expected string `json:"expected,omitempty"`
+	// An external instance is assumed to exist and work. It has no node, so every field
+	// below is assumed rather than read.
+	External   bool           `json:"external,omitempty"`
+	Version    string         `json:"version,omitempty"`
+	Identified bool           `json:"identified"`
+	UptimeSec  int            `json:"uptime_seconds"`
+	Players    []nodes.Player `json:"players,omitempty"`
+	Tick       *uint64        `json:"tick,omitempty"`
+	UPS        *float64       `json:"ups,omitempty"`
 	// What the world is running at, as the game itself reports it. The dial address is the
 	// one a player is told to use, which the owner may have chosen on the settings page
 	// rather than the one the topology was configured with.
@@ -104,6 +116,18 @@ func runPoll() {
 	for _, node := range registry.List() {
 		state := ServerState{Node: node}
 
+		if node.External {
+			// Never contacted. The owner said an instance exists there and works, so that is
+			// what the board shows: a destination and a map button, not a thing to poll.
+			state.Reachable = true
+			state.Running = true
+			state.External = true
+			state.Expected = "running"
+			state.DialAddress = dialAddress(node)
+			states[node.ID] = state
+			continue
+		}
+
 		health, err := registry.Health(node)
 		if err != nil {
 			state.Error = err.Error()
@@ -113,6 +137,18 @@ func runPoll() {
 
 		state.Reachable = true
 		state.Running = health.Running
+
+		// The first poll after a manager restart learns the state rather than assuming one:
+		// a server the owner left stopped is not a crash waiting to be caught.
+		if expectedFor(node.ID) == "" {
+			if health.Running {
+				setExpected(node.ID, "running")
+			} else {
+				setExpected(node.ID, "stopped")
+			}
+		}
+		state.Expected = expectedFor(node.ID)
+
 		state.Installed = health.InstalledMods
 		state.Version = health.Version
 		state.Identified = health.Identified
@@ -282,7 +318,7 @@ func harvestEvents(node nodes.Node) {
 // reaches the node on: a fleet dials its servers by container name or loopback, which no
 // player's game can use. The mod hands this address to a player it sends to another planet, so
 // getting it from anywhere else is how the mod came to name a different machine entirely.
-func destinationTable() map[string]map[string]string {
+func destinationTable() map[string]map[string]any {
 	topology := registry.Topology()
 
 	for _, node := range registry.List() {
@@ -296,10 +332,12 @@ func destinationTable() map[string]map[string]string {
 
 // topologySignature renders a destination table as a stable string, so "did this change" has
 // an answer that does not depend on map iteration order.
-func topologySignature(topology map[string]map[string]string) string {
+func topologySignature(topology map[string]map[string]any) string {
 	lines := make([]string, 0, len(topology))
 	for id, entry := range topology {
-		lines = append(lines, fmt.Sprintf("%s=%s@%s", id, entry["name"], entry["address"]))
+		surfaces, _ := entry["surfaces"].([]string)
+		lines = append(lines, fmt.Sprintf("%s=%v@%v@%v@%v",
+			id, entry["name"], entry["address"], entry["kind"], surfaces))
 	}
 	sort.Strings(lines)
 
@@ -353,8 +391,11 @@ func pushTopology() {
 	defer topologyMu.Unlock()
 
 	pushed := 0
+	// Every instance is a destination, external included; only hosted ones can be told.
+	all := registry.List()
+	hosted := registry.Hosted()
 
-	for _, node := range registry.List() {
+	for _, node := range hosted {
 		running := isRunning(node.ID)
 
 		// A server that has just appeared has been told nothing, whatever the manager
@@ -366,7 +407,7 @@ func pushTopology() {
 		// What the node says it holds decides this, not what the manager remembers
 		// sending it. A world created a moment ago knows none of the others, and catching
 		// that between two polls is not something a poll can promise.
-		expected := len(registry.List()) - 1
+		expected := len(all) - 1
 		reported, saidSomething := reportedDestinations(node.ID)
 		needsIt := !saidSomething || reported != expected
 
@@ -398,7 +439,7 @@ func pushTopology() {
 	}
 
 	if pushed > 0 {
-		log.Printf("topology: pushed to %d/%d servers", pushed, len(registry.List()))
+		log.Printf("topology: pushed to %d/%d servers", pushed, len(hosted))
 	}
 }
 
@@ -417,7 +458,7 @@ func pushBody(player string) {
 		location = serverID
 	}
 
-	for _, node := range registry.List() {
+	for _, node := range registry.Hosted() {
 		if !isRunning(node.ID) {
 			continue
 		}
@@ -532,7 +573,13 @@ func mergeResearch(states map[string]ServerState) {
 	order := []string{}
 
 	for id, state := range states {
-		if !state.Reachable || !state.Running {
+		if !state.Reachable || !state.Running || state.External {
+			continue
+		}
+
+		// A custom instance is a sink: it may import the shared tree, but it never feeds it.
+		// Only planets sync.
+		if state.Node.Research != "" && state.Node.Research != "sync" {
 			continue
 		}
 
@@ -893,7 +940,7 @@ func bundle(w io.Writer) error {
 	archive := tar.NewWriter(gz)
 	defer archive.Close()
 
-	for _, node := range registry.List() {
+	for _, node := range registry.Hosted() {
 		// Ask the game to write its save now, so the bundle is current rather than
 		// as old as the last autosave. A server that is down is skipped: bundling
 		// five of six beats refusing to bundle at all.

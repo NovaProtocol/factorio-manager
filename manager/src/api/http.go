@@ -47,6 +47,14 @@ func NodeMiddleware(next http.Handler) http.Handler {
 			return
 		}
 
+		// An external instance has no node behind it. Every node-scoped call -- start, stop,
+		// logs, saves, mods, console -- is a call this manager cannot make.
+		if node.External {
+			WriteResponse(w, fmt.Sprintf("%s is an external instance; this manager does not control it", id))
+			w.WriteHeader(http.StatusConflict)
+			return
+		}
+
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), nodeContextKey, node)))
 	})
 }

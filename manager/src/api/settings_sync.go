@@ -64,7 +64,7 @@ func withoutGameAutosave(raw json.RawMessage) json.RawMessage {
 
 // normaliseSettings puts the fleet's copy of both settings files on every server.
 func normaliseSettings() {
-	fleet := registry.List()
+	fleet := registry.Hosted()
 
 	// Nothing held yet, so take the first server that answers as the fleet's copy.
 	if len(canonical.Server) == 0 || len(canonical.Game) == 0 {
@@ -181,7 +181,7 @@ func put(node nodes.Node, path string, body []byte) error {
 // FleetSettingsDefaultsHandler serves the defaults the settings page offers, taken from
 // whichever server is running rather than from a file in the manager's image.
 func FleetSettingsDefaultsHandler(w http.ResponseWriter, r *http.Request) {
-	for _, node := range registry.List() {
+	for _, node := range registry.Hosted() {
 		if !isRunning(node.ID) {
 			continue
 		}

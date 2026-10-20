@@ -71,7 +71,7 @@ func baseVersionOf(r *http.Request) factorio.Version {
 		}
 	}
 
-	for _, node := range registry.List() {
+	for _, node := range registry.Hosted() {
 		if health, err := registry.Health(node); err == nil && health.BaseModVersion != "" {
 			return parseBaseVersion(health.BaseModVersion)
 		}

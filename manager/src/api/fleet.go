@@ -139,6 +139,10 @@ func fleetAction(path string, payload any, timeout time.Duration, onlyRunning bo
 	out := map[string]string{}
 
 	for _, node := range registry.List() {
+		if node.External {
+			out[node.ID] = "external"
+			continue
+		}
 		if onlyRunning && !isRunning(node.ID) {
 			out[node.ID] = "not running"
 			continue
@@ -152,6 +156,7 @@ func fleetAction(path string, payload any, timeout time.Duration, onlyRunning bo
 			out[node.ID] = err.Error()
 			continue
 		}
+		markExpected(node.ID, path)
 		out[node.ID] = "ok"
 	}
 
@@ -185,7 +190,7 @@ func FleetStartHandler(w http.ResponseWriter, r *http.Request) {
 
 	// A start with an empty registry has nothing to wait for. Indexing it inside a goroutine
 	// would be a panic, and a panic outside an HTTP handler takes the whole manager down.
-	if list := registry.List(); len(list) > 0 {
+	if list := registry.Hosted(); len(list) > 0 {
 		first := list[0]
 		safeGo("the fleet start follow-up", func() {
 			waitForRunning(first, 5)
@@ -256,7 +261,7 @@ func TakeFleetSaveHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func takeFleetSave(name string) error {
-	servers := registry.List()
+	servers := registry.Hosted()
 	started := time.Now()
 
 	// Every server writes its save before anything is copied, so the archive is one
@@ -431,7 +436,7 @@ func LoadFleetSaveHandler(w http.ResponseWriter, r *http.Request) {
 	// its world in memory and writes it back when it stops, so a saving stop would put the
 	// world being replaced straight back over the one being loaded.
 	fleetOperation()
-	for _, node := range registry.List() {
+	for _, node := range registry.Hosted() {
 		if health, err := registry.Health(node); err != nil || !health.Running {
 			continue
 		}
@@ -442,7 +447,7 @@ func LoadFleetSaveHandler(w http.ResponseWriter, r *http.Request) {
 
 	// And waited for, because a file being written while the game is still shutting down
 	// is a file that gets written over.
-	for _, node := range registry.List() {
+	for _, node := range registry.Hosted() {
 		for i := 0; i < 30; i++ {
 			if health, err := registry.Health(node); err != nil || !health.Running {
 				break
@@ -592,7 +597,7 @@ func FleetCommandHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	out := map[string]string{}
-	for _, node := range registry.List() {
+	for _, node := range registry.Hosted() {
 		if !isRunning(node.ID) {
 			continue
 		}
@@ -616,7 +621,7 @@ func FleetCommandHandler(w http.ResponseWriter, r *http.Request) {
 func FleetSettingsHandler(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
-		for _, node := range registry.List() {
+		for _, node := range registry.Hosted() {
 			if !isRunning(node.ID) {
 				continue
 			}
@@ -658,7 +663,7 @@ func FleetSettingsHandler(w http.ResponseWriter, r *http.Request) {
 		storeCanonical()
 
 		out := map[string]string{}
-		for _, node := range registry.List() {
+		for _, node := range registry.Hosted() {
 			if !isReachable(node.ID) {
 				out[node.ID] = "unreachable"
 				continue
@@ -680,7 +685,7 @@ func FleetSettingsHandler(w http.ResponseWriter, r *http.Request) {
 func FleetGameSettingsHandler(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
-		for _, node := range registry.List() {
+		for _, node := range registry.Hosted() {
 			if !isRunning(node.ID) {
 				continue
 			}
@@ -709,7 +714,7 @@ func FleetGameSettingsHandler(w http.ResponseWriter, r *http.Request) {
 		storeCanonical()
 
 		out := map[string]string{}
-		for _, node := range registry.List() {
+		for _, node := range registry.Hosted() {
 			if !isReachable(node.ID) {
 				out[node.ID] = "unreachable"
 				continue
@@ -731,7 +736,7 @@ func FleetGameSettingsHandler(w http.ResponseWriter, r *http.Request) {
 func FleetLogsHandler(w http.ResponseWriter, r *http.Request) {
 	out := map[string][]string{}
 
-	for _, node := range registry.List() {
+	for _, node := range registry.Hosted() {
 		var lines []string
 		if err := registry.Read(node, "/log/tail", &lines); err != nil {
 			out[node.ID] = []string{fmt.Sprintf("(no log: %s)", err)}
@@ -865,7 +870,7 @@ func pushPlatforms() {
 	delivered := 0
 	refused := 0
 
-	for _, node := range registry.List() {
+	for _, node := range registry.Hosted() {
 		if !isReachable(node.ID) {
 			continue
 		}

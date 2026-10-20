@@ -111,8 +111,16 @@ func (config *Config) loadNodes() {
 	}
 
 	for _, node := range config.Nodes {
-		if node.ID == "" || node.API == "" {
-			log.Fatalf("every server in SERVERS_JSON needs an id and an api address (got %+v)", node)
+		if node.ID == "" {
+			log.Fatalf("every server in SERVERS_JSON needs an id (got %+v)", node)
+		}
+		// An external instance is never contacted, so it has no API; it is addressed by the
+		// ip:port a player dials instead.
+		if node.External && node.Address == "" {
+			log.Fatalf("external server %q needs an address", node.ID)
+		}
+		if !node.External && node.API == "" {
+			log.Fatalf("server %q needs an api address (or \"external\": true)", node.ID)
 		}
 	}
 
