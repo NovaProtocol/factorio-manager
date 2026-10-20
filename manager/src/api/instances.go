@@ -554,13 +554,16 @@ func DeleteInstanceHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// An external instance is assumed running (the manager never sees it), so "running"
-	// cannot be a reason to refuse deleting the entry. A hosted one must be stopped, and
-	// its directories are purged through the master before the entry goes.
-	if !node.External && isRunning(id) {
-		fail(w, http.StatusConflict, "stop %s before deleting it", node.Name)
-		return
-	}
+	// cannot be a reason to refuse deleting the entry. A hosted one is stopped first: the
+	// instance is going away, so there is nothing worth making the owner stop by hand for.
 	if !node.External {
+		if isRunning(id) {
+			if err := registry.Post(node, "/kill", map[string]string{}, nil, nodes.WriteTimeout); err != nil {
+				fail(w, http.StatusBadGateway, "could not stop %s before deleting it: %s", node.Name, err)
+				return
+			}
+			setExpected(id, "stopped")
+		}
 		if err := deprovisionInstance(id); err != nil {
 			fail(w, http.StatusBadGateway, "%s", err)
 			return
