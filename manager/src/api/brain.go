@@ -91,6 +91,10 @@ func SetRegistry(list *nodes.Registry) {
 	// Before anything is pushed anywhere: a manager with no set of its own runs the
 	// connector mod from its release.
 	ensureModSet()
+
+	// A node master owns its instances' API ports. Taking them from it means the seed does
+	// not have to repeat them, and an instance created at runtime is adopted on a restart.
+	reconcileWithMaster()
 }
 
 // StartPoller runs the fleet's own loop: refresh the board, push what changed, and
@@ -338,17 +342,14 @@ func destinationTable() map[string]map[string]any {
 }
 
 // topologySignature renders a destination table as a stable string, so "did this change" has
-// an answer that does not depend on map iteration order.
+// an answer that does not depend on map iteration order. JSON is the renderer because it
+// sorts map keys and carries the surface forms without a hand-written format.
 func topologySignature(topology map[string]map[string]any) string {
-	lines := make([]string, 0, len(topology))
-	for id, entry := range topology {
-		surfaces, _ := entry["surfaces"].([]string)
-		lines = append(lines, fmt.Sprintf("%s=%v@%v@%v@%v",
-			id, entry["name"], entry["address"], entry["kind"], surfaces))
+	encoded, err := json.Marshal(topology)
+	if err != nil {
+		return fmt.Sprintf("%v", topology)
 	}
-	sort.Strings(lines)
-
-	return strings.Join(lines, ",")
+	return string(encoded)
 }
 
 // pushTopology hands every running node the destination table for its mod.

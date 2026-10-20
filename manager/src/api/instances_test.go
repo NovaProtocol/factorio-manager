@@ -72,8 +72,11 @@ func TestTopologyCarriesEveryInstanceAndItsSurfaces(t *testing.T) {
 	if got := topology["bps"]["address"]; got != "10.0.0.5:34197" {
 		t.Fatalf("external address is %v", got)
 	}
-	surfaces, ok := topology["bps"]["surfaces"].([]string)
+	surfaces, ok := topology["bps"]["surfaces"].([]nodes.Surface)
 	if !ok || len(surfaces) != 2 {
 		t.Fatalf("surfaces are %v", topology["bps"]["surfaces"])
+	}
+	if surfaces[0].ID == "" || surfaces[1].ID == "" {
+		t.Fatalf("surface ids did not survive: %v", surfaces)
 	}
 }
