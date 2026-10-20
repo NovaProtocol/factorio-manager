@@ -99,16 +99,18 @@ re-applies the configured credentials.
 | `ADMIN_USER` | yes | — | Username of the manager's own admin account |
 | `ADMIN_PASS` | yes | — | Password of that account |
 | `COOKIE_ENCRYPTION_KEY` | yes | — | Base64 key signing the session cookie; must decode to 16, 24 or 32 bytes (`openssl rand -base64 32`) |
-| `SERVERS_JSON` | yes | — | The topology: a JSON array of `{id, name, api, address, kind}` |
+| `SERVERS_JSON` | yes | — | The core topology: a JSON array of `{id, name, address, kind}`. `api` is optional when `NODE_MASTER` is set |
+| `NODE_MASTER` | no | — | The node master's URL (`http://fmp_node:8080`). Hosted instances' API ports are taken from it, and an instance it knows is adopted on a restart |
 | `COOKIE_SECURE` | no | `true` | Behind plain HTTP set `false`, or the browser discards the `Secure` cookie and login never sticks |
 | `POLL_SECONDS` | no | `5` | How often every node is polled |
 | `FSM_STATE_DIR` | no | `/opt/fsm-data` | Where the manager keeps its own state: its accounts, the mod set, the packs, the dial addresses, what each server opens on a load, and the settings reference |
 
-`SERVERS_JSON` is where each server's **api** (the node's address on the stack
-network, e.g. `http://fmp_nauvis:8080`) and **address** (the one a *client* dials, e.g.
-`192.168.18.63:34200`) are stated. The address must be the **game port**: pointing a
-player at an RCON port produces a prompt that reads correctly and a client that sits at
-"connecting" until it gives up, with nothing logged anywhere.
+`SERVERS_JSON` is where each instance's **api** (the node's address on the stack network)
+and **address** (the one a *client* dials, e.g. `192.168.18.63:34200`) are stated. With a
+node master, **api** is optional: the master owns the ports and the manager adopts them at
+boot. The address must be the **game port**: pointing a player at an RCON port produces a
+prompt that reads correctly and a client that sits at "connecting" until it gives up, with
+nothing logged anywhere.
 
 ## Launching
 
@@ -120,7 +122,8 @@ or, against an existing installation:
 
 ```sh
 ADMIN_USER=you ADMIN_PASS=... COOKIE_ENCRYPTION_KEY=... \
-SERVERS_JSON='[{"id":"nauvis","name":"Nauvis Server","api":"http://fmp_nauvis:8080","address":"192.168.18.63:34200","kind":"planet"}]' \
+NODE_MASTER=http://fmp_node:8080 \
+SERVERS_JSON='[{"id":"nauvis","name":"Nauvis Server","address":"192.168.18.63:34200","kind":"planet"}]' \
 FSM_DATA_DIR=/where/the/state/lives docker compose up -d
 ```
 
@@ -136,10 +139,10 @@ behind the settings reference. It is never started as a server.
 
 ## Deploying it
 
-This directory is one part of a single stack. The stack, and the six servers it runs
-beside this manager, are described by `compose.yaml` at the repository root, and
-`README.md` there is where the variables and the layout are written down. What follows is
-only what this part needs:
+This directory is one part of a single stack. The stack, and the instances its node master
+hosts, are described by `compose.yaml` at the repository root, and `README.md` there is
+where the variables and the layout are written down. What follows is only what this part
+needs:
 
 ```
 ADMIN_USER=admin
@@ -148,11 +151,12 @@ COOKIE_ENCRYPTION_KEY=...
 FMP_ROOT=/path/to/the/fleet/state
 FMP_MANAGER_BIND=192.168.18.63
 FMP_MANAGER_PORT=8090
-SERVERS_JSON=[{"id":"nauvis","name":"Nauvis Server","api":"http://fmp_nauvis:8080","address":"192.168.18.63:34200","kind":"planet"}, ...]
+NODE_MASTER=http://fmp_node:8080
+SERVERS_JSON=[{"id":"nauvis","name":"Nauvis Server","address":"192.168.18.63:34200","kind":"planet"}, ...]
 ```
 
-The same six ids appear in `node/`, because a node has to know which planet it is. The
-manager is the one that turns them into a topology.
+The core ids are also the node master's instance ids. The manager is the one that turns
+them into a topology.
 
 `FMP_WEB_BIND` and `FMP_WEB_PORT` are what the root compose publishes the interface on.
 

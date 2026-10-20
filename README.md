@@ -54,9 +54,9 @@ the connector mod's pinned build, so a first start works with nothing configured
 ## Deploying it
 
 This repository is a **git stack** in Dockhand: it clones it, builds both images on the
-host and runs `compose.yaml`, which is the whole system — the manager plus the six nodes.
-They reach each other over HTTP by container name on the stack's own network, which is the
-only route between them.
+host and runs `compose.yaml`, which is the whole system — the manager plus the node master
+that hosts every instance. The manager reaches the master and each instance's API over HTTP
+by container name on the stack's own network, which is the only route between them.
 
 The values a host has to state for itself live in the stack's environment, not in
 `compose.yaml`:
@@ -66,7 +66,7 @@ The values a host has to state for itself live in the stack's environment, not i
 | `ADMIN_USER` | yes | The manager's own admin account |
 | `ADMIN_PASS` | yes | Its password |
 | `COOKIE_ENCRYPTION_KEY` | yes | Base64 signing key; must decode to 16, 24 or 32 bytes (`openssl rand -base64 32`) |
-| `SERVERS_JSON` | yes | The topology: a JSON array of `{id, name, api, address, kind}` |
+| `SERVERS_JSON` | yes | The core topology: a JSON array of `{id, name, address, kind}`. `api` is optional: the node master owns the API ports and the manager takes them at boot |
 | `FMP_ROOT` | yes | Where the fleet's state lives: saves, mods, config, the shared download cache, and the manager's own state |
 | `FMP_BIND` | yes | The address the game ports bind — the one a Factorio client dials |
 | `FMP_RCON_PASS` | yes | What every node starts its server with |
@@ -76,16 +76,18 @@ The values a host has to state for itself live in the stack's environment, not i
 | `COOKIE_SECURE` | no | `false` is what makes login stick over plain HTTP |
 | `POLL_SECONDS` | no | `5` |
 
-`SERVERS_JSON` names each node twice on purpose: **api** is where the manager reaches it
-on this stack's network (`http://fmp_nauvis:8080`), and **address** is what a *client*
-dials (`192.168.18.63:34200`). The address must be the **game port**: pointing a player
-at an RCON port produces a prompt that reads correctly and a client that sits at
-"connecting" until it gives up, with nothing logged anywhere.
+`SERVERS_JSON` names each instance twice on purpose: **api** is where the manager reaches
+it on this stack's network, and **address** is what a *client* dials
+(`192.168.18.63:34200`). With `NODE_MASTER` set, the master allocates each hosted
+instance's API port and the manager adopts it at boot, so the seed does not have to repeat
+them. The address must be the **game port**: pointing a player at an RCON port produces a
+prompt that reads correctly and a client that sits at "connecting" until it gives up, with
+nothing logged anywhere.
 
 ## Layout
 
 ```
-compose.yaml        the whole stack: manager + six nodes
+compose.yaml        the whole stack: manager + the node master
 manager/            the manager (see manager/README.md)
 node/               the node (see node/README.md)
 ```
