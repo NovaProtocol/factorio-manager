@@ -420,6 +420,45 @@ func reconcileWithMaster() {
 	}
 }
 
+// deprovisionInstance removes a hosted instance through the master: it stops the game if it
+// is somehow still up and deletes the instance's directory. A 404 means it was already gone,
+// which is the state the caller wants, not a failure.
+func deprovisionInstance(id string) error {
+	master := strings.TrimSuffix(strings.TrimSpace(bootstrap.GetConfig().NodeMaster), "/")
+	if master == "" {
+		return fmt.Errorf("this manager has no NODE_MASTER, so it cannot remove a hosted instance")
+	}
+
+	client := &http.Client{Timeout: 60 * time.Second}
+	request, err := http.NewRequest(http.MethodDelete,
+		master+"/instances/"+url.PathEscape(id)+"?force=true&purge=true", nil)
+	if err != nil {
+		return err
+	}
+
+	response, err := client.Do(request)
+	if err != nil {
+		return fmt.Errorf("the node master did not answer: %w", err)
+	}
+	defer response.Body.Close()
+
+	if response.StatusCode == http.StatusNotFound {
+		return nil
+	}
+	if response.StatusCode != http.StatusOK {
+		var message struct {
+			Error string `json:"error"`
+		}
+		_ = json.NewDecoder(response.Body).Decode(&message)
+		if message.Error == "" {
+			message.Error = response.Status
+		}
+		return fmt.Errorf("the node master refused to remove %s: %s", id, message.Error)
+	}
+
+	return nil
+}
+
 // UpdateInstanceHandler changes one instance. Renaming and re-addressing are free; turning
 // hosting on or off is a lifecycle decision and is refused while the game runs.
 func UpdateInstanceHandler(w http.ResponseWriter, r *http.Request) {
@@ -514,9 +553,18 @@ func DeleteInstanceHandler(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusConflict, "%s is part of the fleet's core and cannot be deleted", node.Name)
 		return
 	}
-	if isRunning(id) {
+	// An external instance is assumed running (the manager never sees it), so "running"
+	// cannot be a reason to refuse deleting the entry. A hosted one must be stopped, and
+	// its directories are purged through the master before the entry goes.
+	if !node.External && isRunning(id) {
 		fail(w, http.StatusConflict, "stop %s before deleting it", node.Name)
 		return
+	}
+	if !node.External {
+		if err := deprovisionInstance(id); err != nil {
+			fail(w, http.StatusBadGateway, "%s", err)
+			return
+		}
 	}
 
 	if !registry.Remove(id) {
