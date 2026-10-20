@@ -523,25 +523,20 @@ func registerModInterface(mux *http.ServeMux, node *Node) {
 
 	// The rest of the topology, for this server to hand to its mod. The manager owns
 	// the content; the node only carries it into Lua.
+	//
+	// The entries are passed through whole rather than field by field: surfaces, primary and
+	// editor are part of the topology now, and a node that rebuilt the map from three known
+	// fields would silently drop them.
 	mux.HandleFunc("POST /topology", func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
-			Servers map[string]struct {
-				Name    string `json:"name"`
-				Address string `json:"address"`
-				Kind    string `json:"kind"`
-			} `json:"servers"`
+			Servers map[string]map[string]any `json:"servers"`
 		}
 		if err := decode(r, &body); err != nil {
 			errorJSON(w, http.StatusBadRequest, fmt.Errorf("servers is required"))
 			return
 		}
 
-		servers := map[string]map[string]string{}
-		for id, server := range body.Servers {
-			servers[id] = map[string]string{
-				"name": server.Name, "address": server.Address, "kind": server.Kind,
-			}
-		}
+		servers := body.Servers
 
 		value, err := node.submit("topology", time.Minute, func() (any, error) {
 			out, err := node.modCall("set_topology", servers)

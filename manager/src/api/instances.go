@@ -69,6 +69,10 @@ func instanceViews() []instanceView {
 	list := registry.List()
 	out := make([]instanceView, 0, len(list))
 	for _, node := range list {
+		// A planet owns its planet even when the seed did not say so.
+		if len(node.Surfaces) == 0 && node.Kind == "planet" {
+			node.Surfaces = []nodes.Surface{{ID: node.ID, Kind: "planet", Primary: true}}
+		}
 		out = append(out, instanceView{
 			Node:     node,
 			Internal: !node.External,
@@ -175,6 +179,7 @@ func CreateInstanceHandler(w http.ResponseWriter, r *http.Request) {
 		External: true,
 		Address:  address,
 		Research: body.research("none"),
+		Editor:   body.Editor,
 		Surfaces: body.Surfaces,
 	}
 
@@ -211,6 +216,7 @@ func UpdateInstanceHandler(w http.ResponseWriter, r *http.Request) {
 	if body.Research != "" {
 		node.Research = body.research(node.Research)
 	}
+	node.Editor = body.Editor
 	if body.Surfaces != nil {
 		node.Surfaces = body.Surfaces
 	}

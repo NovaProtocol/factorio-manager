@@ -1,61 +1,117 @@
 import React, {useEffect, useState} from "react";
 import Panel from "../../../components/Panel";
 import Button from "../../../components/Button";
+import ConfirmDialog from "../../../components/ConfirmDialog";
 import client from "../../../../api/client";
+import CustomServers from "./CustomServers";
+import {instanceName} from "./names";
 
-// Where each server tells players to look for it.
+// The fleet's instances, and where each one tells players to look for it.
 //
 // The address a node carries is the one the *manager* reaches it on, which is not always the
-// one a player's game should be handed -- the same fleet answers on a LAN address and on a
-// tailnet one, and a game can only be given one of them. This is that choice, per server.
+// one a player's game should be handed. That choice belongs here, per instance. The internal
+// checkbox says whether this manager hosts the instance at all; an external one is assumed to
+// exist and work.
 const Addresses = () => {
-    const [addresses, setAddresses] = useState({});
+    const [instances, setInstances] = useState([]);
     const [draft, setDraft] = useState({});
     const [saving, setSaving] = useState(null);
     const [saved, setSaved] = useState(null);
+    const [confirm, setConfirm] = useState(null);
+    const [error, setError] = useState(null);
 
-    const load = () => client.get('/api/fleet/address').then(response => {
-        setAddresses(response.data);
-        setDraft(response.data);
+    const load = () => client.get("/api/instances").then(response => {
+        setInstances(response.data);
+        const addresses = {};
+        response.data.forEach(instance => {
+            addresses[instance.id] = instance.address || "";
+        });
+        setDraft(addresses);
     });
 
     useEffect(() => {
         load();
     }, []);
 
-    const save = id => {
+    const update = (id, payload) => client.post(`/api/instances/${id}`, payload).then(load);
+
+    const saveAddress = id => {
         setSaving(id);
-        client.post('/api/fleet/address', {id, address: draft[id] || ''})
-            .then(load)
-            .then(() => setSaved(id))
+        setError(null);
+        update(id, {address: draft[id] || ""})
+            .then(() => {
+                setSaved(id);
+                setTimeout(() => setSaved(null), 1500);
+            })
+            .catch(err => setError(err.response?.data?.error || "could not save the address"))
             .finally(() => setSaving(null));
     };
 
+    const setInternal = (instance, internal) => {
+        setError(null);
+        return update(instance.id, {internal}).catch(err => {
+            setError(err.response?.data?.error || "could not change hosting");
+        });
+    };
+
+    const core = instances.filter(instance => instance.kind !== "custom");
+    const custom = instances.filter(instance => instance.kind === "custom");
+    const planets = instances.filter(instance => instance.kind === "planet").map(instance => instance.id);
+
     return (
-        <Panel
-            className="mb-6"
-            title="Player-facing address"
-            content={
-                <>
-                    <p className="mb-4 text-gray-light">
-                        The address the fleet hands a game when it sends a player to another
-                        server. It has to be reachable by the player's own machine, which is
-                        not always the address the manager talks to the server on. Empty it
-                        to go back to the server's configured address.
+        <>
+            <Panel
+                className="mb-6"
+                title="Server Instances"
+                content={
+                    <>
+                        {error && <p className="mb-4 text-red">{error}</p>}
+                        {core.map(instance => (
+                            <div key={instance.id} className="flex flex-wrap items-center mb-2">
+                                <span className="w-40 shrink-0">{instanceName(instance)}</span>
+                                <input
+                                    className="shadow appearance-none border py-1 px-2 text-black mr-2 w-64"
+                                    value={draft[instance.id] === undefined ? "" : draft[instance.id]}
+                                    onChange={event => setDraft({...draft, [instance.id]: event.target.value})}/>
+                                <Button size="sm" isLoading={saving === instance.id}
+                                        onClick={() => saveAddress(instance.id)}>Save</Button>
+                                <label className="ml-4 flex items-center text-sm">
+                                    <input
+                                        className="mr-2 leading-tight"
+                                        type="checkbox"
+                                        checked={Boolean(instance.internal)}
+                                        onChange={event => {
+                                            if (event.target.checked) {
+                                                setInternal(instance, true);
+                                            } else {
+                                                setConfirm(instance);
+                                            }
+                                        }}/>
+                                    Internal
+                                </label>
+                                {saved === instance.id && <span className="ml-2 text-xs text-green">saved</span>}
+                            </div>
+                        ))}
+                        {core.length === 0 && <p className="text-gray-light">No instances reported.</p>}
+                    </>
+                }
+            />
+            <ConfirmDialog
+                title="Make this instance external?"
+                content={
+                    <p>
+                        The manager will stop supervising {confirm ? instanceName(confirm) : "this server"}
+                        {" "}and assume an instance exists at its address. Its container is stopped, not
+                        deleted, so this can be undone.
                     </p>
-                    {Object.keys(addresses).sort().map(id => (
-                        <div key={id} className="flex items-center mb-2">
-                            <span className="w-32 shrink-0">{id}</span>
-                            <input className="shadow appearance-none border py-1 px-2 text-black mr-2"
-                                   value={draft[id] === undefined ? "" : draft[id]}
-                                   onChange={event => setDraft({...draft, [id]: event.target.value})}/>
-                            <Button size="sm" isLoading={saving === id} onClick={() => save(id)}>Save</Button>
-                            {saved === id && <span className="ml-2 text-xs text-green">saved</span>}
-                        </div>
-                    ))}
-                </>
-            }
-        />
+                }
+                isOpen={confirm !== null}
+                close={() => setConfirm(null)}
+                onSuccess={() => setInternal(confirm, false)}
+                confirmLabel="Make external"
+            />
+            <CustomServers instances={custom} planets={planets} reload={load}/>
+        </>
     );
 };
 
