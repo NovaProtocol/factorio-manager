@@ -2,8 +2,10 @@ package api
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 
@@ -23,12 +25,19 @@ const authenticatedUserKey contextKey = "authenticatedUser"
 
 type User bootstrap.User
 
-// sessionCookieName is the cookie this manager keeps its session in. It is
-// deliberately not "authentication": cookies are scoped by host, not by port,
-// so the legacy manager running on the same host would overwrite this session
-// (and this manager would delete its cookie as unreadable). A distinct name
-// lets both managers share a host without signing each other out.
-const sessionCookieName = "factorio_multiworld_session"
+// sessionCookieName is the cookie this manager keeps its session in. It carries a short hash
+// of this manager's key: cookies are scoped by host, not by port, so two managers on one host
+// with different keys would otherwise overwrite each other's cookie (and each delete the
+// other's as unreadable). A key-derived name keeps them apart.
+//
+// Two managers sharing a key still share a session. That is why every deployment gets its own
+// key; the name only stops the same-host collision.
+var sessionCookieName = "factorio_multiworld_session"
+
+func sessionCookieFor(key []byte) string {
+	sum := sha256.Sum256(key)
+	return fmt.Sprintf("factorio_multiworld_session_%x", sum[:4])
+}
 
 type Auth struct {
 	db *gorm.DB
@@ -49,6 +58,7 @@ func SetupAuth() {
 		log.Printf("Error decoding base64 cookie encryption key: %s", err)
 		panic(err)
 	}
+	sessionCookieName = sessionCookieFor(cookieEncryptionKey)
 	sessionStore = sessions.NewCookieStore(cookieEncryptionKey)
 	sessionStore.Options = &sessions.Options{
 		Path:   "/",
