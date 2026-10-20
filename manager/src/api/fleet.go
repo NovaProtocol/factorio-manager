@@ -621,29 +621,19 @@ func FleetCommandHandler(w http.ResponseWriter, r *http.Request) {
 func FleetSettingsHandler(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
-		for _, node := range registry.Hosted() {
-			if !isRunning(node.ID) {
-				continue
-			}
-			response, err := registry.Stream(node, "/settings", nodes.ReadTimeout)
-			if err != nil {
-				continue
-			}
-			defer response.Body.Close()
-
+		// The settings are a file, not something the game computes. Read them from a
+		// running server if there is one, otherwise from a reachable stopped one: the
+		// page must not require starting a game to show them.
+		if raw, ok := fleetSettingsBytes(); ok {
 			w.Header().Set("Content-Type", "application/json;charset=UTF-8")
-			if _, err := io.Copy(w, response.Body); err != nil {
-				log.Printf("fleet settings: streaming from %s failed: %v", node.ID, err)
-			}
+			_, _ = w.Write(raw)
 			return
 		}
 
-		// The fleet's own copy, because there is nobody running to ask. Failing here is what made the
-		// settings page flash "Service not available" every time the world was down, which is a
-		// normal state rather than an error.
+		// The fleet's own copy, because nobody reachable has the file.
 		w.Header().Set("Content-Type", "application/json;charset=UTF-8")
 		if len(canonical.Server) > 0 {
-			WriteResponse(w, json.RawMessage(canonical.Server))
+			WriteResponse(w, json.RawMessage(withoutUnsafeSettings(withSettingsDefaults(canonical.Server))))
 			return
 		}
 		WriteResponse(w, map[string]any{})
@@ -657,8 +647,9 @@ func FleetSettingsHandler(w http.ResponseWriter, r *http.Request) {
 
 		// The edit becomes the fleet's copy as well as being written out, so a server that
 		// is down during the edit is brought into line when it comes back. The game's own
-		// autosave is off in what is written, whatever the edit said (see withoutGameAutosave).
-		raw = withoutGameAutosave(raw)
+		// autosave, auto-pause and pause permission are the manager's, whatever the edit
+		// said (see withoutUnsafeSettings).
+		raw = withoutUnsafeSettings(raw)
 		canonical.Server = raw
 		storeCanonical()
 
@@ -668,7 +659,7 @@ func FleetSettingsHandler(w http.ResponseWriter, r *http.Request) {
 				out[node.ID] = "unreachable"
 				continue
 			}
-			if err := registry.Put(node, "/settings", strings.NewReader(string(raw)), nil, nodes.WriteTimeout); err != nil {
+			if err := registry.Put(node, "/settings", strings.NewReader(string(settingsForNode(raw, node))), nil, nodes.WriteTimeout); err != nil {
 				out[node.ID] = err.Error()
 				continue
 			}
@@ -685,23 +676,12 @@ func FleetSettingsHandler(w http.ResponseWriter, r *http.Request) {
 func FleetGameSettingsHandler(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
-		for _, node := range registry.Hosted() {
-			if !isRunning(node.ID) {
-				continue
-			}
-			response, err := registry.Stream(node, "/game-settings", nodes.ReadTimeout)
-			if err != nil {
-				continue
-			}
-			defer response.Body.Close()
-
+		if raw, ok := fleetGameSettingsBytes(); ok {
 			w.Header().Set("Content-Type", "application/octet-stream")
-			if _, err := io.Copy(w, response.Body); err != nil {
-				log.Printf("fleet game settings: streaming from %s failed: %v", node.ID, err)
-			}
+			_, _ = w.Write(raw)
 			return
 		}
-		fail(w, http.StatusBadGateway, "no server is running to read the settings from")
+		fail(w, http.StatusBadGateway, "no reachable server has a game-settings file")
 
 	case http.MethodPut:
 		raw, err := io.ReadAll(io.LimitReader(r.Body, 4<<20))

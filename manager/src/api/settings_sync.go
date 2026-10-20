@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
@@ -30,54 +31,206 @@ type canonicalSettings struct {
 // on a fleet that is already in step, any of them is the fleet's settings.
 var canonical = &canonicalSettings{}
 
-// withoutGameAutosave turns the game's own autosave off, wherever a server-settings.json comes from.
+// withoutUnsafeSettings forces the settings the manager owns, wherever a server-settings.json
+// comes from.
 //
-// A dedicated server autosaves on its own timer, and six of those are six different moments of one
-// world -- which is exactly what the manager's own save exists to avoid (see savecycle.go). The key
-// is forced rather than left to whoever edits the file, because a settings file that turns it back
-// on would quietly reintroduce the split the manager is here to prevent.
-func withoutGameAutosave(raw json.RawMessage) json.RawMessage {
+//   - The game's own autosave is off: the manager saves the world on its own timer, and six
+//     game timers are six different moments of one world (see savecycle.go).
+//   - Auto-pause is off: pausing is the manager's decision, not the game's.
+//   - Only admins may pause: a non-admin must not be able to stop the world from the console.
+//
+// Name and description are left alone. They are the manager's, not the settings page's, so the
+// page does not offer them; changing them here would overwrite whatever the manager wrote.
+func withoutUnsafeSettings(raw json.RawMessage) json.RawMessage {
 	if len(raw) == 0 {
 		return raw
 	}
 
 	var settings map[string]any
 	if err := json.Unmarshal(raw, &settings); err != nil {
-		log.Printf("settings: could not read the server settings to switch the game's autosave off: %v", err)
+		log.Printf("settings: could not read the server settings to apply the fleet's rules: %v", err)
 		return raw
 	}
 
-	if settings["autosave_interval"] == float64(0) {
+	forced := []struct {
+		key   string
+		value any
+	}{
+		{"autosave_interval", float64(0)},
+		{"auto_pause", false},
+		{"auto_pause_when_players_connect", false},
+		{"only_admins_can_pause_the_game", true},
+	}
+
+	changed := false
+	for _, rule := range forced {
+		if settings[rule.key] != rule.value {
+			settings[rule.key] = rule.value
+			changed = true
+		}
+	}
+	if !changed {
 		return raw
 	}
 
-	settings["autosave_interval"] = 0
 	encoded, err := json.Marshal(settings)
 	if err != nil {
 		log.Printf("settings: could not write the server settings back: %v", err)
 		return raw
 	}
 
-	log.Print("settings: the game's own autosave is off; the manager saves the world")
 	return encoded
+}
+
+// withSettingsDefaults fills in keys a server's file does not have yet, from the manager's
+// own copy of Factorio's example. That is what makes `admins`, the networking limits and the
+// map-streaming limits appear on a fleet whose settings file predates them; the server's own
+// values always win.
+func withSettingsDefaults(raw []byte) []byte {
+	example := filepath.Join(managerFactorioDir, "data", "server-settings.example.json")
+	encoded, err := os.ReadFile(example)
+	if err != nil {
+		return raw
+	}
+
+	var defaults map[string]any
+	if err := json.Unmarshal(encoded, &defaults); err != nil {
+		return raw
+	}
+
+	var current map[string]any
+	if err := json.Unmarshal(raw, &current); err != nil {
+		return raw
+	}
+
+	// The example file leaves admins out when it is empty, but the fleet's copy needs the
+	// field so the page can show it and the save can carry it to every server.
+	if _, present := defaults["admins"]; !present {
+		defaults["admins"] = []any{}
+	}
+
+	for key, value := range current {
+		defaults[key] = value
+	}
+
+	merged, err := json.Marshal(defaults)
+	if err != nil {
+		return raw
+	}
+	return merged
+}
+
+// settingsForNode is the fleet's copy with this instance's name. Name and description are
+// the manager's, not the page's: every node must announce itself as the instance it is, even
+// though the page shows one shared settings file.
+func settingsForNode(raw []byte, node nodes.Node) []byte {
+	var settings map[string]any
+	if err := json.Unmarshal(raw, &settings); err != nil {
+		return raw
+	}
+	settings["name"] = node.Name
+
+	encoded, err := json.Marshal(settings)
+	if err != nil {
+		return raw
+	}
+	return encoded
+}
+
+// fleetSettingsBytes reads server-settings.json for the settings page.
+//
+// It is a file on every node, not something the game computes: a stopped fleet still has one,
+// and the page must not depend on starting a server to show it. A running server is preferred
+// because its file is the one in use; any reachable stopped server is a valid fallback.
+func fleetSettingsBytes() ([]byte, bool) {
+	for _, runningOnly := range []bool{true, false} {
+		for _, node := range registry.Hosted() {
+			if runningOnly && !isRunning(node.ID) {
+				continue
+			}
+			if !isReachable(node.ID) {
+				continue
+			}
+			raw, err := readAll(node, "/settings")
+			if err != nil {
+				continue
+			}
+			return withoutUnsafeSettings(withSettingsDefaults(raw)), true
+		}
+	}
+	return nil, false
+}
+
+// fleetGameSettingsBytes is the same for mod-settings.dat. It is binary, so it is not sanitized.
+func fleetGameSettingsBytes() ([]byte, bool) {
+	for _, runningOnly := range []bool{true, false} {
+		for _, node := range registry.Hosted() {
+			if runningOnly && !isRunning(node.ID) {
+				continue
+			}
+			if !isReachable(node.ID) {
+				continue
+			}
+			raw, err := readAll(node, "/game-settings")
+			if err != nil {
+				continue
+			}
+			return raw, true
+		}
+	}
+	return nil, false
+}
+
+// fleetSettingsDefaultsBytes asks a running server first, then a reachable stopped one. The
+// defaults are shipped with the Factorio build; a node without the build answers 404 and the
+// next one is tried.
+func fleetSettingsDefaultsBytes() ([]byte, bool) {
+	for _, runningOnly := range []bool{true, false} {
+		for _, node := range registry.Hosted() {
+			if runningOnly && !isRunning(node.ID) {
+				continue
+			}
+			if !isReachable(node.ID) {
+				continue
+			}
+			raw, err := readAll(node, "/settings/defaults")
+			if err != nil {
+				continue
+			}
+			return raw, true
+		}
+	}
+	return nil, false
 }
 
 // normaliseSettings puts the fleet's copy of both settings files on every server.
 func normaliseSettings() {
 	fleet := registry.Hosted()
 
-	// Nothing held yet, so take the first server that answers as the fleet's copy.
+	// Nothing held yet, so take the first server that answers as the fleet's copy. A
+	// running server is preferred, but the files are static: a reachable stopped server
+	// has the same settings and must not require the world to be up.
 	if len(canonical.Server) == 0 || len(canonical.Game) == 0 {
-		for _, node := range fleet {
-			if !isRunning(node.ID) {
-				continue
+		found := false
+		for _, runningOnly := range []bool{true, false} {
+			for _, node := range fleet {
+				if runningOnly && !isRunning(node.ID) {
+					continue
+				}
+				if !isReachable(node.ID) {
+					continue
+				}
+				if err := readCanonical(node); err != nil {
+					log.Printf("settings: could not read them from %s: %v", node.ID, err)
+					continue
+				}
+				log.Printf("settings: took the fleet's copy from %s", node.ID)
+				found = true
+				break
 			}
-			if err := readCanonical(node); err != nil {
-				log.Printf("settings: could not read them from %s: %v", node.ID, err)
-				continue
+			if found {
+				break
 			}
-			log.Printf("settings: took the fleet's copy from %s", node.ID)
-			break
 		}
 	}
 
@@ -92,7 +245,7 @@ func normaliseSettings() {
 		}
 
 		if len(canonical.Server) > 0 {
-			if err := put(node, "/settings", withoutGameAutosave(canonical.Server)); err != nil {
+			if err := put(node, "/settings", settingsForNode(withoutUnsafeSettings(canonical.Server), node)); err != nil {
 				log.Printf("settings: %s refused server-settings.json: %v", node.ID, err)
 			}
 		}
@@ -171,6 +324,10 @@ func readAll(node nodes.Node, path string) ([]byte, error) {
 	}
 	defer response.Body.Close()
 
+	if response.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("node answered %s", response.Status)
+	}
+
 	return io.ReadAll(io.LimitReader(response.Body, 4<<20))
 }
 
@@ -181,21 +338,9 @@ func put(node nodes.Node, path string, body []byte) error {
 // FleetSettingsDefaultsHandler serves the defaults the settings page offers, taken from
 // whichever server is running rather than from a file in the manager's image.
 func FleetSettingsDefaultsHandler(w http.ResponseWriter, r *http.Request) {
-	for _, node := range registry.Hosted() {
-		if !isRunning(node.ID) {
-			continue
-		}
-
-		response, err := registry.Stream(node, "/settings/defaults", nodes.ReadTimeout)
-		if err != nil {
-			continue
-		}
-		defer response.Body.Close()
-
+	if raw, ok := fleetSettingsDefaultsBytes(); ok {
 		w.Header().Set("Content-Type", "application/json;charset=UTF-8")
-		if _, err := io.Copy(w, response.Body); err != nil {
-			log.Printf("settings defaults: streaming from %s failed: %v", node.ID, err)
-		}
+		_, _ = w.Write(raw)
 		return
 	}
 

@@ -2,7 +2,7 @@ import Panel from "../components/Panel";
 import React, {useEffect, useState} from "react";
 import settingsResource from "../../api/resources/settings";
 import Button from "../components/Button";
-import {CheckboxField, NumberField, SettingGroup, SettingRow, TextField} from "../components/SettingsControls";
+import {CheckboxField, Dropdown, NumberField, SettingGroup, SettingRow, TextField} from "../components/SettingsControls";
 import Addresses from "./ServerSettings/components/Addresses";
 import Autosave from "./ServerSettings/components/Autosave";
 
@@ -45,14 +45,37 @@ const CATEGORIES = [
     },
 ];
 
+// The manager owns the names; the game must not own autosave or auto-pause; the fleet
+// enforces the pause permission itself. None of those are editable here.
+const HIDDEN_KEYS = new Set([
+    'name', 'description',
+    'auto_pause', 'auto_pause_when_players_connect',
+    'autosave_interval', 'autosave_slots', 'autosave_only_on_server', 'non_blocking_saving',
+]);
+
+const ALLOW_COMMANDS = [
+    {value: 'true', label: 'Everyone'},
+    {value: 'admins-only', label: 'Admins only'},
+    {value: 'false', label: 'Nobody'},
+];
+
 const ServerSettings = () => {
 
     const [settings, setSettings] = useState();
     const [defaults, setDefaults] = useState({});
     const [edits, setEdits] = useState({});
     const [isSaving, setIsSaving] = useState(false);
+    const [loadError, setLoadError] = useState(null);
 
-    const load = () => settingsResource.server.list().then(setSettings);
+    const load = () => settingsResource.server.list()
+        .then(next => {
+            setSettings(next);
+            setLoadError(null);
+        })
+        .catch(err => {
+            setSettings({});
+            setLoadError(err.response?.data?.error || "Could not read the fleet's settings.");
+        });
 
     useEffect(() => {
         load();
@@ -89,13 +112,34 @@ const ServerSettings = () => {
 
     if (settings) {
         Object.keys(settings).forEach(key => {
-            if (key.startsWith('_comment_')) {
+            if (key.startsWith('_comment_') || HIDDEN_KEYS.has(key)) {
                 return;
             }
 
             const value = current(key);
             const comment = settings['_comment_' + key];
             const description = Array.isArray(comment) ? comment.join(' ') : comment;
+
+            if (key === 'allow_commands') {
+                rows.push(
+                    <SettingRow key={key} label={prettify(key)} note={noteFor(key)} description={description}>
+                        <Dropdown value={String(value)} options={ALLOW_COMMANDS}
+                                  onChange={next => setValue(key, next)}/>
+                    </SettingRow>
+                );
+                return;
+            }
+
+            // The fleet decides who may pause; showing it enabled would suggest the page can
+            // turn the rule off. The manager also forces it true in every file it writes.
+            if (key === 'only_admins_can_pause_the_game') {
+                rows.push(
+                    <SettingRow key={key} label={prettify(key)} note="enforced by the fleet" description={description}>
+                        <CheckboxField checked={true} disabled={true} onChange={() => undefined}/>
+                    </SettingRow>
+                );
+                return;
+            }
 
             if (key === 'visibility' && value && typeof value === 'object') {
                 rows.push(
@@ -152,7 +196,8 @@ const ServerSettings = () => {
         grouped.get(category ? category.title : 'Other').push(row);
     });
 
-    const content = (
+    const hasRows = rows.length > 0;
+    const content = hasRows ? (
         <>
             {Array.from(grouped.entries())
                 .filter(([, groupRows]) => groupRows.length)
@@ -163,6 +208,12 @@ const ServerSettings = () => {
                     </React.Fragment>
                 ))}
         </>
+    ) : (
+        <p className="text-gray-light">
+            {loadError || (settings
+                ? "The fleet has no server-settings.json yet. Start a server once, or add the file to a node."
+                : "Loading the fleet's settings…")}
+        </p>
     );
 
     return (
@@ -173,7 +224,8 @@ const ServerSettings = () => {
                 title="Server Settings"
                 content={content}
                 actions={
-                    <Button size="sm" type="success" isLoading={isSaving} onClick={save}>Save</Button>
+                    <Button size="sm" type="success" isLoading={isSaving} isDisabled={!hasRows}
+                            onClick={save}>Save</Button>
                 }
             />
         </form>
