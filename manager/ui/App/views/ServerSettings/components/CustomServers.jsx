@@ -27,6 +27,11 @@ const CustomServers = ({instances, planets, reload}) => {
     const [deleting, setDeleting] = useState(null);
     const [surfaceEditing, setSurfaceEditing] = useState(null);
     const [surfaceDeleting, setSurfaceDeleting] = useState(null);
+    // The surfaces editor is its own modal, opened from the row. It is the obvious place to
+    // change a surface, rather than a section buried at the bottom of the server form.
+    const [surfaceOwner, setSurfaceOwner] = useState(null);
+    const [surfaceError, setSurfaceError] = useState(null);
+    const [savingSurfaces, setSavingSurfaces] = useState(false);
 
     const openNew = () => {
         setForm({...blankForm});
@@ -72,6 +77,28 @@ const CustomServers = ({instances, planets, reload}) => {
 
     const remove = instance => client.delete(`/api/instances/${instance.id}`).then(reload);
 
+    const openSurfaces = instance => {
+        setSurfaces((instance.surfaces || []).map(surface => ({...surface})));
+        setSurfaceError(null);
+        setSurfaceOwner(instance);
+    };
+
+    const closeSurfaces = () => {
+        setSurfaceOwner(null);
+        setSurfaceEditing(null);
+        setSurfaceDeleting(null);
+    };
+
+    const saveSurfaces = () => {
+        setSavingSurfaces(true);
+        setSurfaceError(null);
+        client.post(`/api/instances/${surfaceOwner.id}`, {surfaces})
+            .then(reload)
+            .then(closeSurfaces)
+            .catch(err => setSurfaceError(err.response?.data?.error || "could not save the surfaces"))
+            .finally(() => setSavingSurfaces(false));
+    };
+
     const saveSurface = surface => {
         if (surfaceEditing === "new") {
             setSurfaces([...surfaces, {...surface, primary: surfaces.length === 0}]);
@@ -105,6 +132,8 @@ const CustomServers = ({instances, planets, reload}) => {
                                 <span className="w-28 mr-2 text-xs text-gray-light">
                                     {(instance.research || "none")} research
                                 </span>
+                                <Button size="sm" className="mr-2"
+                                        onClick={() => openSurfaces(instance)}>Surfaces</Button>
                                 <Button size="sm" className="mr-2"
                                         onClick={() => openEdit(instance)}>Edit</Button>
                                 <Button size="sm" type="danger"
@@ -190,6 +219,41 @@ const CustomServers = ({instances, planets, reload}) => {
                     <>
                         <Button size="sm" className="mr-2" onClick={close}>Cancel</Button>
                         <Button size="sm" type="success" isLoading={saving} onClick={save}>Save</Button>
+                    </>
+                }
+            />
+
+            <Modal
+                title={surfaceOwner ? `Surfaces — ${instanceName(surfaceOwner)}` : "Surfaces"}
+                isOpen={surfaceOwner !== null}
+                content={
+                    <>
+                        {surfaceError && <p className="mb-3 text-red">{surfaceError}</p>}
+                        {surfaces.map((surface, index) => (
+                            <div key={surface.id || index} className="flex items-center mb-2">
+                                <span className="w-48 shrink-0">{surface.id}</span>
+                                <span className="w-24 text-xs text-gray-light">
+                                    {surface.primary ? "primary" : "custom"}
+                                </span>
+                                <Button size="sm" className="mr-2"
+                                        onClick={() => setSurfaceEditing(index)}>Edit</Button>
+                                <Button size="sm" type="danger"
+                                        isDisabled={surface.primary}
+                                        onClick={() => setSurfaceDeleting(index)}>Delete</Button>
+                            </div>
+                        ))}
+                        {surfaces.length === 0 && (
+                            <p className="mb-3 text-gray-light">No surfaces yet.</p>
+                        )}
+                        <Button size="sm" onClick={() => setSurfaceEditing("new")}>Add surface</Button>
+                    </>
+                }
+                actions={
+                    <>
+                        <Button size="sm" className="mr-2" onClick={closeSurfaces}>Cancel</Button>
+                        <Button size="sm" type="success" isLoading={savingSurfaces}
+                                isDisabled={surfaces.length === 0}
+                                onClick={saveSurfaces}>Save surfaces</Button>
                     </>
                 }
             />

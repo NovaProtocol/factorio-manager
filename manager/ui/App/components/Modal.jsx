@@ -8,10 +8,12 @@ const Modal = ({title, content, isOpen, actions = null}) => {
 
     return ReactDom.createPortal((isOpen &&
         <div className="relative z-40">
-            <div className="bg-black bg-opacity-75 fixed top-0 left-0 z-10 w-full min-h-screen">
+            {/* The overlay scrolls, not the page behind it: a form with this many options is
+                taller than a short window, and its Save button must stay reachable. */}
+            <div className="bg-black bg-opacity-75 fixed top-0 left-0 z-10 w-full h-full overflow-y-auto">
                 <Panel
                     title={title}
-                    className="w-1/3 mx-auto mt-6"
+                    className="w-1/3 mx-auto mt-6 mb-10"
                     content={content}
                     actions={actions}
                 />

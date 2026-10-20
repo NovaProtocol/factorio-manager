@@ -163,6 +163,15 @@ func CreateInstanceHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	body.Surfaces = surfaces
 
+	// A custom instance is a sink. It may copy the fleet's tree or unlock everything, but it
+	// is never a source, so `sync` is not a mode it can have.
+	mode, err := customResearchMode(body.Research)
+	if err != nil {
+		fail(w, http.StatusBadRequest, "%s", err)
+		return
+	}
+	body.Research = mode
+
 	internal := body.Internal == nil || *body.Internal
 	if internal {
 		node, err := provisionInstance(body)
@@ -194,7 +203,7 @@ func CreateInstanceHandler(w http.ResponseWriter, r *http.Request) {
 		Kind:     "custom",
 		External: true,
 		Address:  address,
-		Research: body.research("none"),
+		Research: body.Research,
 		Editor:   body.Editor,
 		Surfaces: body.Surfaces,
 	}
@@ -205,6 +214,22 @@ func CreateInstanceHandler(w http.ResponseWriter, r *http.Request) {
 	pushTopologySoon()
 
 	WriteResponse(w, instanceView{Node: node, Internal: false})
+}
+
+// customResearchMode is the one place a custom instance's mode is validated. It may import
+// (copy once), unlock everything (all), or stay independent (none); it may never sync, because
+// that would make a sandbox a source for the fleet's tree.
+func customResearchMode(mode string) (string, error) {
+	switch mode {
+	case "":
+		return "none", nil
+	case "none", "copy", "all":
+		return mode, nil
+	case "sync":
+		return "", fmt.Errorf("a custom server never syncs the fleet's research; choose none, copy or all")
+	default:
+		return "", fmt.Errorf("unknown research mode %q; choose none, copy or all", mode)
+	}
 }
 
 // normaliseSurfaces checks the declaration and makes the first surface primary when none is.
@@ -298,7 +323,7 @@ func provisionInstance(body instanceRequest) (nodes.Node, error) {
 		Kind:     "custom",
 		API:      fmt.Sprintf("%s://%s:%s", masterURL.Scheme, masterURL.Hostname(), api.Port()),
 		Address:  fmt.Sprintf("%s:%d", fleetAddressHost(), answer.GamePort),
-		Research: body.research("none"),
+		Research: body.Research,
 		Editor:   body.Editor,
 		Surfaces: body.Surfaces,
 	}, nil
@@ -418,7 +443,23 @@ func UpdateInstanceHandler(w http.ResponseWriter, r *http.Request) {
 		node.Address = address
 	}
 	if body.Research != "" {
-		node.Research = body.research(node.Research)
+		if node.Kind == "custom" {
+			mode, err := customResearchMode(body.Research)
+			if err != nil {
+				fail(w, http.StatusBadRequest, "%s", err)
+				return
+			}
+			if node.Research != mode {
+				node.Research = mode
+				resetResearchSeed(node.ID)
+			}
+		} else if node.Research != body.Research {
+			// A core instance is a planet and may sync; the mode is still a change worth
+			// re-seeding for, because an instance that was copied once should not stay
+			// suppressed if its mode is later changed.
+			node.Research = body.Research
+			resetResearchSeed(node.ID)
+		}
 	}
 	node.Editor = body.Editor
 	if body.Surfaces != nil {
@@ -483,6 +524,7 @@ func DeleteInstanceHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	setExpected(id, "")
+	resetResearchSeed(id)
 	saveInstances()
 	log.Printf("instances: removed %s", id)
 	pushTopologySoon()
