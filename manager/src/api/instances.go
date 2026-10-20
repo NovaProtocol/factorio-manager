@@ -1,14 +1,19 @@
 package api
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"regexp"
 	"strings"
+	"time"
 
+	"github.com/OpenFactorioServerManager/factorio-server-manager/bootstrap"
 	"github.com/OpenFactorioServerManager/factorio-server-manager/nodes"
 	"github.com/gorilla/mux"
 )
@@ -151,10 +156,28 @@ func CreateInstanceHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	for _, surface := range body.Surfaces {
+		if strings.TrimSpace(surface.ID) == "" {
+			fail(w, http.StatusBadRequest, "every surface needs a name")
+			return
+		}
+	}
+
 	internal := body.Internal == nil || *body.Internal
 	if internal {
-		fail(w, http.StatusNotImplemented,
-			"hosting a new instance needs the node master; create it as external until that is in place")
+		node, err := provisionInstance(body)
+		if err != nil {
+			fail(w, http.StatusBadGateway, "%s", err)
+			return
+		}
+
+		registry.Add(node)
+		setExpected(node.ID, "stopped")
+		saveInstances()
+		log.Printf("instances: provisioned %q at %s (api %s)", node.Name, node.Address, node.API)
+		pushTopologySoon()
+
+		WriteResponse(w, instanceView{Node: node, Internal: true, Expected: "stopped"})
 		return
 	}
 
@@ -162,13 +185,6 @@ func CreateInstanceHandler(w http.ResponseWriter, r *http.Request) {
 	if address == "" {
 		fail(w, http.StatusBadRequest, "an external server needs ip:port")
 		return
-	}
-
-	for _, surface := range body.Surfaces {
-		if strings.TrimSpace(surface.ID) == "" {
-			fail(w, http.StatusBadRequest, "every surface needs a name")
-			return
-		}
 	}
 
 	id := uniqueInstanceID(body.Name)
@@ -189,6 +205,161 @@ func CreateInstanceHandler(w http.ResponseWriter, r *http.Request) {
 	pushTopologySoon()
 
 	WriteResponse(w, instanceView{Node: node, Internal: false})
+}
+
+// provisionInstance asks the node master to create a hosted instance and turns its answer
+// into a fleet entry.
+//
+// The master owns the ports and the directories; the manager must not invent them. The API
+// it hands back is a loopback URL, because the master cannot know the name this manager
+// reaches it by, so only the port is taken and the master's own host is used.
+func provisionInstance(body instanceRequest) (nodes.Node, error) {
+	master := strings.TrimSuffix(strings.TrimSpace(bootstrap.GetConfig().NodeMaster), "/")
+	if master == "" {
+		return nodes.Node{}, fmt.Errorf("hosting a new instance needs NODE_MASTER to point at the node master")
+	}
+
+	masterURL, err := url.Parse(master)
+	if err != nil || masterURL.Hostname() == "" {
+		return nodes.Node{}, fmt.Errorf("NODE_MASTER is not a URL: %q", master)
+	}
+
+	id := uniqueInstanceID(body.Name)
+	encoded, _ := json.Marshal(map[string]string{"id": id, "name": body.Name})
+
+	client := &http.Client{Timeout: 30 * time.Second}
+	response, err := client.Post(master+"/instances", "application/json", bytes.NewReader(encoded))
+	if err != nil {
+		return nodes.Node{}, fmt.Errorf("the node master did not answer: %w", err)
+	}
+	defer response.Body.Close()
+
+	if response.StatusCode != http.StatusOK {
+		var message struct {
+			Error string `json:"error"`
+		}
+		_ = json.NewDecoder(response.Body).Decode(&message)
+		if message.Error == "" {
+			message.Error = response.Status
+		}
+		return nodes.Node{}, fmt.Errorf("the node master refused %s: %s", id, message.Error)
+	}
+
+	var answer struct {
+		ID       string `json:"id"`
+		API      string `json:"api"`
+		GamePort int    `json:"game_port"`
+	}
+	if err := json.NewDecoder(response.Body).Decode(&answer); err != nil {
+		return nodes.Node{}, fmt.Errorf("the node master answered with something else: %w", err)
+	}
+
+	api, err := url.Parse(answer.API)
+	if err != nil || api.Port() == "" {
+		return nodes.Node{}, fmt.Errorf("the node master did not name an api port")
+	}
+
+	return nodes.Node{
+		ID:       answer.ID,
+		Name:     body.Name,
+		Kind:     "custom",
+		API:      fmt.Sprintf("%s://%s:%s", masterURL.Scheme, masterURL.Hostname(), api.Port()),
+		Address:  fmt.Sprintf("%s:%d", fleetAddressHost(), answer.GamePort),
+		Research: body.research("none"),
+		Editor:   body.Editor,
+		Surfaces: body.Surfaces,
+	}, nil
+}
+
+// fleetAddressHost is the host players already dial the fleet on: the first core instance's
+// address, without its port. A new instance is on the same machine, so it shares the host.
+func fleetAddressHost() string {
+	for _, node := range registry.List() {
+		if node.Address == "" {
+			continue
+		}
+		if host, _, err := net.SplitHostPort(node.Address); err == nil && host != "" {
+			return host
+		}
+	}
+	return "127.0.0.1"
+}
+
+// reconcileWithMaster takes the hosted instances' API addresses from the node master.
+//
+// The master allocates the port; the manager must not guess it. It also adopts an instance
+// the master knows and this manager does not, which is what a custom instance created before
+// the manager's own state was lost looks like. An external entry is left alone: it is not the
+// master's to describe.
+func reconcileWithMaster() {
+	master := strings.TrimSuffix(strings.TrimSpace(bootstrap.GetConfig().NodeMaster), "/")
+	if master == "" {
+		return
+	}
+
+	masterURL, err := url.Parse(master)
+	if err != nil || masterURL.Hostname() == "" {
+		log.Printf("instances: NODE_MASTER is not a URL: %q", master)
+		return
+	}
+
+	client := &http.Client{Timeout: 10 * time.Second}
+	response, err := client.Get(master + "/instances")
+	if err != nil {
+		log.Printf("instances: node master not reachable (%v); using SERVERS_JSON", err)
+		return
+	}
+	defer response.Body.Close()
+
+	if response.StatusCode != http.StatusOK {
+		log.Printf("instances: node master answered %s; using SERVERS_JSON", response.Status)
+		return
+	}
+
+	var list []struct {
+		ID       string `json:"id"`
+		Name     string `json:"name"`
+		API      string `json:"api"`
+		GamePort int    `json:"game_port"`
+	}
+	if err := json.NewDecoder(response.Body).Decode(&list); err != nil {
+		log.Printf("instances: node master answered with something else: %v", err)
+		return
+	}
+
+	changed := false
+	for _, record := range list {
+		api, err := url.Parse(record.API)
+		if err != nil || api.Port() == "" {
+			continue
+		}
+		endpoint := fmt.Sprintf("%s://%s:%s", masterURL.Scheme, masterURL.Hostname(), api.Port())
+
+		if node, known := registry.Get(record.ID); known {
+			if node.External || node.API == endpoint {
+				continue
+			}
+			node.API = endpoint
+			registry.Add(node)
+			changed = true
+			continue
+		}
+
+		registry.Add(nodes.Node{
+			ID:       record.ID,
+			Name:     record.Name,
+			Kind:     "custom",
+			API:      endpoint,
+			Address:  fmt.Sprintf("%s:%d", fleetAddressHost(), record.GamePort),
+			Research: "none",
+		})
+		changed = true
+		log.Printf("instances: adopted %s from the node master", record.ID)
+	}
+
+	if changed {
+		saveInstances()
+	}
 }
 
 // UpdateInstanceHandler changes one instance. Renaming and re-addressing are free; turning

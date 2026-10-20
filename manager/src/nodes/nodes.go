@@ -304,18 +304,19 @@ func (r *Registry) Topology() map[string]map[string]any {
 		}
 
 		if len(surfaces) > 0 {
-			ids := make([]string, 0, len(surfaces))
+			kept := make([]Surface, 0, len(surfaces))
 			for _, surface := range surfaces {
 				if surface.ID == "" {
 					continue
 				}
-				ids = append(ids, surface.ID)
+				kept = append(kept, surface)
 				if surface.Primary {
 					entry["primary"] = surface.ID
 				}
 			}
-			sort.Strings(ids)
-			entry["surfaces"] = ids
+			// Whole surfaces, not only names: a custom surface's generation form is what
+			// lets its instance create it, and that is the manager's declaration to carry.
+			entry["surfaces"] = kept
 		}
 
 		out[node.ID] = entry

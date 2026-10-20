@@ -50,6 +50,9 @@ type Config struct {
 	ConsoleCacheSize    int          `json:"console_cache_size,omitempty"` // lines kept for a console page that connects late
 	ConfFile            string       `json:"-"`
 	Nodes               []nodes.Node `json:"-"`
+	// NodeMaster is where a new internal instance is provisioned. Empty means this manager
+	// hosts nothing new, and the interface says so rather than pretending.
+	NodeMaster string `json:"-"`
 }
 
 var instantiated = Config{
@@ -71,6 +74,7 @@ func NewConfig(args []string) Config {
 
 	instantiated.mapFlags(opts)
 	instantiated.loadServerConfig()
+	instantiated.NodeMaster = os.Getenv("NODE_MASTER")
 	instantiated.loadNodes()
 
 	return instantiated
@@ -119,7 +123,9 @@ func (config *Config) loadNodes() {
 		if node.External && node.Address == "" {
 			log.Fatalf("external server %q needs an address", node.ID)
 		}
-		if !node.External && node.API == "" {
+		// A master tells the manager where each hosted instance's API is, so a seed with a
+		// master does not have to repeat the ports. Without one, the address is required.
+		if !node.External && node.API == "" && config.NodeMaster == "" {
 			log.Fatalf("server %q needs an api address (or \"external\": true)", node.ID)
 		}
 	}
