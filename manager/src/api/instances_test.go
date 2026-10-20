@@ -46,6 +46,28 @@ func TestInstancesPersistAndSeedOnce(t *testing.T) {
 	t.Fatal("the added instance is missing after reload")
 }
 
+func TestCustomResearchIsSinkOnly(t *testing.T) {
+	for _, mode := range []string{"", "none", "copy", "all"} {
+		got, err := customResearchMode(mode)
+		if err != nil {
+			t.Fatalf("%q was refused: %v", mode, err)
+		}
+		if mode == "" && got != "none" {
+			t.Fatalf("an empty mode became %q, want none", got)
+		}
+		if mode != "" && got != mode {
+			t.Fatalf("%q became %q", mode, got)
+		}
+	}
+
+	if _, err := customResearchMode("sync"); err == nil {
+		t.Fatal("a custom instance accepted sync, which would let it feed the fleet")
+	}
+	if _, err := customResearchMode("wat"); err == nil {
+		t.Fatal("an unknown research mode was accepted")
+	}
+}
+
 func TestTopologyCarriesEveryInstanceAndItsSurfaces(t *testing.T) {
 	registry := nodes.NewRegistry([]nodes.Node{
 		{

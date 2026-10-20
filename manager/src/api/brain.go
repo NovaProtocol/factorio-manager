@@ -526,6 +526,11 @@ type researchMerger struct {
 	// it, so a server that cannot do it is not told once a poll for good.
 	switchAttempts map[string]int
 
+	// Custom instances are sinks: a copy is given once, and an unlock-all is asked for
+	// once. Neither is a reading, and neither ever feeds the shared tree.
+	copied   map[string]bool
+	allGiven map[string]bool
+
 	last    map[string]nodes.Research // each server's last reading, for the interface
 	written map[string]string         // the last write sent to each server, so it is not repeated
 }
@@ -543,6 +548,8 @@ var research = researchMerger{
 	level:          map[string]int{},
 	switchAttempts: map[string]int{},
 	written:        map[string]string{},
+	copied:         map[string]bool{},
+	allGiven:       map[string]bool{},
 }
 
 // selection is a research a server has moved onto, as the game reported it.
@@ -586,8 +593,9 @@ func mergeResearch(states map[string]ServerState) {
 		}
 
 		// A custom instance is a sink: it may import the shared tree, but it never feeds it.
-		// Only planets sync.
-		if state.Node.Research != "" && state.Node.Research != "sync" {
+		// Only planets sync, whatever a custom instance's mode happens to say.
+		if state.Node.Kind == "custom" ||
+			(state.Node.Research != "" && state.Node.Research != "sync") {
 			continue
 		}
 
@@ -605,6 +613,9 @@ func mergeResearch(states map[string]ServerState) {
 	research.last = readings
 
 	if len(readings) == 0 {
+		// Custom instances still need their one-off copy or unlock, even when no planet
+		// has reported anything this poll.
+		research.seedCustom(states)
 		return
 	}
 	sort.Strings(order)
@@ -630,6 +641,59 @@ func mergeResearch(states map[string]ServerState) {
 	}
 
 	pushResearch(readings, order)
+	research.seedCustom(states)
+}
+
+// seedCustom gives a custom instance its one-off research: a copy of the fleet's tree, or
+// everything unlocked. Both are sink-only and are asked for once per manager lifetime (and
+// again after a restart), because the mod's writes are idempotent and a custom instance must
+// never become a source.
+func (m *researchMerger) seedCustom(states map[string]ServerState) {
+	names := make([]string, 0, len(m.done))
+	for name := range m.done {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+
+	for id, state := range states {
+		node := state.Node
+		if node.Kind != "custom" || node.External || !state.Running {
+			continue
+		}
+
+		switch node.Research {
+		case "copy":
+			if m.copied[id] || len(names) == 0 {
+				continue
+			}
+			if err := registry.Post(node, "/research", map[string]any{"researched": names}, nil, nodes.WriteTimeout); err != nil {
+				log.Printf("research: %s did not take the copy: %v", id, err)
+				continue
+			}
+			m.copied[id] = true
+			log.Printf("research: %s copied %d technologies", id, len(names))
+
+		case "all":
+			if m.allGiven[id] {
+				continue
+			}
+			if err := registry.Post(node, "/call", map[string]any{"fn": "research_all"}, nil, nodes.WriteTimeout); err != nil {
+				log.Printf("research: %s did not take unlock-all: %v", id, err)
+				continue
+			}
+			m.allGiven[id] = true
+			log.Printf("research: %s unlocked everything", id)
+		}
+	}
+}
+
+// resetResearchSeed forgets a custom instance's one-off research, so changing its mode
+// applies the new mode instead of being suppressed by the old one.
+func resetResearchSeed(id string) {
+	research.mu.Lock()
+	delete(research.copied, id)
+	delete(research.allGiven, id)
+	research.mu.Unlock()
 }
 
 // resetLevels starts a new bar when an infinite research levels up.

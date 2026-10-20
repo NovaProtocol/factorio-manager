@@ -22,6 +22,9 @@ const initial = surface => ({
     flat: surface?.generation?.flat ?? false,
     tile: surface?.generation?.tile || "lab-dark-1",
     planet: surface?.generation?.planet || "nauvis",
+    seed: surface?.generation?.seed ?? "",
+    cliffs: surface?.generation?.cliffs ?? true,
+    water: surface?.generation?.water || "normal",
     peaceful: surface?.generation?.peaceful ?? false,
     noEnemies: surface?.generation?.noEnemies ?? false,
     alwaysDay: surface?.generation?.alwaysDay ?? false,
@@ -42,16 +45,18 @@ const SurfaceEditor = ({isOpen, surface, planets, close, onSave}) => {
 
     const choosePreset = value => {
         if (value === "flat") {
-            setForm(current => ({...current, preset: value, flat: true}));
+            setForm(current => ({
+                ...current, preset: value, flat: true, cliffs: false, water: "none",
+            }));
         } else if (value === "blank") {
             setForm(current => ({
                 ...current, preset: value, flat: true, tile: "lab-dark-1",
-                peaceful: true, noEnemies: true,
+                cliffs: false, water: "none", peaceful: true, noEnemies: true,
             }));
         } else if (value === "sandbox") {
             setForm(current => ({
                 ...current, preset: value, flat: true, tile: "lab-white",
-                peaceful: true, noEnemies: true, alwaysDay: true,
+                cliffs: false, water: "none", peaceful: true, noEnemies: true, alwaysDay: true,
             }));
         } else {
             setForm(current => ({...current, preset: value, flat: false}));
@@ -69,6 +74,9 @@ const SurfaceEditor = ({isOpen, surface, planets, close, onSave}) => {
                 flat: form.flat,
                 tile: form.flat ? form.tile : undefined,
                 planet: form.flat ? undefined : form.planet,
+                seed: form.seed === "" ? undefined : Number(form.seed),
+                cliffs: form.cliffs,
+                water: form.water,
                 peaceful: form.peaceful,
                 noEnemies: form.noEnemies,
                 alwaysDay: form.alwaysDay,
@@ -137,6 +145,29 @@ const SurfaceEditor = ({isOpen, surface, planets, close, onSave}) => {
                             </select>
                         </>
                     )}
+
+                    <label className="block mb-1 text-sm">Seed (blank = random)</label>
+                    <input
+                        className="shadow appearance-none border w-full py-1 px-2 mb-3 text-black"
+                        type="number"
+                        value={form.seed}
+                        onChange={event => setForm({...form, seed: event.target.value})}/>
+
+                    <label className="flex items-center mb-2 text-sm">
+                        <input type="checkbox" className="mr-2" checked={form.cliffs}
+                               onChange={event => setForm({...form, cliffs: event.target.checked})}/>
+                        Generate cliffs
+                    </label>
+
+                    <label className="block mb-1 text-sm">Water</label>
+                    <select
+                        className="shadow appearance-none border w-full py-1 px-2 mb-3 text-black"
+                        value={form.water}
+                        onChange={event => setForm({...form, water: event.target.value})}>
+                        <option value="normal">Normal</option>
+                        <option value="none">No water</option>
+                        <option value="high">More water</option>
+                    </select>
 
                     <label className="flex items-center mb-2 text-sm">
                         <input type="checkbox" className="mr-2" checked={form.peaceful}
