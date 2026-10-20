@@ -1,6 +1,7 @@
 package api
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/glebarez/sqlite"
@@ -8,6 +9,17 @@ import (
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
+
+// Two managers on one host share a host, not a port, for cookie purposes. The name must
+// carry something key-specific or one deletes the other's cookie as unreadable.
+func TestSessionCookieNameIsKeySpecific(t *testing.T) {
+	a := sessionCookieFor([]byte("key-a"))
+	b := sessionCookieFor([]byte("key-b"))
+
+	assert.NotEqual(t, a, b, "different keys must not share a cookie name")
+	assert.Equal(t, a, sessionCookieFor([]byte("key-a")), "the name must be stable for one key")
+	assert.True(t, strings.HasPrefix(a, "factorio_multiworld_session_"))
+}
 
 // A second account under one name is refused rather than added: the model wants a
 // unique username, but a database that already holds duplicates keeps that index
