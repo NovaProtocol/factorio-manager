@@ -65,7 +65,7 @@ func ConvertSaveHandler(w http.ResponseWriter, r *http.Request) {
 	// six nodes stay stopped throughout; starting them is the owner's decision, from an
 	// archive they have chosen. Starting all six here put a full save on every server at
 	// once, which is exactly the thing that takes the host down.
-	conversion.start(name, len(registry.Hosted()))
+	conversion.start(name, len(coreServers()))
 
 	result, err := convertSave(name, save)
 	conversion.finish(err)
@@ -121,6 +121,18 @@ func readUploadedSave(r *http.Request) (string, []byte, error) {
 	return "", nil, fmt.Errorf("no save file in the upload")
 }
 
+// coreServers is the split world: the planets and the space server. A custom instance is a
+// world of its own, with its own controls, and is not part of a conversion.
+func coreServers() []nodes.Node {
+	out := []nodes.Node{}
+	for _, node := range registry.Hosted() {
+		if node.Kind == "planet" || node.Kind == "space" {
+			out = append(out, node)
+		}
+	}
+	return out
+}
+
 // convertSave walks the servers one at a time, and what a server is left holding is what
 // the fleet wants it to hold.
 func convertSave(name string, save []byte) (*convertResult, error) {
@@ -142,8 +154,20 @@ func convertSave(name string, save []byte) (*convertResult, error) {
 		return nil, fmt.Errorf("the converter is not in the image: %w", err)
 	}
 
+	// The manager's own game, on the fleet's version. A first run on a newly chosen version
+	// downloads it here, which is why this is on the job's step log.
+	conversion.step("preparing the manager's own Factorio")
+	gameDir, err := managerFactorioDir()
+	if err != nil {
+		return nil, err
+	}
+
+	// The split world is the core fleet. A custom instance is a world of its own and is not
+	// part of it, so it is not a target of a conversion.
+	servers := coreServers()
+
 	planetIDs := []string{}
-	for _, node := range registry.Hosted() {
+	for _, node := range servers {
 		if node.ID != "space" && node.ID != "nauvis" {
 			planetIDs = append(planetIDs, node.ID)
 		}
@@ -152,7 +176,7 @@ func convertSave(name string, save []byte) (*convertResult, error) {
 	// The slow part is nauvis: it cannot be deleted, so it is taken apart entity by entity.
 	// Do that once, into a base with nauvis gone, and derive the other planets from it.
 	conversion.step("making the nauvisless save")
-	base, _, err := convertLocal("nauvisless", save, planetIDs, modArchive, converterZip)
+	base, _, err := convertLocal("nauvisless", save, planetIDs, modArchive, converterZip, gameDir)
 	if err != nil {
 		return nil, fmt.Errorf("the nauvisless save failed: %w", err)
 	}
@@ -161,7 +185,7 @@ func convertSave(name string, save []byte) (*convertResult, error) {
 	stripped := map[string][]byte{}
 	measurements := map[string]map[string]any{}
 
-	for i, node := range registry.Hosted() {
+	for i, node := range servers {
 		if conversion.cancelled() {
 			return nil, fmt.Errorf("cancelled")
 		}
@@ -178,7 +202,7 @@ func convertSave(name string, save []byte) (*convertResult, error) {
 			source = base
 		}
 
-		out, measured, err := convertLocal(node.ID, source, keep, modArchive, converterZip)
+		out, measured, err := convertLocal(node.ID, source, keep, modArchive, converterZip, gameDir)
 		if err != nil {
 			log.Printf("convert: %s: %v", node.ID, err)
 			result.Servers[node.ID] = err.Error()
@@ -192,7 +216,7 @@ func convertSave(name string, save []byte) (*convertResult, error) {
 	}
 
 	var failed []string
-	for _, node := range registry.Hosted() {
+	for _, node := range servers {
 		if result.Servers[node.ID] != "ok" {
 			failed = append(failed, node.ID+": "+result.Servers[node.ID])
 		}
@@ -200,7 +224,7 @@ func convertSave(name string, save []byte) (*convertResult, error) {
 	if len(failed) > 0 {
 		sort.Strings(failed)
 		return nil, fmt.Errorf("no archive written, %d of %d servers did not convert: %s",
-			len(failed), len(registry.Hosted()), strings.Join(failed, "; "))
+			len(failed), len(servers), strings.Join(failed, "; "))
 	}
 	if len(stripped) == 0 {
 		return nil, fmt.Errorf("no server could take the save")
@@ -217,11 +241,11 @@ func convertSave(name string, save []byte) (*convertResult, error) {
 
 // convertLocal runs one conversion in the manager's own instance. bg is nil: the runner
 // holds the sequence and reports through the job's step log.
-func convertLocal(name string, save []byte, keep []string, modArchive, converterZip []byte) ([]byte, map[string]any, error) {
+func convertLocal(name string, save []byte, keep []string, modArchive, converterZip []byte, gameDir string) ([]byte, map[string]any, error) {
 	conversion.step("starting the manager's own Factorio for %s", name)
 
 	result, err := converter.Run(context.Background(), converter.Config{
-		FactorioDir:  "/opt/fsm/factorio",
+		FactorioDir:  gameDir,
 		WorkDir:      filepath.Join(statePath("converter")),
 		Save:         save,
 		SaveName:     name + ".zip",
@@ -423,7 +447,7 @@ func writeConvertedArchive(name string, stripped map[string][]byte, measurements
 
 	facts := fleetFacts{
 		CreatedAt: time.Now().UTC(),
-		Topology:  registry.Hosted(),
+		Topology:  coreServers(),
 		Bodies:    bodies,
 		Mods:      loadModSet().Mods,
 		Versions:  map[string]string{},
@@ -498,8 +522,17 @@ func ensureRunning(node nodes.Node) error {
 			return nil
 		}
 
+		version := node.Version
+		if version == "" {
+			version = currentFleetVersion()
+		}
+		startPayload := map[string]string{}
+		if version != "" {
+			startPayload["version"] = version
+		}
+
 		// Refused when one is already running, which is a state this is happy to find.
-		if err := registry.Post(node, "/start", map[string]string{}, nil, nodes.LifecycleTimeout); err != nil {
+		if err := registry.Post(node, "/start", startPayload, nil, nodes.LifecycleTimeout); err != nil {
 			log.Printf("convert: %s could not be started (attempt %d): %v", node.ID, attempt, err)
 		}
 

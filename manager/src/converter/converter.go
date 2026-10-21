@@ -129,6 +129,14 @@ func Run(ctx context.Context, cfg Config) (Result, error) {
 		return Result{}, fmt.Errorf("could not start the conversion instance: %w", err)
 	}
 
+	// One waiter, because Wait may only be called once: the dial and the shutdown both need
+	// to know that the game is gone.
+	exited := make(chan struct{})
+	go func() {
+		_ = cmd.Wait()
+		close(exited)
+	}()
+
 	stopped := false
 	stop := func() {
 		if stopped {
@@ -136,11 +144,14 @@ func Run(ctx context.Context, cfg Config) (Result, error) {
 		}
 		stopped = true
 		_ = cmd.Process.Kill()
-		_ = cmd.Wait()
+		select {
+		case <-exited:
+		case <-time.After(30 * time.Second):
+		}
 	}
 	defer stop()
 
-	rcon, err := dialRcon(port, password, 10*time.Minute, cfg.Cancelled)
+	rcon, err := dialRcon(port, password, 10*time.Minute, cfg.Cancelled, exited)
 	if err != nil {
 		return Result{}, fmt.Errorf("%w; the game log ends with: %s", err, tailOf(logPath, 2000))
 	}
@@ -222,7 +233,7 @@ func Run(ctx context.Context, cfg Config) (Result, error) {
 	if cfg.Measure {
 		cfg.Progress("measured; leaving the world as it is")
 		_, _ = rcon.command("/quit")
-		_ = waitExit(cmd, 2*time.Minute)
+		_ = waitExit(exited, 2*time.Minute)
 		return result, nil
 	}
 
@@ -232,7 +243,7 @@ func Run(ctx context.Context, cfg Config) (Result, error) {
 	}
 	time.Sleep(2 * time.Second)
 	_, _ = rcon.command("/quit")
-	_ = waitExit(cmd, 2*time.Minute)
+	_ = waitExit(exited, 2*time.Minute)
 
 	result.Save, err = os.ReadFile(savePath)
 	if err != nil {
@@ -568,11 +579,9 @@ func kilobytes(line string) float64 {
 	return value / 1024
 }
 
-func waitExit(cmd *exec.Cmd, timeout time.Duration) bool {
-	done := make(chan struct{})
-	go func() { _ = cmd.Wait(); close(done) }()
+func waitExit(exited <-chan struct{}, timeout time.Duration) bool {
 	select {
-	case <-done:
+	case <-exited:
 		return true
 	case <-time.After(timeout):
 		return false

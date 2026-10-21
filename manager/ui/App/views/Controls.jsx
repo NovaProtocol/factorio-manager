@@ -34,6 +34,14 @@ const Controls = ({board, isAdmin}) => {
     const [speedEdits, setSpeedEdits] = useState({});
     const [speedResult, setSpeedResult] = useState(null);
 
+    // The fleet's Factorio version. It belongs to the fleet rather than to the deployment, so
+    // it is read and written here; the live tick/cross is the release-server check.
+    const [version, setVersion] = useState("");
+    const [versionState, setVersionState] = useState(null);
+    const [versionCheck, setVersionCheck] = useState(null);
+    const [applyingVersion, setApplyingVersion] = useState(false);
+    const [versionResults, setVersionResults] = useState(null);
+
     // External instances are not hosted, saved or controlled here. They are a map button, so
     // they are not rows on this page and do not count as a running world.
     const hosted = (board || []).filter(server => !server.external);
@@ -43,6 +51,72 @@ const Controls = ({board, isAdmin}) => {
     useEffect(() => {
         saves.list().then(list => setArchives(list || [])).catch(() => setArchives([]));
     }, []);
+
+    useEffect(() => {
+        fleet.version()
+            .then(data => {
+                setVersionState(data);
+                setVersion(data.version || "");
+            })
+            .catch(() => setVersionState(null));
+    }, []);
+
+    // Check the typed version as it changes. The manager answers from its own install or from
+    // the release server; a pause between keystrokes is enough to not ask per character.
+    useEffect(() => {
+        const candidate = version.trim();
+
+        if (!candidate) {
+            setVersionCheck(null);
+            return;
+        }
+        if (!/^\d+\.\d+\.\d+$/.test(candidate)) {
+            setVersionCheck({state: "invalid"});
+            return;
+        }
+
+        setVersionCheck({state: "checking"});
+        let live = true;
+        const timer = setTimeout(() => {
+            fleet.checkVersion(candidate)
+                .then(answer => {
+                    if (!live) {
+                        return;
+                    }
+                    setVersionCheck({
+                        state: answer.exists ? "available" : "missing",
+                        installed: answer.installed,
+                    });
+                })
+                .catch(() => live && setVersionCheck({state: "error"}));
+        }, 350);
+
+        return () => {
+            live = false;
+            clearTimeout(timer);
+        };
+    }, [version]);
+
+    const applyVersion = async () => {
+        setApplyingVersion(true);
+        setVersionResults(null);
+
+        try {
+            const answer = await fleet.setVersion(version.trim());
+            const status = await fleet.version().catch(() => null);
+            if (status) {
+                setVersionState(status);
+            }
+            setVersionResults(answer.servers || {});
+            window.flash(`The fleet is on Factorio ${answer.version}.`, "green");
+        } catch (error) {
+            setVersionResults({
+                error: error && error.response ? String(error.response.data) : "the version did not change",
+            });
+        } finally {
+            setApplyingVersion(false);
+        }
+    };
 
     useEffect(() => {
         const poll = () => fleet.saveStatus()
@@ -176,6 +250,68 @@ const Controls = ({board, isAdmin}) => {
                     Every server is killed on the spot and nothing is saved: everything since the last
                     save is lost. The fastest way down and the least careful.
                 </p>}
+            />
+
+            <Panel
+                className="mb-6"
+                title="Factorio Version"
+                content={
+                    !isAdmin
+                        ? <p className="text-gray-light">Only an admin changes the fleet's version.</p>
+                        : <>
+                            <p className="mb-3 text-sm text-gray-light">
+                                The manager and every hosted server use this build for conversions, audits
+                                and game starts. Choosing one installs it in the manager and asks each server
+                                to install it; a server that is running restarts on it.
+                            </p>
+
+                            <div className="flex flex-wrap items-center mb-2">
+                                <input
+                                    className="shadow appearance-none border py-1 px-2 text-black w-48 mr-3"
+                                    value={version}
+                                    placeholder="e.g. 2.1.23"
+                                    onChange={event => setVersion(event.target.value)}/>
+
+                                <span className="w-44 text-sm">
+                                    {versionCheck?.state === "checking" &&
+                                        <span className="text-gray-light">checking…</span>}
+                                    {versionCheck?.state === "available" &&
+                                        <span className="text-green">
+                                            ✓ {versionCheck.installed ? "installed" : "release found"}
+                                        </span>}
+                                    {versionCheck?.state === "missing" &&
+                                        <span className="text-red">✗ no such release</span>}
+                                    {versionCheck?.state === "invalid" &&
+                                        <span className="text-red">✗ not a version</span>}
+                                    {versionCheck?.state === "error" &&
+                                        <span className="text-orange">? could not check</span>}
+                                </span>
+
+                                <Button size="sm" type="success" isLoading={applyingVersion}
+                                        isDisabled={versionCheck?.state !== "available"}
+                                        onClick={applyVersion}>
+                                    Use this version
+                                </Button>
+                            </div>
+
+                            <p className="text-sm text-gray-light">
+                                Current: {versionState?.version || "bundled build"}
+                                {versionState?.version && !versionState.installed && " (installing on first use)"}
+                            </p>
+
+                            {versionResults &&
+                                (versionResults.error
+                                    ? <p className="mt-3 text-red font-bold">{versionResults.error}</p>
+                                    : <div className="mt-3 text-sm">
+                                        <div className="text-gray-light">version:</div>
+                                        {Object.entries(versionResults).map(([server, said]) => (
+                                            <div key={server}>
+                                                <span className="text-gray-light">{server}: </span>{said}
+                                            </div>
+                                        ))}
+                                    </div>)}
+                        </>
+                }
             />
 
             <Panel

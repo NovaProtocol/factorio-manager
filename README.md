@@ -76,9 +76,12 @@ The values a host has to state for itself live in the stack's environment, not i
 | `FMP_RCON_PASS` | yes | What every node starts its server with |
 | `FMP_WEB_BIND` | yes | The address the interface is published on |
 | `FMP_WEB_PORT` | no | `8090` |
-| `FACTORIO_VERSION` | no | `2.1.22` |
 | `COOKIE_SECURE` | no | `false` is what makes login stick over plain HTTP |
 | `POLL_SECONDS` | no | `5` |
+
+The Factorio build is **not** a deployment variable. It is chosen in **Controls → Factorio
+Version**, stored in the manager's state, and installed in the manager and every hosted server.
+The image carries one bundled build only as the fallback until a version is chosen.
 
 `SERVERS_JSON` names each instance twice on purpose: **api** is where the manager reaches
 it on this stack's network, and **address** is what a *client* dials

@@ -30,8 +30,11 @@ The world as one object. Nothing here names a server.
 | `GET /fleet/logs` | One tail per server, which is what the log grid reads. |
 | `GET /fleet/settings` / `PUT` | The fleet's `server-settings.json` — one copy, read from any server and written to all. |
 | `GET /fleet/game-settings` / `PUT` | The same for `mod-settings.dat`. |
+| `GET /fleet/version` | The fleet's Factorio version, whether it is installed in the manager, and whether the bundled fallback is what is in use. |
+| `POST /fleet/version` | `{version}` — the build the whole fleet runs. Installs it in the manager and asks every hosted server to install it; a running server restarts on it. A server that cannot be reached keeps the version and gets it on its next start. |
+| `GET /fleet/version/check?version=` | Whether a typed version is a real release and whether it is already installed. This is what the interface's live tick or cross reads. |
 | `GET /fleet/settings/reference` | The fleet's settings reference and whether it still describes the enabled mods. The manager's own file; no node is asked. |
-| `POST /fleet/settings/reference` | Take a new reference by spawning the manager's own Factorio in a workspace of its own — a copy of the fleet's mods and a config that keeps the run's log, script output and `mod-settings.dat` there. Nothing lands in the install or the live mod set, so it runs with no node and while the fleet is up. The `mod-settings.dat` it writes is handed, best-effort, to servers the board says are reachable and stopped. |
+| `POST /fleet/settings/reference` | Take a new reference by spawning the manager's own Factorio, on the fleet's selected version, in a workspace of its own — a copy of the fleet's mods and a config that keeps the run's log, script output and `mod-settings.dat` there. Nothing lands in the install or the live mod set, so it runs with no node and while the fleet is up. The `mod-settings.dat` it writes is handed, best-effort, to servers the board says are reachable and stopped. |
 | `GET /fleet/platforms` | What the space server's platforms are, read from where they really are. |
 | `POST /fleet/sync` | Force a topology and mod-set push. |
 | `GET /fleet/saves` | The fleet's saves: one archive, six servers. |
@@ -40,7 +43,7 @@ The world as one object. Nothing here names a server.
 | `POST /fleet/saves/{save}/load` | Put the whole archive back: each server's save to the server that owns it, the bodies to the manager, then the fleet starts on it. One world at a time — the archive was written with all six saves taken together, so it is loaded the same way. Loading each server's own newest save instead is `POST /fleet/start`. |
 | `DELETE /fleet/saves/{save}` | Remove an archive. |
 | `POST /fleet/saves/bundle` / `POST /fleet/saves/restore` | The older pair behind take/load. |
-| **`POST /fleet/saves/convert`** | **Convert an uploaded save** into the fleet's format. The manager runs its own game, in a workspace of its own, once per server: the save is cut down to what that server keeps, measured, and written into one archive. No node is started, asked or written to. The archive is written only if every server converted. |
+| **`POST /fleet/saves/convert`** | **Convert an uploaded save** into the fleet's format. The manager runs its own game on the fleet's selected version, in a workspace of its own, once per server: the save is cut down to what that server keeps, measured, and written into one archive. No node is started, asked or written to. The archive is written only if every server converted. |
 | `GET /fleet/saves/convert/status` | How far the conversion has got, and which server it is on. |
 | `POST /fleet/saves/convert/cancel` | Stop it. |
 | `POST /fleet/saves/{save}/measure` | **Audit** an archive: load each world in the manager's own game at 1x, take its RAM, peak and UPS, check its surfaces, and rewrite only `metadata.json`. The archive is the manager's; no node is read or written. |

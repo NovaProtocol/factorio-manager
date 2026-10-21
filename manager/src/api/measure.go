@@ -116,6 +116,14 @@ func processArchive(name string, measureOnly bool) (map[string]map[string]any, e
 		return nil, fmt.Errorf("the converter is not in the image: %w", err)
 	}
 
+	// The manager's own game, on the fleet's version; the first run after a version change
+	// downloads it.
+	conversion.step("preparing the manager's own Factorio")
+	gameDir, err := managerFactorioDir()
+	if err != nil {
+		return nil, err
+	}
+
 	measurements := map[string]map[string]any{}
 	for i, id := range order {
 		if conversion.cancelled() {
@@ -131,7 +139,7 @@ func processArchive(name string, measureOnly bool) (map[string]map[string]any, e
 		conversion.step("%s %s at 1x", label, id)
 
 		result, err := converter.Run(context.Background(), converter.Config{
-			FactorioDir:  "/opt/fsm/factorio",
+			FactorioDir:  gameDir,
 			WorkDir:      filepath.Join(statePath("converter")),
 			Save:         worlds[id],
 			SaveName:     id + ".zip",
