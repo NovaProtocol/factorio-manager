@@ -50,7 +50,8 @@ const CustomServers = ({instances, planets, reload}) => {
             research: instance.research || "none",
             editor: Boolean(instance.editor),
         });
-        setSurfaces((instance.surfaces || []).map(surface => ({...surface})));
+        // An external instance owns its own surfaces; the manager keeps none for it.
+        setSurfaces(instance.internal ? (instance.surfaces || []).map(surface => ({...surface})) : []);
         setError(null);
         setServerError(null);
         setEditing(instance);
@@ -66,7 +67,11 @@ const CustomServers = ({instances, planets, reload}) => {
         setSaving(true);
         setError(null);
 
-        const payload = {...form, surfaces};
+        // An external server is only a name and an address: sending research, editor or
+        // surfaces would describe a game this manager does not have.
+        const payload = form.internal
+            ? {...form, surfaces}
+            : {name: form.name, internal: false, address: form.address};
         const request = editing?.new
             ? client.post("/api/instances", payload)
             : client.post(`/api/instances/${editing.id}`, payload);
@@ -139,15 +144,16 @@ const CustomServers = ({instances, planets, reload}) => {
                         {instances.map(instance => (
                             <div key={instance.id} className="flex flex-wrap items-center mb-2">
                                 <span className="w-48 shrink-0">{instanceName(instance)}</span>
-                                <span className="w-20 text-xs text-gray-light">
-                                    {instance.internal ? "internal" : "external"}
+                                <span className="w-28 text-xs text-gray-light">
+                                    {instance.internal ? "internal" : "external (relay)"}
                                 </span>
                                 <span className="w-56 text-gray-light">{instance.address}</span>
                                 <span className="w-28 mr-2 text-xs text-gray-light">
-                                    {(instance.research || "none")} research
+                                    {instance.internal ? `${instance.research || "none"} research` : "its own research"}
                                 </span>
-                                <Button size="sm" className="mr-2"
-                                        onClick={() => openSurfaces(instance)}>Surfaces</Button>
+                                {instance.internal &&
+                                    <Button size="sm" className="mr-2"
+                                            onClick={() => openSurfaces(instance)}>Surfaces</Button>}
                                 <Button size="sm" className="mr-2"
                                         onClick={() => openEdit(instance)}>Edit server</Button>
                                 <Button size="sm" type="danger"
@@ -194,25 +200,37 @@ const CustomServers = ({instances, planets, reload}) => {
 
                         <label className="block mb-1 text-sm">Research</label>
                         <select
-                            className="shadow appearance-none border w-full py-1 px-2 mb-3 text-black"
+                            className="shadow appearance-none border w-full py-1 px-2 mb-3 text-black disabled:opacity-50"
                             value={form.research}
+                            disabled={!form.internal}
                             onChange={event => setForm({...form, research: event.target.value})}>
                             <option value="none">None: independent, never feeds the fleet</option>
                             <option value="copy">Copy the fleet once, then independent</option>
                             <option value="all">Unlock everything</option>
                         </select>
+                        {!form.internal &&
+                            <p className="mb-3 text-xs text-gray-light">
+                                External: the other server has its own research. The manager never reads
+                                or writes it.
+                            </p>}
 
-                        <label className="flex items-center mb-3 text-sm">
+                        <label className={`flex items-center mb-3 text-sm ${!form.internal ? "text-gray-light" : ""}`}>
                             <input
                                 type="checkbox"
                                 className="mr-2"
                                 checked={form.editor}
+                                disabled={!form.internal}
                                 onChange={event => setForm({...form, editor: event.target.checked})}/>
                             Editor mode for players on this instance
                         </label>
 
                         <div className="mt-4 border-t border-gray-light pt-3">
                             <p className="mb-2 font-bold">Surfaces</p>
+                            {!form.internal &&
+                                <p className="mb-2 text-xs text-gray-light">
+                                    External: its surfaces are the other server's. The manager only
+                                    publishes this server's name and address as a button on the in-game map.
+                                </p>}
                             {surfaces.map((surface, index) => (
                                 <div key={surface.id || index} className="flex items-center mb-2">
                                     <span className="w-44 shrink-0">{surface.id}</span>
@@ -220,13 +238,15 @@ const CustomServers = ({instances, planets, reload}) => {
                                         {surface.primary ? "primary" : "custom"}
                                     </span>
                                     <Button size="sm" className="mr-2"
+                                            isDisabled={!form.internal}
                                             onClick={() => setSurfaceEditing(index)}>Edit</Button>
                                     <Button size="sm" type="danger"
-                                            isDisabled={surface.primary}
+                                            isDisabled={!form.internal || surface.primary}
                                             onClick={() => setSurfaceDeleting(index)}>Delete</Button>
                                 </div>
                             ))}
-                            <Button size="sm" onClick={() => setSurfaceEditing("new")}>Add surface</Button>
+                            <Button size="sm" isDisabled={!form.internal}
+                                    onClick={() => setSurfaceEditing("new")}>Add surface</Button>
                         </div>
                     </>
                 }

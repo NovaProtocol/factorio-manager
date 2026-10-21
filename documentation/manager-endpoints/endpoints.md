@@ -49,6 +49,24 @@ The world as one object. Nothing here names a server.
 | `GET /nodes` | Every server's state in one call: running, identified, destinations, paused, installed mods, tick, UPS. The page's board. |
 | `POST /nodes/{id}/start`, `/stop`, `/restart`, `/version` | One server, by name — for when one is out of step and the others should not be touched. |
 
+## Instances — `/api/instances`
+
+The fleet is data: `<state>/servers.json` is what the manager runs after the first boot, and
+these routes change it.
+
+| route | what it does |
+|---|---|
+| `GET /instances` | Every instance, with `internal` (this manager hosts it) and what the board expects of it. |
+| `POST /instances` | Add a custom server. Internal: the node master provisions it and the manager adopts its API. External: `{name, address, internal: false}` and nothing else — `address` is the game port a client dials. |
+| `POST /instances/{id}` | Rename, re-address, or flip hosting. Making an instance external drops the research, editor, surfaces and stored speed the manager held for it; a request naming those on an already-external instance changes none of them. |
+| `DELETE /instances/{id}` | Remove a custom server. An external one is removed from the fleet; nothing on the other machine is touched. |
+
+**An external instance is a relay destination, not a managed server.** It is never polled,
+started, saved or pushed to, it is not a row on Controls or in a save, and every node-scoped
+call for it answers 409. The only thing it adds is one topology entry — name, address and kind —
+which the mod turns into a button on the in-game map. A click connects the player to that
+address, which is the whole of the manager's involvement.
+
 ## Inherited from OFSM
 
 These are about a single instance and are reached through the node prefix (`/api/n/<server>/…`)

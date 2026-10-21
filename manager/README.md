@@ -112,6 +112,12 @@ boot. The address must be the **game port**: pointing a player at an RCON port p
 prompt that reads correctly and a client that sits at "connecting" until it gives up, with
 nothing logged anywhere.
 
+An instance marked `"external": true` is not hosted by this manager. It needs only `id`,
+`name`, `address` and `kind`; it holds no `api`, and it is never polled, started, saved or
+pushed to. The manager publishes it as one topology entry, which the mod turns into a button
+on the in-game map — clicking it connects the player to that address. Surfaces, research,
+editor mode and saving belong to the machine running it, so the manager stores none of them.
+
 ## Launching
 
 ```sh
