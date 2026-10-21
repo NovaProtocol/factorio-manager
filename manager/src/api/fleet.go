@@ -590,12 +590,17 @@ func LoadFleetSaveHandler(w http.ResponseWriter, r *http.Request) {
 	// they are not in any of the saves.
 	facts := readFleetFacts(archive.File)
 	if facts != nil {
-		bodyMu.Lock()
-		body = map[string]string{}
-		for player, server := range facts.Bodies {
-			body[player] = server
+		// An archive written before bodies were recorded, or a conversion that had no live
+		// body map, says nothing about where anybody is. Keep what the fleet knows rather
+		// than clearing it and making every player an observer.
+		if len(facts.Bodies) > 0 {
+			bodyMu.Lock()
+			body = map[string]string{}
+			for player, server := range facts.Bodies {
+				body[player] = server
+			}
+			bodyMu.Unlock()
 		}
-		bodyMu.Unlock()
 
 		// The world's speeds, stored beside its structure, come back with it.
 		if err := adoptStoredSpeeds(facts.Speeds); err != nil {

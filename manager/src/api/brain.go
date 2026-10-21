@@ -303,6 +303,10 @@ func harvestEvents(node nodes.Node) {
 		// at home or only looking is the manager's call, because only the manager
 		// knows where their body is -- so the manager answers it.
 		if event.Kind == "joined" && event.Player != "" {
+			// A player the manager has never recorded a body for is parked on nauvis, the
+			// same default the mod applies to the join itself. Without this they join every
+			// server as an observer with nowhere to stand.
+			claimBody(event.Player, "nauvis", false)
 			safeGo("a body push", func() { pushBody(event.Player) })
 		}
 
