@@ -99,65 +99,14 @@ func FleetVersionHandler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		version := strings.TrimSpace(body.Version)
-		if !factorio.ValidVersion(version) {
-			fail(w, http.StatusBadRequest, "%q is not a version (expected something like 2.1.23)", version)
-			return
-		}
-
-		// A build that is already here needs no release-server check; one that is not has to
-		// be a real release before anything is written or told to the fleet.
-		installed := factorio.Installed(filepath.Join(statePath("factorio"), version))
-		if !installed {
-			exists, err := factorio.VersionExists(version)
-			if err != nil {
-				fail(w, http.StatusBadGateway, "could not ask the release server about %s: %s", version, err)
-				return
-			}
-			if !exists {
-				fail(w, http.StatusBadRequest, "there is no Factorio release called %s", version)
-				return
-			}
-		}
-
-		dir, err := factorio.EnsureInstall(version, filepath.Join(statePath("factorio")), func(format string, args ...any) {
-			log.Printf("version: "+format, args...)
-		})
+		dir, results, err := adoptFleetVersion(strings.TrimSpace(body.Version))
 		if err != nil {
 			fail(w, http.StatusBadGateway, "%s", err)
 			return
 		}
 
-		if err := storeFleetVersion(version); err != nil {
-			fail(w, http.StatusInternalServerError, "%s", err)
-			return
-		}
-
-		// Every hosted server is kept on the same build. The node fetches it if it has to;
-		// a server that is running restarts on the new build, which is the point of the change.
-		results := map[string]string{}
-		for _, node := range registry.Hosted() {
-			node.Version = version
-			registry.Add(node)
-
-			if !isReachable(node.ID) {
-				results[node.ID] = "not reachable; it will install on its next start"
-				continue
-			}
-
-			var answer map[string]string
-			if err := registry.Post(node, "/version",
-				map[string]string{"version": version}, &answer, nodes.LifecycleTimeout); err != nil {
-				results[node.ID] = err.Error()
-				continue
-			}
-			results[node.ID] = "installed " + answer["installed"]
-		}
-		saveInstances()
-
-		log.Printf("version: the fleet is on %s (manager at %s)", version, dir)
 		WriteResponse(w, map[string]any{
-			"version": version,
+			"version": currentFleetVersion(),
 			"manager": dir,
 			"servers": results,
 		})
@@ -165,6 +114,64 @@ func FleetVersionHandler(w http.ResponseWriter, r *http.Request) {
 	default:
 		fail(w, http.StatusMethodNotAllowed, "GET or POST")
 	}
+}
+
+// adoptFleetVersion installs a build in the manager, records it as the fleet's version, and
+// tells every hosted server to install it. It is the whole of "use this version", whether the
+// interface asked or a save's settings did.
+func adoptFleetVersion(version string) (string, map[string]string, error) {
+	if !factorio.ValidVersion(version) {
+		return "", nil, fmt.Errorf("%q is not a version (expected something like 2.1.23)", version)
+	}
+
+	// A build that is already here needs no release-server check; one that is not has to be
+	// a real release before anything is written or told to the fleet.
+	installed := factorio.Installed(filepath.Join(statePath("factorio"), version))
+	if !installed {
+		exists, err := factorio.VersionExists(version)
+		if err != nil {
+			return "", nil, fmt.Errorf("could not ask the release server about %s: %w", version, err)
+		}
+		if !exists {
+			return "", nil, fmt.Errorf("there is no Factorio release called %s", version)
+		}
+	}
+
+	dir, err := factorio.EnsureInstall(version, filepath.Join(statePath("factorio")), func(format string, args ...any) {
+		log.Printf("version: "+format, args...)
+	})
+	if err != nil {
+		return "", nil, err
+	}
+
+	if err := storeFleetVersion(version); err != nil {
+		return "", nil, err
+	}
+
+	// Every hosted server is kept on the same build. The node fetches it if it has to; a
+	// server that is running restarts on the new build, which is the point of the change.
+	results := map[string]string{}
+	for _, node := range registry.Hosted() {
+		node.Version = version
+		registry.Add(node)
+
+		if !isReachable(node.ID) {
+			results[node.ID] = "not reachable; it will install on its next start"
+			continue
+		}
+
+		var answer map[string]string
+		if err := registry.Post(node, "/version",
+			map[string]string{"version": version}, &answer, nodes.LifecycleTimeout); err != nil {
+			results[node.ID] = err.Error()
+			continue
+		}
+		results[node.ID] = "installed " + answer["installed"]
+	}
+	saveInstances()
+
+	log.Printf("version: the fleet is on %s (manager at %s)", version, dir)
+	return dir, results, nil
 }
 
 // FleetVersionCheckHandler answers whether a typed version exists, for the interface's live

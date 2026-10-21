@@ -38,9 +38,11 @@ The world as one object. Nothing here names a server.
 | `GET /fleet/platforms` | What the space server's platforms are, read from where they really are. |
 | `POST /fleet/sync` | Force a topology and mod-set push. |
 | `GET /fleet/saves` | The fleet's saves: one archive, six servers. |
-| `POST /fleet/saves/take` | Ask every server to write its save, then put all six in one archive with `fleet.json` (bodies, mods, versions). |
+| `POST /fleet/saves/take` | Ask every server to write its save, then put every hosted instance — core and internal custom — in one archive with `fleet.json` (topology, build, settings, worlds, bodies, mods, versions). |
 | `GET /fleet/saves/{save}/download` | Download one archive. |
-| `POST /fleet/saves/{save}/load` | Put the whole archive back: each server's save to the server that owns it, the bodies to the manager, then the fleet starts on it. One world at a time — the archive was written with all six saves taken together, so it is loaded the same way. Loading each server's own newest save instead is `POST /fleet/start`. |
+| `GET /fleet/saves/{save}` | What an archive holds: its entries and sizes, the `fleet.json` structure (topology, build, settings, worlds, per-world speeds, mod list), the measurements, and every custom world/surface or mod-set difference it has against the current settings. |
+| `POST /fleet/saves/{save}/settings` | Put the fleet's structure/settings back to what the archive says: custom instances and surfaces, the build, the mod set, the per-world speeds, and the server/game settings. It is the explicit way to make room for a custom world in the archive before loading it. |
+| `POST /fleet/saves/{save}/load` | Put the whole archive back: each entry to the instance named in its `fleet.json` world map (the core planets, space, and any internal custom world it carries), the bodies to the manager, then the fleet starts on it. An entry whose instance the current settings do not have is skipped; the page warns about those before the load and offers the settings restore. |
 | `DELETE /fleet/saves/{save}` | Remove an archive. |
 | `POST /fleet/saves/bundle` / `POST /fleet/saves/restore` | The older pair behind take/load. |
 | **`POST /fleet/saves/convert`** | **Convert an uploaded save** into the fleet's format. The manager runs its own game on the fleet's selected version, in a workspace of its own, once per server: the save is cut down to what that server keeps, measured, and written into one archive. No node is started, asked or written to. The archive is written only if every server converted. |

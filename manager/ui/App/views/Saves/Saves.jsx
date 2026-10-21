@@ -22,7 +22,7 @@ const SortHeader = ({column, sort, onSort, children}) => {
     );
 };
 
-const Saves = ({serverStatus, board}) => {
+const Saves = ({serverStatus, board, isAdmin}) => {
 
     // A save is the world this manager hosts. An external instance is not in it and never
     // will be, so it is not a row here and does not block a conversion.
@@ -36,6 +36,7 @@ const Saves = ({serverStatus, board}) => {
     const [detail, setDetail] = useState(null);
     const [cancelling, setCancelling] = useState(false);
     const [measuring, setMeasuring] = useState(false);
+    const [applyingSettings, setApplyingSettings] = useState(false);
 
     // A save being converted has no archive yet. Asking for it is what produced
     // "no save called ... no such file or directory" on a click.
@@ -202,6 +203,26 @@ const Saves = ({serverStatus, board}) => {
         }
     }
 
+    // Restore the structure the archive was written with: the custom instances and their
+    // surfaces, the build, and the settings files. Loading it afterwards has somewhere to
+    // put every entry.
+    const applySaveSettings = async () => {
+        if (!selected) {
+            return;
+        }
+        setApplyingSettings(true);
+        try {
+            const answer = await savesResource.applySettings(selected);
+            const count = Object.keys(answer.servers || {}).length;
+            window.flash(`Restored ${count} setting${count === 1 ? "" : "s"} from ${selected}.`, "green");
+            setDetail(await savesResource.detail(selected));
+        } catch (error) {
+            window.flash(error?.response?.data || "Could not use this save's settings.", "red");
+        } finally {
+            setApplyingSettings(false);
+        }
+    }
+
     return (
         <>
             
@@ -338,6 +359,34 @@ const Saves = ({serverStatus, board}) => {
                                         ` · mods: ${detail.facts.mods.map(mod => `${mod.name} ${mod.version}`).join(", ")}`}
                                 </p>
 
+                                {detail.conflicts && detail.conflicts.length > 0 &&
+                                    <div className="mb-4 border border-orange p-3">
+                                        <p className="text-orange font-bold mb-2">
+                                            This save has settings the fleet no longer has:
+                                        </p>
+                                        <ul className="mb-2 text-sm">
+                                            {detail.conflicts.map((conflict, index) => (
+                                                <li key={index}>
+                                                    {conflict.kind === "world"
+                                                        ? `custom world “${conflict.name}” (${conflict.id})`
+                                                        : conflict.kind === "mods"
+                                                            ? "a different mod set (the save was made with other mods)"
+                                                            : `custom surface “${conflict.surface}” on “${conflict.name}”`}
+                                                </li>
+                                            ))}
+                                        </ul>
+                                        <p className="mb-3 text-sm text-gray-light">
+                                            Loading it with the current settings can leave a custom world or
+                                            surface with nowhere to go, and a different mod set will refuse the
+                                            world or desync it. Use this save's settings to bring them back first.
+                                        </p>
+                                        {isAdmin &&
+                                            <Button size="sm" type="success" isLoading={applyingSettings}
+                                                    onClick={applySaveSettings}>
+                                                Use the settings on this save
+                                            </Button>}
+                                    </div>}
+
                                 <p className="mb-4 text-gray-light">
                                     Loading this world is on Controls, with the fleet's other controls: an
                                     archive goes back to all six servers at once, never one at a time.
@@ -358,6 +407,7 @@ const Saves = ({serverStatus, board}) => {
                                     <thead>
                                     <tr className="text-left py-1 text-gray-light">
                                         <th className="pr-4">Server</th>
+                                        <th className="pr-4">World</th>
                                         <th className="pr-4">Its save</th>
                                         <th className="pr-4">Size</th>
                                         <th className="pr-4">RAM</th>
@@ -374,6 +424,12 @@ const Saves = ({serverStatus, board}) => {
                                         return (
                                         <tr key={entry.server}>
                                             <td className="pr-4 py-1">{entry.server}</td>
+                                            <td className="pr-4 py-1">
+                                                {entry.world || "—"}
+                                                {entry.kind && <span className="text-gray-light"> ({entry.kind})</span>}
+                                                {entry.surfaces && entry.surfaces.length > 0 &&
+                                                    <span className="text-gray-light"> · {entry.surfaces.join(", ")}</span>}
+                                            </td>
                                             <td className="pr-4 py-1 text-gray-light">{entry.server}.zip</td>
                                             <td className="pr-4 py-1">{size(entry.size)}</td>
                                             <td className="pr-4 py-1">{planet ? `${Math.round(planet.rss_mib || 0)} MiB` : "—"}</td>
@@ -397,6 +453,7 @@ const Saves = ({serverStatus, board}) => {
                                         .map(server => (
                                             <tr key={server.id}>
                                                 <td className="pr-4 py-1">{server.id}</td>
+                                                <td className="pr-4 py-1 text-gray-light">—</td>
                                                 <td className="pr-4 py-1 text-gray-light">—</td>
                                                 <td className="pr-4 py-1 text-gray-light">—</td>
                                                 <td className="pr-4 py-1 text-gray-light">—</td>

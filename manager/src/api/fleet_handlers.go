@@ -87,6 +87,10 @@ func NodeStartHandler(w http.ResponseWriter, r *http.Request) {
 		payload["version"] = version
 	}
 
+	// The set is delivered now, not on the next poll: a custom instance started the moment
+	// it is created must not come up with only what the node happened to have.
+	pushFleetMods()
+
 	if err := registry.Post(node, "/start", payload, nil, nodes.LifecycleTimeout); err != nil {
 		fail(w, http.StatusConflict, "could not start %s: %s", node.ID, err)
 		return
@@ -118,6 +122,8 @@ func NodeRestartHandler(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+
+	pushFleetMods()
 
 	if err := registry.Post(node, "/restart", map[string]string{}, nil, nodes.LifecycleTimeout); err != nil {
 		fail(w, http.StatusConflict, "could not restart %s: %s", node.ID, err)

@@ -301,6 +301,20 @@ func normaliseSurfaces(surfaces []nodes.Surface) ([]nodes.Surface, error) {
 // it hands back is a loopback URL, because the master cannot know the name this manager
 // reaches it by, so only the port is taken and the master's own host is used.
 func provisionInstance(body instanceRequest) (nodes.Node, error) {
+	node, err := provisionInstanceAs(uniqueInstanceID(body.Name), body.Name)
+	if err != nil {
+		return nodes.Node{}, err
+	}
+
+	node.Research = body.Research
+	node.Editor = body.Editor
+	node.Surfaces = body.Surfaces
+	return node, nil
+}
+
+// provisionInstanceAs is the same, on a name chosen by the caller. Restoring a save's
+// settings needs the instance id the save was written with, so its entry has somewhere to go.
+func provisionInstanceAs(id, name string) (nodes.Node, error) {
 	master := strings.TrimSuffix(strings.TrimSpace(bootstrap.GetConfig().NodeMaster), "/")
 	if master == "" {
 		return nodes.Node{}, fmt.Errorf("hosting a new instance needs NODE_MASTER to point at the node master")
@@ -311,8 +325,7 @@ func provisionInstance(body instanceRequest) (nodes.Node, error) {
 		return nodes.Node{}, fmt.Errorf("NODE_MASTER is not a URL: %q", master)
 	}
 
-	id := uniqueInstanceID(body.Name)
-	encoded, _ := json.Marshal(map[string]string{"id": id, "name": body.Name})
+	encoded, _ := json.Marshal(map[string]string{"id": id, "name": name})
 
 	client := &http.Client{Timeout: 30 * time.Second}
 	response, err := client.Post(master+"/instances", "application/json", bytes.NewReader(encoded))
@@ -347,15 +360,12 @@ func provisionInstance(body instanceRequest) (nodes.Node, error) {
 	}
 
 	return nodes.Node{
-		ID:       answer.ID,
-		Name:     body.Name,
-		Kind:     "custom",
-		API:      fmt.Sprintf("%s://%s:%s", masterURL.Scheme, masterURL.Hostname(), api.Port()),
-		Address:  fmt.Sprintf("%s:%d", fleetAddressHost(), answer.GamePort),
-		Research: body.Research,
-		Editor:   body.Editor,
-		Version:  currentFleetVersion(),
-		Surfaces: body.Surfaces,
+		ID:      answer.ID,
+		Name:    name,
+		Kind:    "custom",
+		API:     fmt.Sprintf("%s://%s:%s", masterURL.Scheme, masterURL.Hostname(), api.Port()),
+		Address: fmt.Sprintf("%s:%d", fleetAddressHost(), answer.GamePort),
+		Version: currentFleetVersion(),
 	}, nil
 }
 

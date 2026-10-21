@@ -285,7 +285,11 @@ func pushFleetMods() {
 	disabled := []string{}
 	for _, mod := range set.Mods {
 		if mod.Enabled {
-			enabled = append(enabled, nodes.Mod{Name: mod.Name, Version: mod.Version, URL: portalDownloadURL(mod.URL)})
+			enabled = append(enabled, nodes.Mod{
+				Name:    mod.Name,
+				Version: mod.Version,
+				URL:     managerModURL(mod),
+			})
 		} else {
 			disabled = append(disabled, mod.Name)
 		}
@@ -326,6 +330,55 @@ func pushFleetMods() {
 	}
 
 	_ = pushed
+}
+
+// managerModURL is the link a node is given for a mod.
+//
+// The manager holds the exact archives -- including the ones somebody uploaded by hand, which
+// have no portal address at all -- so a node is handed the manager's own file whenever it has
+// one. Handing it the portal URL instead is what left a new custom instance with only the
+// connector: every other mod had no source, and the node logged it every poll.
+func managerModURL(mod FleetMod) string {
+	if file := localModArchive(mod.Name, mod.Version); file != "" {
+		return managerInternalURL + "/" + file
+	}
+	return portalDownloadURL(mod.URL)
+}
+
+const managerInternalURL = "http://fmp_manager/internal/mods"
+
+// localModArchive is the manager's own copy of a mod, preferring the exact version.
+func localModArchive(name, version string) string {
+	dir := statePath("mods")
+	exact := filepath.Join(dir, fmt.Sprintf("%s_%s.zip", name, version))
+	if _, err := os.Stat(exact); err == nil {
+		return filepath.Base(exact)
+	}
+
+	matches, _ := filepath.Glob(filepath.Join(dir, name+"_*.zip"))
+	if len(matches) == 1 {
+		return filepath.Base(matches[0])
+	}
+	return ""
+}
+
+// InternalModFile serves a mod archive to a node on the stack's own network. It has no
+// session: a node has no account, and this is the manager's own set, not a secret.
+func InternalModFile(w http.ResponseWriter, r *http.Request) {
+	file := filepath.Base(mux.Vars(r)["file"])
+	if !strings.HasSuffix(file, ".zip") {
+		http.NotFound(w, r)
+		return
+	}
+
+	path := filepath.Join(statePath("mods"), file)
+	info, err := os.Stat(path)
+	if err != nil || info.IsDir() {
+		http.NotFound(w, r)
+		return
+	}
+
+	http.ServeFile(w, r, path)
 }
 
 // portalDownloadURL is the link a node is given for a mod.

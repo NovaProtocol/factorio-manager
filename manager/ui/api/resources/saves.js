@@ -29,6 +29,9 @@ export default {
     }),
     clean: async name => (await client.post(`/api/fleet/saves/${encodeURIComponent(name)}/clean`)).data,
     measure: async name => (await client.post(`/api/fleet/saves/${encodeURIComponent(name)}/measure`)).data,
+    // Put the fleet's structure/settings back to what the archive says, so a custom world
+    // or surface it holds has somewhere to be restored.
+    applySettings: async name => (await client.post(`/api/fleet/saves/${encodeURIComponent(name)}/settings`)).data,
     detail: async name => {
         const response = await client.get(`/api/fleet/saves/${encodeURIComponent(name)}`);
         return response.data;
