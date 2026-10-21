@@ -20,10 +20,6 @@ import (
 // running a game per page view would be both slow and impossible while the mods are changing.
 const settingsReferenceFile = "mod-settings-reference.json"
 
-// The manager's own Factorio, the one it converts with. The reference comes out of the same
-// install, so it is the same game the fleet runs.
-const managerFactorioDir = "/opt/fsm/factorio"
-
 func settingsReferencePath() string {
 	return statePath(settingsReferenceFile)
 }
@@ -78,7 +74,12 @@ func dumpSettingsReference() (*factorio.SettingsReference, error) {
 		return nil, fmt.Errorf("the manager holds no mods at %s to take a reference from", modsDir)
 	}
 
-	reference, err := factorio.DumpSettingsReference(managerFactorioDir, modsDir)
+	gameDir, err := managerFactorioDir()
+	if err != nil {
+		return nil, err
+	}
+
+	reference, err := factorio.DumpSettingsReference(gameDir, modsDir)
 	if err != nil {
 		return nil, err
 	}

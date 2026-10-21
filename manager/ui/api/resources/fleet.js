@@ -15,5 +15,11 @@ export default {
     setSaveSchedule: async interval_minutes => (await client.put('/api/fleet/save/schedule', {interval_minutes})).data,
     // The simulation speed, per server: it is set inside each running game, so this is the one
     // control here that cannot be one value for the fleet.
-    setSpeeds: async speeds => (await client.post('/api/fleet/speed', {speeds})).data
+    setSpeeds: async speeds => (await client.post('/api/fleet/speed', {speeds})).data,
+
+    // The Factorio build the whole fleet runs. Setting it installs it in the manager and on
+    // every hosted server; checking it is what the version field's live tick or cross is.
+    version: async () => (await client.get('/api/fleet/version')).data,
+    checkVersion: async version => (await client.get('/api/fleet/version/check', {params: {version}})).data,
+    setVersion: async version => (await client.post('/api/fleet/version', {version})).data
 }

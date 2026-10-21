@@ -41,6 +41,11 @@ type Node struct {
 	// wants it; a planet does not.
 	Editor bool `json:"editor,omitempty"`
 
+	// Version is the build this instance is kept on. The manager sends it when it starts
+	// the server, and the node fetches that build if it does not have it. Empty means the
+	// fleet's selected version, and that is what a new instance starts with.
+	Version string `json:"version,omitempty"`
+
 	// Surfaces are the surfaces this instance owns. A planet has one, a custom instance
 	// may have several, and the space instance's list is its platforms (reported, not
 	// declared). The topology carries the names so the mod knows what is its own.

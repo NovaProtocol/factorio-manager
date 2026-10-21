@@ -59,8 +59,8 @@ What is new is what can only be true of several servers at once:
 
 ## Features
 
-* Control of every server in the fleet: start, stop, restart, and a Factorio version
-  per server rather than per deployment
+* Control of every server in the fleet: start, stop, restart, and the fleet's Factorio
+  version, chosen in Controls and installed on the manager and every server
 * Save files per server — upload, download, delete, create, and a list that sorts by
   name, date or size on a click of the column
 * The fleet's mod set, owned in one place because no single server knows what the
@@ -108,7 +108,7 @@ re-applies the configured credentials.
 | `NODE_MASTER` | no | — | The node master's URL (`http://fmp_node:8080`). Hosted instances' API ports are taken from it, and an instance it knows is adopted on a restart |
 | `COOKIE_SECURE` | no | `true` | Behind plain HTTP set `false`, or the browser discards the `Secure` cookie and login never sticks |
 | `POLL_SECONDS` | no | `5` | How often every node is polled |
-| `FSM_STATE_DIR` | no | `/opt/fsm-data` | Where the manager keeps its own state: its accounts, the mod set, the packs, the dial addresses, what each server opens on a load, and the settings reference |
+| `FSM_STATE_DIR` | no | `/opt/fsm-data` | Where the manager keeps its own state: its accounts, the mod set, the packs, the dial addresses, what each server opens on a load, the settings reference, and the selected Factorio builds |
 
 `SERVERS_JSON` is where each instance's **api** (the node's address on the stack network)
 and **address** (the one a *client* dials, e.g. `192.168.18.63:34200`) are stated. With a
@@ -144,10 +144,11 @@ The interface answers on port 80 inside the container, which the compose publish
 ## Container
 
 The image is built from two stages: the SPA is compiled with webpack and served from
-`./app/`, and the Go binary is built beside it. Factorio is fetched into the image at build
-time, because the manager's own two jobs need it — a conversion, and the `--dump-data` run
-behind the settings reference — and both run it in a workspace of their own. It is never
-started as a server.
+`./app/`, and the Go binary is built beside it. One Factorio build is bundled into the image
+as the fallback, because the manager's own jobs need a game — a conversion, an audit, a clean,
+and the `--dump-data` run behind the settings reference — and each runs it in a workspace of
+its own. The fleet's chosen version is downloaded into the manager's state on demand; the
+bundled build is only what is used until one is chosen. It is never started as a server.
 
 ## Deploying it
 

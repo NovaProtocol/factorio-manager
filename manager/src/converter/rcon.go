@@ -22,7 +22,7 @@ type rconConn struct {
 	password string
 }
 
-func dialRcon(port int, password string, timeout time.Duration, cancelled func() bool) (*rconConn, error) {
+func dialRcon(port int, password string, timeout time.Duration, cancelled func() bool, exited <-chan struct{}) (*rconConn, error) {
 	deadline := time.Now().Add(timeout)
 	for {
 		// A cancel has to land while the instance is still coming up, not only after it
@@ -30,6 +30,15 @@ func dialRcon(port int, password string, timeout time.Duration, cancelled func()
 		// nothing for ten minutes is a stop button that does not work.
 		if cancelled != nil && cancelled() {
 			return nil, ErrCancelled
+		}
+
+		// A game that has already exited is never going to open the port. Without this the
+		// manager waits out the whole timeout for a mod error the log has known about for
+		// ten minutes.
+		select {
+		case <-exited:
+			return nil, fmt.Errorf("the conversion instance exited before it answered on rcon")
+		default:
 		}
 
 		conn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), 2*time.Second)

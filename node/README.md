@@ -18,9 +18,9 @@ point: everything here is one server's own business.
 ## What it is not
 
 It is not a Factorio image that runs Factorio; it is a Go API that runs Factorio as a
-subprocess. The version is a runtime decision: a node fetches the build named by
-`FACTORIO_VERSION` and can swap it for another through the API, so moving one server
-to a new build is an API call rather than a redeploy of the stack.
+subprocess. The version is a runtime decision: the manager sends the fleet's build when it
+starts a server or moves one, and the node fetches it. There is no version in the stack's
+environment, so moving a server to a new build is an API call rather than a redeploy.
 
 The node also does not decide what the fleet runs. The manager owns the mod set,
 because no single server knows what the others run, and a node is told what to fetch.
@@ -91,7 +91,6 @@ serves, because that code is its own and has tests.
 | `INSTANCE` | no | `unconfigured` | Which planet (or `space`) this node handles. Pushed to the mod, which routes nobody until it arrives |
 | `SERVER_NAME` | no | `Factorio Server` | The name a player sees |
 | `GAME_PORT` / `RCON_PORT` | no | `34197` / `27015` | The game port binds the LAN; RCON stays on loopback |
-| `FACTORIO_VERSION` | no | `stable` | Fetched at start if it is not already on disk |
 | `FACTORIO_DIR` | no | `/opt/factorio` | Where the build, its saves, its mods and its config live |
 | `FACTORIO_CACHE` | no | `/cache` | Shared downloads, so a version is fetched once per host |
 | `NODE_STATE_DIR` | no | `/opt/node-state` | The mod set this node was last told, and whether it has applied it |

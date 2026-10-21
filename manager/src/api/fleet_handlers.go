@@ -69,12 +69,22 @@ func NodeStartHandler(w http.ResponseWriter, r *http.Request) {
 		_ = decodeBody(r, &body)
 	}
 
+	// The version the fleet is kept on, unless the caller named one. A node that is told
+	// nothing starts whatever it last installed, which is how a fleet drifts.
+	version := body.Version
+	if version == "" {
+		version = node.Version
+	}
+	if version == "" {
+		version = currentFleetVersion()
+	}
+
 	payload := map[string]string{}
 	if body.Save != "" {
 		payload["save"] = body.Save
 	}
-	if body.Version != "" {
-		payload["version"] = body.Version
+	if version != "" {
+		payload["version"] = version
 	}
 
 	if err := registry.Post(node, "/start", payload, nil, nodes.LifecycleTimeout); err != nil {
@@ -151,6 +161,12 @@ func NodeVersionHandler(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusConflict, "could not move %s to %s: %s", node.ID, body.Version, err)
 		return
 	}
+
+	// Remember it, so a later start of this server is on the build it was moved to rather
+	// than on whatever the node last happened to install.
+	node.Version = body.Version
+	registry.Add(node)
+	saveInstances()
 
 	WriteResponse(w, result)
 }

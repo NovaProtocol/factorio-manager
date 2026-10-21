@@ -31,16 +31,16 @@
 #   FMP_RCON_PASS    what every instance starts its server with
 #   FMP_WEB_BIND / FMP_WEB_PORT   where the interface is published
 #
-# Version: nothing is pinned into the images. A node fetches the build named by
-# FACTORIO_VERSION, so moving a server to another build is an API call at best and a
-# redeploy at worst.
+# Version: it is not a deployment variable. The fleet's build is chosen in the interface,
+# which stores it in the manager's state and downloads it on demand; the manager carries a
+# bundled build only as the fallback until one is chosen. A node fetches the build it is told
+# to use when it starts a server.
 
 x-node: &node
   build: ./node
   image: factorio-node:local
   restart: unless-stopped
   environment: &node-env
-    FACTORIO_VERSION: ${FACTORIO_VERSION:-2.1.22}
     # One seed for the whole fleet. Every server's world is generated from it, so a save
     # moved from one server to another matches the world it came from instead of
     # generating its own.
@@ -76,16 +76,6 @@ x-node: &node
       max-file: "3"
 
 services:
-  # One shot: warms the shared cache so the instances starting together do not each pull
-  # 61 MB. A node can fetch for itself, so this is an optimisation, not a requirement.
-  factorio-fetch:
-    <<: *node
-    container_name: fmp_fetch
-    restart: "no"
-    entrypoint: ["/opt/fetch.sh"]
-    volumes:
-      - ${FMP_ROOT:?FMP_ROOT is required}/cache:/cache
-
   # The brain. The only service that knows every instance at once.
   manager:
     build: ./manager
@@ -121,8 +111,6 @@ services:
       start_period: 20s
 
     depends_on:
-      factorio-fetch:
-        condition: service_completed_successfully
       node:
         condition: service_healthy
 
@@ -130,9 +118,6 @@ services:
   node:
     <<: *node
     container_name: fmp_node
-    depends_on:
-      factorio-fetch:
-        condition: service_completed_successfully
     ports:
       # The six core game ports, and room for custom instances in the same range.
       - "${FMP_BIND:?FMP_BIND is required}:34200-34299:34200-34299/udp"

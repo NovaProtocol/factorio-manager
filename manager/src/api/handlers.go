@@ -381,8 +381,16 @@ func StartServer(w http.ResponseWriter, r *http.Request) {
 	if save != "" {
 		payload["save"] = save
 	}
-	if request.Version != "" {
-		payload["version"] = request.Version
+
+	version := request.Version
+	if version == "" {
+		version = node.Version
+	}
+	if version == "" {
+		version = currentFleetVersion()
+	}
+	if version != "" {
+		payload["version"] = version
 	}
 
 	if err := registry.Post(node, "/start", payload, nil, nodes.LifecycleTimeout); err != nil {

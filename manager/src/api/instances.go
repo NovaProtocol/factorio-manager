@@ -354,6 +354,7 @@ func provisionInstance(body instanceRequest) (nodes.Node, error) {
 		Address:  fmt.Sprintf("%s:%d", fleetAddressHost(), answer.GamePort),
 		Research: body.Research,
 		Editor:   body.Editor,
+		Version:  currentFleetVersion(),
 		Surfaces: body.Surfaces,
 	}, nil
 }
@@ -439,6 +440,7 @@ func reconcileWithMaster() {
 			API:      endpoint,
 			Address:  fmt.Sprintf("%s:%d", fleetAddressHost(), record.GamePort),
 			Research: "none",
+			Version:  currentFleetVersion(),
 		})
 		changed = true
 		log.Printf("instances: adopted %s from the node master", record.ID)

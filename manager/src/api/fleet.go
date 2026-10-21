@@ -152,7 +152,28 @@ func fleetAction(path string, payload any, timeout time.Duration, onlyRunning bo
 			continue
 		}
 
-		if err := registry.Post(node, path, payload, nil, timeout); err != nil {
+		body := payload
+		if path == "/start" {
+			// A start is always on the build the fleet is on, not on whatever the node last
+			// installed. The node fetches it if it does not have it.
+			fields, ok := payload.(map[string]string)
+			if ok {
+				withVersion := map[string]string{}
+				for key, value := range fields {
+					withVersion[key] = value
+				}
+				version := node.Version
+				if version == "" {
+					version = currentFleetVersion()
+				}
+				if version != "" {
+					withVersion["version"] = version
+				}
+				body = withVersion
+			}
+		}
+
+		if err := registry.Post(node, path, body, nil, timeout); err != nil {
 			out[node.ID] = err.Error()
 			continue
 		}
@@ -536,7 +557,16 @@ func LoadFleetSaveHandler(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 
-			if err := registry.Post(node, "/start", map[string]string{"save": id + ".zip"}, nil, nodes.LifecycleTimeout); err != nil {
+			version := node.Version
+			if version == "" {
+				version = currentFleetVersion()
+			}
+			startPayload := map[string]string{"save": id + ".zip"}
+			if version != "" {
+				startPayload["version"] = version
+			}
+
+			if err := registry.Post(node, "/start", startPayload, nil, nodes.LifecycleTimeout); err != nil {
 				started[id] = err.Error()
 				continue
 			}
