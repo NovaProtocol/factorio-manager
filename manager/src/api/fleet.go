@@ -1115,6 +1115,17 @@ func FleetSaveDetailHandler(w http.ResponseWriter, r *http.Request) {
 		for _, world := range facts.Worlds {
 			worlds[world.ID] = world
 		}
+
+		// Archives written before the world map existed still say which instance they
+		// hold in their topology; deriving it keeps an old save readable.
+		if len(worlds) == 0 {
+			for _, node := range facts.Topology {
+				worlds[node.ID] = fleetWorld{
+					Entry: node.ID + ".zip", ID: node.ID, Name: node.Name,
+					Kind: node.Kind, Surfaces: surfaceIDs(node),
+				}
+			}
+		}
 	}
 
 	for _, file := range archive.File {
