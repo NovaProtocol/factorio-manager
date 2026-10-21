@@ -24,6 +24,10 @@ const SortHeader = ({column, sort, onSort, children}) => {
 
 const Saves = ({serverStatus, board}) => {
 
+    // A save is the world this manager hosts. An external instance is not in it and never
+    // will be, so it is not a row here and does not block a conversion.
+    const hosted = (board || []).filter(server => !server.external);
+
     const [saves, setSaves] = useState([]);
     const [sort, setSort] = useState({column: null, ascending: true});
     const [saveName, setSaveName] = useState("");
@@ -96,7 +100,7 @@ const Saves = ({serverStatus, board}) => {
                 name: selected,
                 size: null,
                 facts: null,
-                entries: (board || []).map(server => ({
+                entries: hosted.map(server => ({
                     server: server.id,
                     size: (conversion.sizes || {})[server.id] || 0,
                     state: conversion.server === server.id ? "converting"
@@ -227,7 +231,7 @@ const Saves = ({serverStatus, board}) => {
                                     Cancel the conversion
                                 </Button>
                             </>
-                            : (board || []).some(server => server.running)
+                            : hosted.some(server => server.running)
                                 ? <p className="text-red-light">
                                     Stop the servers before converting a save.
                                 </p>
@@ -388,7 +392,7 @@ const Saves = ({serverStatus, board}) => {
                                             </td>
                                         </tr>
                                         )})}
-                                    {(board || [])
+                                    {hosted
                                         .filter(server => !(detail.entries || []).some(entry => entry.server === server.id))
                                         .map(server => (
                                             <tr key={server.id}>

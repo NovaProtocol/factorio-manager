@@ -94,7 +94,7 @@ func broadcastBoardOnce() {
 	for _, node := range registry.List() {
 		state, ok := board[node.ID]
 		if !ok {
-			state = ServerState{Node: node, Error: "not polled yet"}
+			state = ServerState{Node: node, External: node.External, Error: "not polled yet"}
 		}
 		out = append(out, state)
 	}

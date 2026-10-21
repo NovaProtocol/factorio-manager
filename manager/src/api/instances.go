@@ -31,16 +31,45 @@ func InstancesFromSeed(seed []nodes.Node) []nodes.Node {
 	if err == nil {
 		var list []nodes.Node
 		if json.Unmarshal(raw, &list) == nil && len(list) > 0 {
+			// An external instance cannot own surfaces, research or an editor mode. Older
+			// files may still carry them from before that was enforced, so the file is
+			// brought into line once at load rather than trusted.
+			if cleanExternalInstances(list) {
+				if err := writeInstances(list); err != nil {
+					log.Printf("instances: could not clean %s: %v", instancesFile, err)
+				}
+			}
 			log.Printf("instances: %d loaded from %s", len(list), instancesFile)
 			return list
 		}
 		log.Printf("instances: %s is unreadable, seeding from SERVERS_JSON", instancesFile)
 	}
 
+	cleanExternalInstances(seed)
+
 	if err := writeInstances(seed); err != nil {
 		log.Printf("instances: could not seed %s: %v", instancesFile, err)
 	}
 	return seed
+}
+
+// cleanExternalInstances drops the controls an external instance cannot have, and reports
+// whether it changed anything.
+func cleanExternalInstances(list []nodes.Node) bool {
+	changed := false
+	for i := range list {
+		if !list[i].External {
+			continue
+		}
+		if list[i].Research == "" && !list[i].Editor && list[i].Surfaces == nil {
+			continue
+		}
+		list[i].Research = ""
+		list[i].Editor = false
+		list[i].Surfaces = nil
+		changed = true
+	}
+	return changed
 }
 
 func writeInstances(list []nodes.Node) error {
@@ -156,24 +185,24 @@ func CreateInstanceHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	surfaces, err := normaliseSurfaces(body.Surfaces)
-	if err != nil {
-		fail(w, http.StatusBadRequest, "%s", err)
-		return
-	}
-	body.Surfaces = surfaces
-
-	// A custom instance is a sink. It may copy the fleet's tree or unlock everything, but it
-	// is never a source, so `sync` is not a mode it can have.
-	mode, err := customResearchMode(body.Research)
-	if err != nil {
-		fail(w, http.StatusBadRequest, "%s", err)
-		return
-	}
-	body.Research = mode
-
 	internal := body.Internal == nil || *body.Internal
 	if internal {
+		surfaces, err := normaliseSurfaces(body.Surfaces)
+		if err != nil {
+			fail(w, http.StatusBadRequest, "%s", err)
+			return
+		}
+		body.Surfaces = surfaces
+
+		// A custom instance is a sink. It may copy the fleet's tree or unlock everything, but it
+		// is never a source, so `sync` is not a mode it can have.
+		mode, err := customResearchMode(body.Research)
+		if err != nil {
+			fail(w, http.StatusBadRequest, "%s", err)
+			return
+		}
+		body.Research = mode
+
 		node, err := provisionInstance(body)
 		if err != nil {
 			fail(w, http.StatusBadGateway, "%s", err)
@@ -196,6 +225,9 @@ func CreateInstanceHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// An external instance is a destination and a map button, nothing more. Its surfaces,
+	// research and editor are the other machine's business: the manager never sees the game,
+	// so holding any of them here would be a claim it cannot keep.
 	id := uniqueInstanceID(body.Name)
 	node := nodes.Node{
 		ID:       id,
@@ -203,9 +235,6 @@ func CreateInstanceHandler(w http.ResponseWriter, r *http.Request) {
 		Kind:     "custom",
 		External: true,
 		Address:  address,
-		Research: body.Research,
-		Editor:   body.Editor,
-		Surfaces: body.Surfaces,
 	}
 
 	registry.Add(node)
@@ -481,35 +510,6 @@ func UpdateInstanceHandler(w http.ResponseWriter, r *http.Request) {
 	if address := strings.TrimSpace(body.Address); address != "" {
 		node.Address = address
 	}
-	if body.Research != "" {
-		if node.Kind == "custom" {
-			mode, err := customResearchMode(body.Research)
-			if err != nil {
-				fail(w, http.StatusBadRequest, "%s", err)
-				return
-			}
-			if node.Research != mode {
-				node.Research = mode
-				resetResearchSeed(node.ID)
-			}
-		} else if node.Research != body.Research {
-			// A core instance is a planet and may sync; the mode is still a change worth
-			// re-seeding for, because an instance that was copied once should not stay
-			// suppressed if its mode is later changed.
-			node.Research = body.Research
-			resetResearchSeed(node.ID)
-		}
-	}
-	node.Editor = body.Editor
-	if body.Surfaces != nil {
-		surfaces, err := normaliseSurfaces(body.Surfaces)
-		if err != nil {
-			fail(w, http.StatusBadRequest, "%s", err)
-			return
-		}
-		node.Surfaces = surfaces
-	}
-
 	if body.Internal != nil {
 		external := !*body.Internal
 		if external != node.External {
@@ -526,10 +526,49 @@ func UpdateInstanceHandler(w http.ResponseWriter, r *http.Request) {
 			}
 			node.External = external
 			if external {
+				// Perfectly external: this manager does not own its game, so everything it
+				// held for it while hosted is dropped rather than left as dead state.
+				node.Research = ""
+				node.Editor = false
+				node.Surfaces = nil
+				clearStoredSpeed(id)
 				setExpected(id, "")
 			} else {
 				setExpected(id, "stopped")
 			}
+		}
+	}
+
+	// Everything below is control, and an external instance is not controlled: its research,
+	// surfaces and editor are the other machine's, so a request naming them changes nothing.
+	if !node.External {
+		if body.Research != "" {
+			if node.Kind == "custom" {
+				mode, err := customResearchMode(body.Research)
+				if err != nil {
+					fail(w, http.StatusBadRequest, "%s", err)
+					return
+				}
+				if node.Research != mode {
+					node.Research = mode
+					resetResearchSeed(node.ID)
+				}
+			} else if node.Research != body.Research {
+				// A core instance is a planet and may sync; the mode is still a change worth
+				// re-seeding for, because an instance that was copied once should not stay
+				// suppressed if its mode is later changed.
+				node.Research = body.Research
+				resetResearchSeed(node.ID)
+			}
+		}
+		node.Editor = body.Editor
+		if body.Surfaces != nil {
+			surfaces, err := normaliseSurfaces(body.Surfaces)
+			if err != nil {
+				fail(w, http.StatusBadRequest, "%s", err)
+				return
+			}
+			node.Surfaces = surfaces
 		}
 	}
 

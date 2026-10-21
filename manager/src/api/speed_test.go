@@ -1,6 +1,14 @@
 package api
 
-import "testing"
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/OpenFactorioServerManager/factorio-server-manager/nodes"
+)
 
 // The fleet's speeds are kept between restarts, and an archive's copy wins when that world is
 // loaded: the numbers belong to the world, not to the session that set them.
@@ -29,6 +37,40 @@ func TestStoredSpeeds(t *testing.T) {
 	forArchive := speedsFor(map[string]map[string]any{"nauvis": nil})
 	if len(forArchive) != 1 || forArchive["nauvis"] != 2 {
 		t.Errorf("speedsFor gave %v, want just nauvis at 2", forArchive)
+	}
+}
+
+// A speed is a fact about a game the manager runs. An external instance's game is not one, so
+// the call refuses rather than storing a number it could never apply.
+func TestExternalSpeedIsRefused(t *testing.T) {
+	withStateDir(t)
+
+	previous := registry
+	registry = nodes.NewRegistry([]nodes.Node{{
+		ID: "bps", Name: "Blueprint Simulator", Kind: "custom",
+		External: true, Address: "10.0.0.5:34197",
+	}})
+	t.Cleanup(func() { registry = previous })
+
+	request := httptest.NewRequest(http.MethodPost, "/api/fleet/speed",
+		strings.NewReader(`{"speeds":{"bps":5}}`))
+	recorder := httptest.NewRecorder()
+
+	FleetSpeedHandler(recorder, request)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("the call answered %d: %s", recorder.Code, recorder.Body.String())
+	}
+
+	var answer map[string]string
+	if err := json.NewDecoder(recorder.Body).Decode(&answer); err != nil {
+		t.Fatalf("the answer is unreadable: %v", err)
+	}
+	if answer["bps"] != "an external instance keeps its own speed" {
+		t.Fatalf("the answer is %q", answer["bps"])
+	}
+	if _, stored := storedSpeedOf("bps"); stored {
+		t.Error("a speed was stored for an external instance")
 	}
 }
 

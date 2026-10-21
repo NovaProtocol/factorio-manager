@@ -5,6 +5,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [0.12.0] - TBD
 ### Changed
+- **An external instance is a relay destination, not a managed server.** It needs only a name and the game address; the manager stores no surfaces, research, editor mode or speed for it, leaves it out of Controls and the save archive, and refuses to start, stop or set its speed. The topology it is advertised in carries only its name, address and kind, which is what makes the in-game map button connect a player to it. Creating one no longer requires inventing a surface, and making a hosted instance external drops the controls the manager held for it
 - **The manager is now the manager of a fleet.** It runs no Factorio: no game binary, no saves directory, no local settings file and no RCON connection of its own. Every question about a server is asked of that server's node over HTTP, which is what keeps RCON in one place per server and lets the servers live on different machines from the interface
 - Every page that is about one server is routed to the node that owns it: `/api/saves/list` reads nauvis's saves by asking nauvis, and the sidebar's server picker is what chooses which server that is. The pages themselves are unchanged
 - The mod set belongs to the fleet rather than to one server's directory. Listing is open, changing it is admin only, and a node restarts itself to load a change — so "stop the server before changing mods" no longer applies, and the Mods page no longer disables its controls while a server runs

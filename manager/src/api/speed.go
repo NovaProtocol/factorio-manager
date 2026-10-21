@@ -60,6 +60,19 @@ func setStoredSpeed(id string, speed float64) error {
 	return saveStoredSpeeds(speeds)
 }
 
+// clearStoredSpeed forgets a speed. An instance that has become external is not the manager's
+// game any more, and a stored number left behind would be put back if it were ever hosted again.
+func clearStoredSpeed(id string) {
+	speeds := loadStoredSpeeds()
+	if _, stored := speeds[id]; !stored {
+		return
+	}
+	delete(speeds, id)
+	if err := saveStoredSpeeds(speeds); err != nil {
+		log.Printf("speed: could not forget %s: %v", id, err)
+	}
+}
+
 // adoptStoredSpeeds takes an archive's speeds as the fleet's own, which is how a world keeps the
 // speed it was saved at when it is loaded again.
 func adoptStoredSpeeds(speeds map[string]float64) error {
@@ -118,8 +131,13 @@ func FleetSpeedHandler(w http.ResponseWriter, r *http.Request) {
 
 	out := map[string]string{}
 	for id, speed := range body.Speeds {
-		if _, known := registry.Get(id); !known {
+		node, known := registry.Get(id)
+		if !known {
 			out[id] = "there is no such server"
+			continue
+		}
+		if node.External {
+			out[id] = "an external instance keeps its own speed"
 			continue
 		}
 

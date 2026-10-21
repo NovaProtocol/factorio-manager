@@ -34,7 +34,11 @@ const Controls = ({board, isAdmin}) => {
     const [speedEdits, setSpeedEdits] = useState({});
     const [speedResult, setSpeedResult] = useState(null);
 
-    const running = (board || []).filter(server => server.running).length;
+    // External instances are not hosted, saved or controlled here. They are a map button, so
+    // they are not rows on this page and do not count as a running world.
+    const hosted = (board || []).filter(server => !server.external);
+
+    const running = hosted.filter(server => server.running).length;
 
     useEffect(() => {
         saves.list().then(list => setArchives(list || [])).catch(() => setArchives([]));
@@ -129,7 +133,7 @@ const Controls = ({board, isAdmin}) => {
     // the board's is not a change, and a blank one is not a number.
     const changedSpeeds = () => {
         const out = {};
-        (board || []).forEach(server => {
+        hosted.forEach(server => {
             const draft = speedEdits[server.id];
             if (draft === undefined || String(draft).trim() === "") {
                 return;
@@ -243,7 +247,7 @@ const Controls = ({board, isAdmin}) => {
                             </tr>
                             </thead>
                             <tbody>
-                            {(board || []).map(server => (
+                            {hosted.map(server => (
                                 <tr key={server.id}>
                                     <td className="pr-4 py-1">{server.id}</td>
                                     <td className="pr-4 py-1">{server.running ? "yes" : "no"}</td>
@@ -272,7 +276,7 @@ const Controls = ({board, isAdmin}) => {
                                     </td>
                                 </tr>
                             ))}
-                            {(!board || board.length === 0) &&
+                            {hosted.length === 0 &&
                                 <tr>
                                     <td colSpan={7} className="text-gray-light">No server has answered yet.</td>
                                 </tr>}

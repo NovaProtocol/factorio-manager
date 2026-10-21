@@ -291,6 +291,14 @@ func (r *Registry) Topology() map[string]map[string]any {
 		entry := map[string]any{
 			"name": node.Name, "address": node.Address, "kind": node.Kind,
 		}
+
+		// An external instance is a destination and a map button. Its surfaces, its editor
+		// and its research belong to the machine running it, so nothing here claims them.
+		if node.External {
+			out[node.ID] = entry
+			continue
+		}
+
 		if node.Editor {
 			entry["editor"] = true
 		}

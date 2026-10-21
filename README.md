@@ -84,6 +84,11 @@ them. The address must be the **game port**: pointing a player at an RCON port p
 prompt that reads correctly and a client that sits at "connecting" until it gives up, with
 nothing logged anywhere.
 
+An entry with `"external": true` is the exception: the manager does not host it, never
+contacts it, and needs only its name and player-facing address. It exists so the in-game map
+offers a button for it — a click connects the player to that address. Its surfaces, research,
+saving and settings are its own machine's business.
+
 ## Layout
 
 ```

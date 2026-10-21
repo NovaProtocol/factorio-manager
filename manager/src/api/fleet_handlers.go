@@ -25,7 +25,7 @@ func ListNodesHandler(w http.ResponseWriter, r *http.Request) {
 	for _, node := range registry.List() {
 		state, ok := board[node.ID]
 		if !ok {
-			state = ServerState{Node: node, Error: "not polled yet"}
+			state = ServerState{Node: node, External: node.External, Error: "not polled yet"}
 		}
 		out = append(out, state)
 	}
@@ -42,6 +42,13 @@ func nodeFor(w http.ResponseWriter, r *http.Request) (nodes.Node, bool) {
 	node, known := registry.Get(id)
 	if !known {
 		fail(w, http.StatusNotFound, "no server %q in the topology", id)
+		return nodes.Node{}, false
+	}
+
+	// The same rule the node prefix enforces: an external instance has no node behind it, so
+	// there is nothing here to start, stop, restart or move between builds.
+	if node.External {
+		fail(w, http.StatusConflict, "%s is an external instance; this manager does not control it", id)
 		return nodes.Node{}, false
 	}
 
