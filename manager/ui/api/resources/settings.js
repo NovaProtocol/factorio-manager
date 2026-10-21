@@ -31,11 +31,18 @@ export default {
         saveModSettings: async changes => {
             const response = await client.post('/api/game-settings', {changes});
             return response.data;
+        }
+    },
+    // The fleet's reference. It belongs to the mod set, which is the manager's, and the run
+    // that takes it is the manager's own game -- so this is not node-scoped and works with
+    // no server at all.
+    reference: {
+        status: async () => {
+            const response = await client.get('/api/fleet/settings/reference');
+            return response.data;
         },
-        // Runs the game with --dump-data: the game evaluates every enabled mod's
-        // settings.lua itself, and writes mod-settings.dat if it is missing.
-        dumpModSettings: async () => {
-            const response = await client.post('/api/game-settings/dump');
+        generate: async () => {
+            const response = await client.post('/api/fleet/settings/reference');
             return response.data;
         }
     }

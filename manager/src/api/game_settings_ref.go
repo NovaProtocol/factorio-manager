@@ -4,9 +4,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"net/http"
 	"os"
+	"strings"
+	"time"
 
 	"github.com/OpenFactorioServerManager/factorio-server-manager/factorio"
+	"github.com/OpenFactorioServerManager/factorio-server-manager/nodes"
 )
 
 // The settings reference the fleet checks its values against.
@@ -62,7 +66,8 @@ func settingsReferenceResponse() *factorio.SettingsReferenceResponse {
 	return response
 }
 
-// dumpSettingsReference runs the manager's own game and stores what it reports.
+// dumpSettingsReference runs the manager's own game in a workspace of its own -- a copy of the
+// fleet's mods, not the live directory -- and stores what it reports.
 func dumpSettingsReference() (*factorio.SettingsReference, error) {
 	modsDir := statePath("mods")
 
@@ -85,6 +90,80 @@ func dumpSettingsReference() (*factorio.SettingsReference, error) {
 		len(reference.Settings), len(reference.Mods))
 
 	return reference, nil
+}
+
+// runSettingsReference takes the reference and hands the mod-settings.dat it wrote to the
+// servers that can take it. Both halves are the manager's own: the run reads its own mods in
+// its own workspace, and the handout only ever goes to a node the board says is there.
+func runSettingsReference(handout []nodes.Node) (map[string]any, error) {
+	reference, err := dumpSettingsReference()
+	if err != nil {
+		return nil, err
+	}
+
+	pregenerated := 0
+	for _, node := range handout {
+		if handSettingsFileTo(node) {
+			pregenerated++
+		}
+	}
+
+	// Mods is the staleness key, which also carries the installed file names. Count the mod
+	// names where the set has them, and fall back to the archives when it does not: a set
+	// with no mod-list.json still runs the mods it holds, and reporting zero would be a lie.
+	enabled, files := 0, 0
+	for _, entry := range reference.Mods {
+		if strings.HasPrefix(entry, "file:") {
+			files++
+		} else {
+			enabled++
+		}
+	}
+	if enabled == 0 {
+		enabled = files
+	}
+
+	log.Printf("settings reference: %d settings from %d enabled mods", len(reference.Settings), enabled)
+
+	return map[string]any{
+		"settings":     len(reference.Settings),
+		"mods":         enabled,
+		"takenAt":      reference.TakenAt.Format(time.RFC3339),
+		"pregenerated": pregenerated,
+	}, nil
+}
+
+// hostedForHandout is the servers that can be handed the file: the board says they are there
+// and their game is not running. A node that is gone is skipped without being contacted.
+func hostedForHandout() []nodes.Node {
+	out := []nodes.Node{}
+	for _, node := range registry.Hosted() {
+		if isReachable(node.ID) && !isRunning(node.ID) {
+			out = append(out, node)
+		}
+	}
+	return out
+}
+
+// FleetSettingsReferenceHandler is the reference as the fleet sees it: read it, or take a new
+// one. It is a fleet route rather than a node's because the answer belongs to the fleet's mod
+// set -- which is the manager's -- and because generating one must work with no node at all.
+func FleetSettingsReferenceHandler(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		WriteResponse(w, settingsReferenceResponse())
+
+	case http.MethodPost:
+		response, err := runSettingsReference(hostedForHandout())
+		if err != nil {
+			fail(w, http.StatusBadGateway, "%s", err)
+			return
+		}
+		WriteResponse(w, response)
+
+	default:
+		fail(w, http.StatusMethodNotAllowed, "GET or POST")
+	}
 }
 
 // sameModSet compares a reference's mod set with the mods enabled now, in order, because the

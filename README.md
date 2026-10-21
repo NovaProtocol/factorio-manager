@@ -22,9 +22,13 @@ over HTTP. That is what keeps RCON in one place per server, and it is why the si
 restarted, upgraded or moved independently.
 
 It does hold its own copy of Factorio, and its own copy of the fleet's mods. Both exist for the
-things that are the manager's alone: converting a save into the fleet's format, and reporting
-what the enabled mods declare so the settings editor knows what can be set. Neither of those is a
-question about one server, so neither is asked of one.
+things that are the manager's alone: converting a save into the fleet's format, auditing or
+cleaning an archive, and reporting what the enabled mods declare so the settings editor knows what
+can be set. Each job spawns its own game in a workspace of its own — its own mod copy and config
+— so none writes into the install or the live mod set. **None of them needs a node**: the saves
+are the manager's archives and the mod set is the manager's own file, so deleting a node
+container cannot stop a conversion, an audit, a clean or a settings reference. Neither is a
+question about one server, so none is asked of one.
 
 The mod is not a directory here: it is a release the manager installs, fetched from
 `NovaProtocol/server-connector-mod`. A manager with no mod set of its own seeds one with

@@ -19,10 +19,15 @@ own, and it never talks to a running game — every question about a server is a
 server's node over HTTP. That is what keeps RCON in one place per server, and it is why the servers
 can run on different machines from the interface.
 
-It does hold its own Factorio, and its own copy of the fleet's mods, for the two jobs that belong
-to the manager rather than to a server: converting a save into the fleet's format, and running
-`--dump-data` to learn what the enabled mods declare. Neither is a question about one server, so
-neither is asked of one.
+It does hold its own Factorio, and its own copy of the fleet's mods, for the jobs that belong
+to the manager rather than to a server: converting a save into the fleet's format, auditing or
+cleaning an archive, and running `--dump-data` to learn what the enabled mods declare. Each job
+spawns its own game in a workspace of its own — its own mod copy and config — so none writes into
+the manager's install or the live mod set. **None of them needs a node**: the saves are the
+manager's archives, the mod set is the manager's own file, and the work happens inside its own
+container. A node that is down or deleted makes those operations slower at worst, never
+impossible. Only saving a live world, loading one back onto the fleet, and the per-server pages
+need the nodes.
 
 The interface is unchanged in shape: pick a server in the sidebar and Controls,
 Saves, Mods, Console, Logs and the settings pages all become about that server.
@@ -141,7 +146,8 @@ The interface answers on port 80 inside the container, which the compose publish
 The image is built from two stages: the SPA is compiled with webpack and served from
 `./app/`, and the Go binary is built beside it. Factorio is fetched into the image at build
 time, because the manager's own two jobs need it — a conversion, and the `--dump-data` run
-behind the settings reference. It is never started as a server.
+behind the settings reference — and both run it in a workspace of their own. It is never
+started as a server.
 
 ## Deploying it
 

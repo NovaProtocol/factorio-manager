@@ -84,6 +84,10 @@ func Run(ctx context.Context, cfg Config) (Result, error) {
 		return Result{}, err
 	}
 
+	if err := writeGameConfig(work, cfg.FactorioDir); err != nil {
+		return Result{}, err
+	}
+
 	savePath := filepath.Join(work, "saves", cfg.SaveName)
 	if err := os.WriteFile(savePath, cfg.Save, 0o644); err != nil {
 		return Result{}, err
@@ -95,8 +99,21 @@ func Run(ctx context.Context, cfg Config) (Result, error) {
 	}
 	password := "converter-" + strconv.Itoa(os.Getpid())
 
+	// The game's own output, kept beside the workspace. Discarding it turned a one-line mod
+	// error -- "the filename does not match the version" -- into "the instance never answered
+	// on rcon", ten minutes later, with nothing anywhere saying why.
+	logPath := filepath.Join(work, "conversion.log")
+	gameLog, err := os.Create(logPath)
+	if err != nil {
+		return Result{}, fmt.Errorf("could not open the conversion log: %w", err)
+	}
+	defer gameLog.Close()
+
 	cfg.Progress("starting the manager's own Factorio on port %d", port)
 	cmd := exec.CommandContext(ctx, filepath.Join(cfg.FactorioDir, "bin", "x64", "factorio"),
+		// Its own config, so the run's log, script output and player data stay in the
+		// workspace rather than accumulating in the manager's install.
+		"--config", filepath.Join(work, "config", "config.ini"),
 		"--server-settings", filepath.Join(work, "config", "server-settings.json"),
 		// The instance reads its mods from its write path unless it is told otherwise, so
 		// the workspace has to be named: without this the fleet's mods -- and the converter
@@ -106,8 +123,8 @@ func Run(ctx context.Context, cfg Config) (Result, error) {
 		"--rcon-port", strconv.Itoa(port), "--rcon-password", password,
 		"--start-server", savePath)
 	cmd.Dir = cfg.FactorioDir
-	cmd.Stdout = io.Discard
-	cmd.Stderr = io.Discard
+	cmd.Stdout = gameLog
+	cmd.Stderr = gameLog
 	if err := cmd.Start(); err != nil {
 		return Result{}, fmt.Errorf("could not start the conversion instance: %w", err)
 	}
@@ -125,7 +142,7 @@ func Run(ctx context.Context, cfg Config) (Result, error) {
 
 	rcon, err := dialRcon(port, password, 10*time.Minute, cfg.Cancelled)
 	if err != nil {
-		return Result{}, err
+		return Result{}, fmt.Errorf("%w; the game log ends with: %s", err, tailOf(logPath, 2000))
 	}
 	defer rcon.close()
 
@@ -257,7 +274,14 @@ func installMods(work string, archive, converter []byte) (int, error) {
 	}
 
 	if len(converter) > 0 {
-		name := "server-connector-converter_0.1.0.zip"
+		// The name Factorio requires, taken from the archive's own info.json. Writing a
+		// hard-coded name made a converter release and the manager that ships it disagree,
+		// and the game refused to load the mod at all -- which reads, ten minutes later, as
+		// an instance that never answered on rcon.
+		name, err := modFileName(converter)
+		if err != nil {
+			return 0, fmt.Errorf("the converter archive is not a mod: %w", err)
+		}
 		if err := os.WriteFile(filepath.Join(modsDir, name), converter, 0o644); err != nil {
 			return 0, err
 		}
@@ -286,6 +310,72 @@ func stripVersion(name string) string {
 	return name
 }
 
+// modFileName is the name Factorio requires for a mod archive: <name>_<version>.zip, read
+// from the archive's own info.json. The game refuses to load a mod whose file name and
+// version disagree, so this is not a naming choice.
+func modFileName(archive []byte) (string, error) {
+	reader, err := zip.NewReader(bytes.NewReader(archive), int64(len(archive)))
+	if err != nil {
+		return "", err
+	}
+
+	for _, file := range reader.File {
+		if strings.Count(file.Name, "/") != 1 || !strings.HasSuffix(file.Name, "/info.json") {
+			continue
+		}
+
+		handle, err := file.Open()
+		if err != nil {
+			return "", err
+		}
+
+		var info struct {
+			Name    string `json:"name"`
+			Version string `json:"version"`
+		}
+		err = json.NewDecoder(handle).Decode(&info)
+		handle.Close()
+		if err != nil {
+			return "", err
+		}
+		if info.Name == "" || info.Version == "" {
+			return "", fmt.Errorf("info.json does not name a mod and a version")
+		}
+
+		return fmt.Sprintf("%s_%s.zip", info.Name, info.Version), nil
+	}
+
+	return "", fmt.Errorf("the archive has no info.json at its root")
+}
+
+// tailOf is the end of a file, so a failure can say what the game itself saw.
+func tailOf(path string, limit int64) string {
+	file, err := os.Open(path)
+	if err != nil {
+		return "(no log)"
+	}
+	defer file.Close()
+
+	info, err := file.Stat()
+	if err != nil {
+		return "(no log)"
+	}
+
+	offset := int64(0)
+	if info.Size() > limit {
+		offset = info.Size() - limit
+	}
+	if _, err := file.Seek(offset, io.SeekStart); err != nil {
+		return "(no log)"
+	}
+
+	raw, err := io.ReadAll(file)
+	if err != nil {
+		return "(no log)"
+	}
+	return strings.TrimSpace(string(raw))
+}
+
 func writeSettings(work string) error {
 	settings := map[string]any{
 		"name": "conversion", "description": "manager-owned conversion", "tags": []string{},
@@ -298,6 +388,16 @@ func writeSettings(work string) error {
 	}
 	encoded, _ := json.MarshalIndent(settings, "", "  ")
 	return os.WriteFile(filepath.Join(work, "config", "server-settings.json"), encoded, 0o644)
+}
+
+// writeGameConfig keeps the run's writes in its workspace. The game's default write path is
+// the executable's directory -- the shared install a reference dump also reads from -- and a
+// conversion has no business putting its logs, script output or player data there.
+func writeGameConfig(work, factorioDir string) error {
+	config := fmt.Sprintf("[path]\nread-data=%s\nwrite-data=%s\n",
+		filepath.Join(factorioDir, "data"), work)
+
+	return os.WriteFile(filepath.Join(work, "config", "config.ini"), []byte(config), 0o644)
 }
 
 func freePort() (int, error) {

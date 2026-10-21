@@ -30,6 +30,8 @@ The world as one object. Nothing here names a server.
 | `GET /fleet/logs` | One tail per server, which is what the log grid reads. |
 | `GET /fleet/settings` / `PUT` | The fleet's `server-settings.json` — one copy, read from any server and written to all. |
 | `GET /fleet/game-settings` / `PUT` | The same for `mod-settings.dat`. |
+| `GET /fleet/settings/reference` | The fleet's settings reference and whether it still describes the enabled mods. The manager's own file; no node is asked. |
+| `POST /fleet/settings/reference` | Take a new reference by spawning the manager's own Factorio in a workspace of its own — a copy of the fleet's mods and a config that keeps the run's log, script output and `mod-settings.dat` there. Nothing lands in the install or the live mod set, so it runs with no node and while the fleet is up. The `mod-settings.dat` it writes is handed, best-effort, to servers the board says are reachable and stopped. |
 | `GET /fleet/platforms` | What the space server's platforms are, read from where they really are. |
 | `POST /fleet/sync` | Force a topology and mod-set push. |
 | `GET /fleet/saves` | The fleet's saves: one archive, six servers. |
@@ -38,9 +40,11 @@ The world as one object. Nothing here names a server.
 | `POST /fleet/saves/{save}/load` | Put the whole archive back: each server's save to the server that owns it, the bodies to the manager, then the fleet starts on it. One world at a time — the archive was written with all six saves taken together, so it is loaded the same way. Loading each server's own newest save instead is `POST /fleet/start`. |
 | `DELETE /fleet/saves/{save}` | Remove an archive. |
 | `POST /fleet/saves/bundle` / `POST /fleet/saves/restore` | The older pair behind take/load. |
-| **`POST /fleet/saves/convert`** | **Convert an uploaded save** into the fleet's format. One server at a time: the save is placed on the node, the node converts it (see [node `POST /convert`](../node-api/endpoints.md)), the result is read back and the node's copy removed. The archive is written only if every server converted. |
+| **`POST /fleet/saves/convert`** | **Convert an uploaded save** into the fleet's format. The manager runs its own game, in a workspace of its own, once per server: the save is cut down to what that server keeps, measured, and written into one archive. No node is started, asked or written to. The archive is written only if every server converted. |
 | `GET /fleet/saves/convert/status` | How far the conversion has got, and which server it is on. |
 | `POST /fleet/saves/convert/cancel` | Stop it. |
+| `POST /fleet/saves/{save}/measure` | **Audit** an archive: load each world in the manager's own game at 1x, take its RAM, peak and UPS, check its surfaces, and rewrite only `metadata.json`. The archive is the manager's; no node is read or written. |
+| `POST /fleet/saves/{save}/clean` | Strip each world in an archive back to its own planet in the manager's own game, and rewrite the archive. Same independence as the audit and the conversion. |
 
 ## The fleet board — `/api/nodes`
 
@@ -77,7 +81,6 @@ where they need one; the interface's few remaining per-machine calls use them.
 | Sessions and users | `POST /login`, `GET /logout`, `GET /user/status`, `GET /user/list`, `POST /user/*` |
 | Server settings (legacy shape) | `GET /settings`, `GET /settings/defaults` |
 | Game settings | `GET/POST /game-settings` — a server's `mod-settings.dat`, read and written through its node; `GET /config` |
-| Settings reference | `POST /game-settings/dump` — the manager runs **its own** Factorio with `--dump-data` over its own copy of the fleet's mods and stores what the enabled mods declare at `<state>/mod-settings-reference.json`. No server is asked anything, and none needs a build installed. The server named in the path is handed the `mod-settings.dat` the run wrote, but only when it has none. |
 | Saves (per-server) | `GET /saves/list`, `GET /saves/info/{save}`, `GET /saves/dl/{save}` |
 | Mods | `GET /mods/list`, `POST /mods/toggle`, `/mods/delete`, `/mods/upload`, `GET /mods/download`, the portal routes (`/mods/portal/*`), and mod packs (`/mods/packs/*`) |
 | Credentials | `GET /credentials/status`, `POST /credentials/login`, `POST /credentials/token`, `GET /credentials/logout` — the mod portal account |

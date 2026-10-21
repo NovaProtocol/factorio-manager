@@ -26,11 +26,11 @@ import (
 func MeasureFleetSaveHandler(w http.ResponseWriter, r *http.Request) {
 	name := strings.TrimSuffix(filepath.Base(muxVar(r, "save")), ".zip")
 
-	for _, node := range registry.Hosted() {
-		if health, err := registry.Health(node); err == nil && health.Running {
-			fail(w, http.StatusConflict, "%s is running; stop the fleet before measuring", node.ID)
-			return
-		}
+	// The board, not a live call: auditing is the manager's own game over its own archive and
+	// needs no node, so a node that is gone must not make this wait.
+	if id := firstRunningHosted(); id != "" {
+		fail(w, http.StatusConflict, "%s is running; stop the fleet before measuring", id)
+		return
 	}
 
 	fleetOperation()
@@ -58,11 +58,11 @@ func MeasureFleetSaveHandler(w http.ResponseWriter, r *http.Request) {
 func CleanFleetSaveHandler(w http.ResponseWriter, r *http.Request) {
 	name := strings.TrimSuffix(filepath.Base(muxVar(r, "save")), ".zip")
 
-	for _, node := range registry.Hosted() {
-		if health, err := registry.Health(node); err == nil && health.Running {
-			fail(w, http.StatusConflict, "%s is running; stop the fleet before cleaning", node.ID)
-			return
-		}
+	// The board, not a live call: cleaning is the manager's own game over its own archive and
+	// needs no node, so a node that is gone must not make this wait.
+	if id := firstRunningHosted(); id != "" {
+		fail(w, http.StatusConflict, "%s is running; stop the fleet before cleaning", id)
+		return
 	}
 
 	fleetOperation()
