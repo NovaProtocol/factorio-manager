@@ -483,6 +483,20 @@ func isRunning(id string) bool {
 	return board[id].Reachable && board[id].Running
 }
 
+// firstRunningHosted names a hosted server the manager's own board says is up, or "".
+//
+// The board is the manager's knowledge, so this answers without contacting a node: a fleet
+// whose containers are gone reads as "nothing is running" immediately rather than waiting on
+// six calls that cannot connect. External instances are not hosted and never count.
+func firstRunningHosted() string {
+	for _, node := range registry.Hosted() {
+		if isRunning(node.ID) {
+			return node.ID
+		}
+	}
+	return ""
+}
+
 // isReachable is a node that is there, whether or not its game is up.
 func isReachable(id string) bool {
 	boardMu.RLock()

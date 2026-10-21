@@ -175,7 +175,6 @@ var nodeRoutes = Routes{
 	// holds mod-settings.dat open while it runs
 	{"GameSettings", "GET", "/game-settings", RequireAdmin(GameSettingsHandler), false},
 	{"SaveGameSettings", "POST", "/game-settings", RequireAdmin(SaveGameSettingsHandler), true},
-	{"DumpGameSettings", "POST", "/game-settings/dump", RequireAdmin(DumpGameSettingsHandler), true},
 }
 
 // Defines the routes about the fleet. None of these belong to a single server.
@@ -208,6 +207,10 @@ var fleetRoutes = Routes{
 	{"FleetSettingsDefaults", "GET", "/fleet/settings/defaults", RequireAdmin(FleetSettingsDefaultsHandler), false},
 	{"FleetGameSettings", "GET", "/fleet/game-settings", RequireAdmin(FleetGameSettingsHandler), false},
 	{"FleetGameSettingsSave", "PUT", "/fleet/game-settings", RequireAdmin(FleetGameSettingsHandler), false},
+	// The settings reference belongs to the fleet's mod set and is taken by the manager's own
+	// game, so it is a fleet route: no node is asked, and none has to exist.
+	{"FleetSettingsReference", "GET", "/fleet/settings/reference", RequireAdmin(FleetSettingsReferenceHandler), false},
+	{"FleetSettingsReferenceGenerate", "POST", "/fleet/settings/reference", RequireAdmin(FleetSettingsReferenceHandler), false},
 
 	// A save is one archive holding every server's save and the facts that make them a
 	// fleet, not six files somebody keeps in step by hand.

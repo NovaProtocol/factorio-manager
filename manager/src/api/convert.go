@@ -40,14 +40,13 @@ type convertResult struct {
 
 // ConvertSaveHandler takes an uploaded save and writes the fleet's version of it.
 func ConvertSaveHandler(w http.ResponseWriter, r *http.Request) {
-	// A conversion is a world change on every server, and it starts each one on the converting
-	// save. It runs only with the whole fleet stopped: a running server holds its own world in
-	// memory and would write it back over the conversion.
-	for _, node := range registry.Hosted() {
-		if health, err := registry.Health(node); err == nil && health.Running {
-			fail(w, http.StatusConflict, "%s is running; stop the fleet before converting", node.ID)
-			return
-		}
+	// A conversion puts a whole world through the manager's own game; running it beside a live
+	// fleet is how the host runs out of memory. The manager's own board answers this, so a
+	// fleet whose containers are gone does not make the request wait on calls that cannot
+	// connect -- and the conversion itself needs no node.
+	if id := firstRunningHosted(); id != "" {
+		fail(w, http.StatusConflict, "%s is running; stop the fleet before converting", id)
+		return
 	}
 
 	// And it holds the watchdog off for its whole length, not the fixed window a fleet
@@ -263,8 +262,12 @@ func fleetModArchive() ([]byte, error) {
 		}
 	}
 	if !seeded {
+		// A seed is a convenience for a manager that has never held the fleet's mods, not a
+		// dependency: the manager is the owner of the set, and a manager that already holds
+		// one converts with it whether or not a node answers. A node that cannot hand it over
+		// is a log line, and the conversion goes ahead with what is on disk.
 		if err := seedModArchive(dir); err != nil {
-			return nil, err
+			log.Printf("mods: %v; converting with what the manager holds", err)
 		}
 	}
 

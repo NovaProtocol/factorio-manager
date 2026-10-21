@@ -858,58 +858,6 @@ func SaveGameSettingsHandler(w http.ResponseWriter, r *http.Request) {
 	log.Printf("Wrote %d mod setting(s) to %s", len(request.Changes), node.ID)
 }
 
-// DumpGameSettingsHandler takes the settings reference from the manager's own game.
-//
-// The button is about the fleet's mod set, not about the server the page happens to be showing,
-// and the manager is what holds that set -- so the manager runs the game, with --dump-data
-// pointed at its own mods, and never a node. A dump needs no world, and it is not a server: it
-// is over in about three seconds and it starts, stops and asks nothing.
-//
-// The run has a second effect worth knowing. The game writes mod-settings.dat beside the mods
-// while it dumps, and a server that has none is handed that file -- so the same button also
-// pre-generates the file a server needs before it can hold settings at all, without a game ever
-// having run on that server.
-func DumpGameSettingsHandler(w http.ResponseWriter, r *http.Request) {
-	var resp interface{}
-	defer func() { WriteResponse(w, resp) }()
-
-	node, ok := mustNode(w, r)
-	if !ok {
-		return
-	}
-
-	w.Header().Set("Content-Type", "application/json;charset=UTF-8")
-
-	reference, err := dumpSettingsReference()
-	if err != nil {
-		resp = err.Error()
-		log.Println(resp)
-		w.WriteHeader(http.StatusInternalServerError)
-		return
-	}
-
-	pregenerated := handSettingsFileTo(node)
-
-	// Mods is the staleness key, which also carries the installed file names, so count only
-	// the entries that are mod names.
-	enabled := 0
-	for _, entry := range reference.Mods {
-		if !strings.HasPrefix(entry, "file:") {
-			enabled++
-		}
-	}
-
-	resp = map[string]interface{}{
-		"settings":     len(reference.Settings),
-		"mods":         enabled,
-		"takenAt":      reference.TakenAt.Format(time.RFC3339),
-		"pregenerated": pregenerated,
-	}
-
-	log.Printf("Dumped the settings reference for the fleet: %d settings from %d enabled mods",
-		len(reference.Settings), enabled)
-}
-
 // handSettingsFileTo gives a server the mod-settings.dat the manager's own run wrote, when it
 // has none of its own.
 //

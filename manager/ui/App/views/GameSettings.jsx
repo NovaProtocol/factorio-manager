@@ -253,6 +253,8 @@ const GameSettings = ({serverStatus}) => {
     const [isSaving, setIsSaving] = useState(false);
     const [isDumping, setIsDumping] = useState(false);
     const [saveError, setSaveError] = useState(null);
+    const [referenceStatus, setReferenceStatus] = useState(null);
+    const [referenceError, setReferenceError] = useState(null);
 
     const load = () => {
         // A parse failure must not leave the panel stuck on "reading", so it gets
@@ -271,26 +273,42 @@ const GameSettings = ({serverStatus}) => {
             });
     };
 
+    // The reference is the fleet's, not a server's, so it is read through a fleet route and
+    // stays readable when the node the page edits cannot be reached.
+    const loadReference = () => settingsResource.reference.status()
+        .then(data => {
+            setReferenceStatus(data);
+            setReferenceError(null);
+        })
+        .catch(error => {
+            setReferenceStatus(null);
+            setReferenceError(error && error.response ? formatValue(error.response.data) : 'Could not read the settings reference.');
+        });
+
     useEffect(() => {
         settingsResource.game.list().then(setConfig);
         load();
+        loadReference();
     }, []);
 
     const isRunning = Boolean(serverStatus && serverStatus.running);
     const sections = modSettings ? modSettings.sections : null;
-    const reference = modSettings ? modSettings.reference : null;
 
-    // The game has to be stopped for this: it takes an exclusive lock on its
-    // directory while it runs, and the server would be holding it.
-    const dump = async () => {
+    // The manager runs this in a workspace of its own -- its own copy of the mods and its own
+    // game process -- so it does not touch the fleet's game, need it stopped, or need a node.
+    const generate = async () => {
         setIsDumping(true);
         setSaveError(null);
+        setReferenceError(null);
 
         try {
-            await settingsResource.game.dumpModSettings();
-            load();
+            await settingsResource.reference.generate();
+            await Promise.all([loadReference(), load()]);
         } catch (error) {
-            setSaveError(error && error.response ? formatValue(error.response.data) : 'The dump did not complete.');
+            const message = error && error.response ? formatValue(error.response.data) : 'The reference did not generate.';
+            // The panel above the game settings is where this belongs; the page may not even
+            // have a node's file to show beside it.
+            setReferenceError(message);
         } finally {
             setIsDumping(false);
         }
@@ -391,6 +409,47 @@ const GameSettings = ({serverStatus}) => {
 
             <Panel
                 className="mb-4"
+                title="Settings Reference"
+                content={
+                    <>
+                        {referenceError &&
+                            <p className="mb-3 text-red font-bold">{referenceError}</p>
+                        }
+                        {!referenceStatus
+                            ? <p className="text-gray-light">Reading the settings reference ...</p>
+                            : !referenceStatus.present
+                                ? <p className="text-gray-light">
+                                    No settings reference yet, so settings cannot be checked against the mod
+                                    that declares them. Generate one from the fleet's mod set — it runs in
+                                    the manager's own game and needs no server.
+                                </p>
+                                : <>
+                                    <p className="mb-2">
+                                        {Object.keys(referenceStatus.reference?.settings || {}).length} settings
+                                        from the fleet's mod set, taken{' '}
+                                        {referenceStatus.reference?.taken_at
+                                            ? new Date(referenceStatus.reference.taken_at).toLocaleString()
+                                            : 'at an unknown time'}.
+                                    </p>
+                                    {!referenceStatus.current &&
+                                        <p className="text-orange font-bold">
+                                            It was taken for a different set of enabled mods, so it is out of
+                                            date. Refresh it to check these values against the mods you run now.
+                                        </p>
+                                    }
+                                </>
+                        }
+                    </>
+                }
+                actions={
+                    <Button size="sm" isLoading={isDumping} onClick={generate}>
+                        {referenceStatus?.present ? 'Refresh settings reference' : 'Generate settings reference'}
+                    </Button>
+                }
+            />
+
+            <Panel
+                className="mb-4"
                 title="Game Settings"
                 content={
                     !modSettings
@@ -415,19 +474,6 @@ const GameSettings = ({serverStatus}) => {
                                 {saveError &&
                                     <p className="mb-3 text-red font-bold">{saveError}</p>
                                 }
-                                {reference && !reference.present &&
-                                    <p className="mb-3 text-orange font-bold">
-                                        No settings reference yet, so nothing here can be checked against the
-                                        mod that declares it. Every setting stays locked until you generate one.
-                                    </p>
-                                }
-                                {reference && reference.present && !reference.current &&
-                                    <p className="mb-3 text-orange font-bold">
-                                        The settings reference was taken for a different set of enabled mods,
-                                        so it is out of date. Generate it again to check these values against
-                                        the mods you run now.
-                                    </p>
-                                }
                                 <TabControl>
                                     {SECTIONS.map(section => (
                                         <Tab key={section.key} title={section.title}>
@@ -446,36 +492,23 @@ const GameSettings = ({serverStatus}) => {
                             </>
                             : <div>
                                 <p className="text-orange font-bold mb-2">No mod-settings.dat found.</p>
-                                {isRunning &&
-                                    <p className="mb-3 text-red font-bold">
-                                        Stop the server first: the game needs exclusive use of its directory.
-                                    </p>
-                                }
                                 {saveError &&
                                     <p className="mb-3 text-red font-bold">{saveError}</p>
                                 }
                                 <Button size="sm" type="success" isLoading={isDumping}
-                                        isDisabled={isRunning} onClick={dump}>
+                                        onClick={generate}>
                                     Pre-generate it
                                 </Button>
                             </div>
                 }
                 actions={
                     modSettings && modSettings.found
-                        ? <>
-                            <Button size="sm" className="mr-2"
-                                    isLoading={isDumping}
-                                    isDisabled={isRunning}
-                                    onClick={dump}>
-                                {reference && reference.present ? 'Refresh settings reference' : 'Generate settings reference'}
-                            </Button>
-                            <Button size="sm" type="success"
-                                    isLoading={isSaving}
-                                    isDisabled={isRunning || changeCount() === 0}
-                                    onClick={save}>
-                                Save {changeCount() > 0 ? `${changeCount()} change${changeCount() === 1 ? '' : 's'}` : 'changes'}
-                            </Button>
-                        </>
+                        ? <Button size="sm" type="success"
+                                  isLoading={isSaving}
+                                  isDisabled={isRunning || changeCount() === 0}
+                                  onClick={save}>
+                            Save {changeCount() > 0 ? `${changeCount()} change${changeCount() === 1 ? '' : 's'}` : 'changes'}
+                        </Button>
                         : null
                 }
             />
