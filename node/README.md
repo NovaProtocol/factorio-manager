@@ -24,6 +24,9 @@ environment, so moving a server to a new build is an API call rather than a rede
 
 The node also does not decide what the fleet runs. The manager owns the mod set,
 because no single server knows what the others run, and a node is told what to fetch.
+The manager serves its own archives on the stack network, so a node fetches the exact set
+even for mods that were uploaded by hand. A server refuses to start while any mod in its
+set is missing: opening the world without it is a world with missing content, or a desync.
 
 ## Master mode
 

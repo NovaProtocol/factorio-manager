@@ -39,11 +39,78 @@ type FleetSave struct {
 // own knowledge -- where each player's body was -- is part of the world, and without it a
 // player loads as a stranger on a planet that is not theirs.
 type fleetFacts struct {
-	CreatedAt time.Time         `json:"created_at"`
-	Topology  []nodes.Node      `json:"topology"`
-	Bodies    map[string]string `json:"bodies"`
-	Mods      []FleetMod        `json:"mods"`
-	Versions  map[string]string `json:"versions"`
+	CreatedAt time.Time `json:"created_at"`
+	// The whole structure the save belongs to: the core fleet and every custom instance,
+	// with each instance's surfaces and the build it ran. This is what the interface compares
+	// the current fleet against, and what "use the settings on the save" restores.
+	Topology        []nodes.Node      `json:"topology"`
+	FactorioVersion string            `json:"factorio_version,omitempty"`
+	Bodies          map[string]string `json:"bodies"`
+	Mods            []FleetMod        `json:"mods"`
+	Versions        map[string]string `json:"versions"`
+	ServerSettings  json.RawMessage   `json:"server_settings,omitempty"`
+	GameSettings    []byte            `json:"game_settings,omitempty"`
+	// What each world was running at. A world is saved with the speed it was played at,
+	// and a load puts that back instead of resetting every server to 1x.
+	Speeds map[string]float64 `json:"speeds,omitempty"`
+	// Which archive entry is which world. The entry names are ids, but a save should say
+	// what it holds rather than leave somebody to infer it from a file name.
+	Worlds []fleetWorld `json:"worlds,omitempty"`
+}
+
+// storedSpeedsFor is the manager's per-server speeds, limited to the servers in an archive.
+func storedSpeedsFor(servers []nodes.Node) map[string]float64 {
+	out := map[string]float64{}
+	stored := loadStoredSpeeds()
+	for _, node := range servers {
+		if speed, known := stored[node.ID]; known {
+			out[node.ID] = speed
+		}
+	}
+	return out
+}
+
+// fleetWorld maps one entry in the archive to the instance it is restored to.
+type fleetWorld struct {
+	Entry    string   `json:"entry"`
+	ID       string   `json:"id"`
+	Name     string   `json:"name"`
+	Kind     string   `json:"kind"`
+	Surfaces []string `json:"surfaces,omitempty"`
+}
+
+func settingsSnapshot() (json.RawMessage, []byte) {
+	var server json.RawMessage
+	if len(canonical.Server) > 0 {
+		server = append(json.RawMessage(nil), canonical.Server...)
+	}
+	return server, append([]byte(nil), canonical.Game...)
+}
+
+func surfaceIDs(node nodes.Node) []string {
+	ids := []string{}
+	for _, surface := range node.Surfaces {
+		if surface.ID != "" {
+			ids = append(ids, surface.ID)
+		}
+	}
+	return ids
+}
+
+// worldsFor says what each entry in an archive is. written limits it to the entries that made
+// it into the file; nil means every server named.
+func worldsFor(servers []nodes.Node, written map[string]bool) []fleetWorld {
+	out := []fleetWorld{}
+	for _, node := range servers {
+		if written != nil && !written[node.ID] {
+			continue
+		}
+		out = append(out, fleetWorld{
+			Entry: node.ID + ".zip", ID: node.ID, Name: node.Name, Kind: node.Kind,
+			Surfaces: surfaceIDs(node),
+		})
+	}
+	return out
 }
 
 // fleetMetadata travels inside a converted archive: what each planet's save costs to load
@@ -198,6 +265,9 @@ func FleetStartHandler(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// Every server is given the fleet's set before any of them opens a game.
+	pushFleetMods()
+
 	fleetOperation()
 	results := fleetAction("/start", map[string]string{}, nodes.LifecycleTimeout, false)
 
@@ -311,13 +381,17 @@ func takeFleetSave(name string) error {
 	defer file.Close()
 
 	archive := zip.NewWriter(file)
+	written := map[string]bool{}
 	facts := fleetFacts{
-		CreatedAt: time.Now().UTC(),
-		Topology:  servers,
-		Bodies:    bodySnapshot(),
-		Mods:      loadModSet().Mods,
-		Versions:  map[string]string{},
+		CreatedAt:       time.Now().UTC(),
+		Topology:        servers,
+		FactorioVersion: currentFleetVersion(),
+		Bodies:          bodySnapshot(),
+		Mods:            loadModSet().Mods,
+		Versions:        map[string]string{},
 	}
+	facts.ServerSettings, facts.GameSettings = settingsSnapshot()
+	facts.Speeds = storedSpeedsFor(servers)
 
 	for _, node := range servers {
 		entry, err := newestSave(node)
@@ -339,17 +413,21 @@ func takeFleetSave(name string) error {
 			return err
 		}
 
-		written, err := io.Copy(writer, response.Body)
+		copied, err := io.Copy(writer, response.Body)
 		response.Body.Close()
 		if err != nil {
 			return err
 		}
+		written[node.ID] = true
 
 		if health, err := registry.Health(node); err == nil {
 			facts.Versions[node.ID] = health.Version
 		}
-		log.Printf("fleet save: %s (%d bytes, save %s, wrote its own: %v)", node.ID, written, entry.Name, saved[node.ID])
+		log.Printf("fleet save: %s (%d bytes, save %s, wrote its own: %v)", node.ID, copied, entry.Name, saved[node.ID])
 	}
+
+	// What the archive is, now that the entries are known.
+	facts.Worlds = worldsFor(servers, written)
 
 	entry, err := archive.Create("fleet.json")
 	if err != nil {
@@ -518,6 +596,11 @@ func LoadFleetSaveHandler(w http.ResponseWriter, r *http.Request) {
 			body[player] = server
 		}
 		bodyMu.Unlock()
+
+		// The world's speeds, stored beside its structure, come back with it.
+		if err := adoptStoredSpeeds(facts.Speeds); err != nil {
+			log.Printf("load: the archive's speeds were not taken: %v", err)
+		}
 	}
 
 	// And so do the speeds: the archive's metadata is where they stood when it was taken.
@@ -528,6 +611,9 @@ func LoadFleetSaveHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	_ = os.WriteFile(filepath.Join(statePath("loaded")), []byte(name), 0o644)
+
+	// A restored world opens with the fleet's set, not with whatever each node last had.
+	pushFleetMods()
 
 	// Started here rather than left to the caller: a world that has been restored but not
 	// started is a world nobody can join -- unless it cannot fit, in which case starting all
@@ -905,6 +991,86 @@ func pushPlatforms() {
 	}
 }
 
+// saveConflict is one thing in an archive that the current settings do not have. A custom
+// world that is not in the fleet has nowhere to be restored to; a surface that is not on its
+// instance would be skipped, and would stop being saved with the fleet from then on.
+type saveConflict struct {
+	Kind    string `json:"kind"` // "world" or "surface"
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Surface string `json:"surface,omitempty"`
+}
+
+func saveConflicts(facts *fleetFacts) []saveConflict {
+	out := []saveConflict{}
+	if facts == nil {
+		return out
+	}
+
+	current := map[string]nodes.Node{}
+	for _, node := range registry.List() {
+		current[node.ID] = node
+	}
+
+	// A world made with a different mod set is not going to run on this one: the game
+	// refuses a save whose mods are missing, and a mod that is present in another version
+	// is a desync waiting to happen.
+	if len(facts.Mods) > 0 {
+		current := map[string]string{}
+		for _, mod := range loadModSet().Mods {
+			current[mod.Name] = mod.Version
+			if !mod.Enabled {
+				current[mod.Name] = "disabled"
+			}
+		}
+		different := false
+		for _, mod := range facts.Mods {
+			version := mod.Version
+			if !mod.Enabled {
+				version = "disabled"
+			}
+			if current[mod.Name] != version {
+				different = true
+				break
+			}
+		}
+		if len(current) != len(facts.Mods) {
+			different = true
+		}
+		if different {
+			out = append(out, saveConflict{
+				Kind: "mods", Name: "the save's mod set",
+			})
+		}
+	}
+
+	for _, saved := range facts.Topology {
+		if saved.Kind != "custom" || saved.External {
+			continue
+		}
+
+		now, found := current[saved.ID]
+		if !found {
+			out = append(out, saveConflict{Kind: "world", ID: saved.ID, Name: saved.Name})
+			continue
+		}
+
+		have := map[string]bool{}
+		for _, surface := range now.Surfaces {
+			have[surface.ID] = true
+		}
+		for _, surface := range saved.Surfaces {
+			if surface.ID != "" && !have[surface.ID] {
+				out = append(out, saveConflict{
+					Kind: "surface", ID: saved.ID, Name: saved.Name, Surface: surface.ID,
+				})
+			}
+		}
+	}
+
+	return out
+}
+
 // FleetSaveDetailHandler is what one fleet save holds.
 //
 // A fleet save is six servers' saves and the facts about them, so this answers with each
@@ -922,37 +1088,57 @@ func FleetSaveDetailHandler(w http.ResponseWriter, r *http.Request) {
 	defer archive.Close()
 
 	type entry struct {
-		Server string    `json:"server"`
-		Size   int64     `json:"size"`
-		Time   time.Time `json:"time"`
+		Server   string    `json:"server"`
+		World    string    `json:"world,omitempty"`
+		Kind     string    `json:"kind,omitempty"`
+		Surfaces []string  `json:"surfaces,omitempty"`
+		Size     int64     `json:"size"`
+		Time     time.Time `json:"time"`
 	}
 
 	out := struct {
-		Name     string         `json:"name"`
-		Size     int64          `json:"size"`
-		Entries  []entry        `json:"entries"`
-		Facts    *fleetFacts    `json:"facts,omitempty"`
-		Metadata *fleetMetadata `json:"metadata,omitempty"`
-	}{Name: name, Entries: []entry{}}
+		Name      string         `json:"name"`
+		Size      int64          `json:"size"`
+		Entries   []entry        `json:"entries"`
+		Facts     *fleetFacts    `json:"facts,omitempty"`
+		Metadata  *fleetMetadata `json:"metadata,omitempty"`
+		Conflicts []saveConflict `json:"conflicts"`
+	}{Name: name, Entries: []entry{}, Conflicts: []saveConflict{}}
 
 	if info, err := os.Stat(path); err == nil {
 		out.Size = info.Size()
+	}
+
+	facts := readFleetFacts(archive.File)
+	worlds := map[string]fleetWorld{}
+	if facts != nil {
+		for _, world := range facts.Worlds {
+			worlds[world.ID] = world
+		}
 	}
 
 	for _, file := range archive.File {
 		if file.Name == "fleet.json" || file.Name == "metadata.json" {
 			continue
 		}
-		out.Entries = append(out.Entries, entry{
-			Server: strings.TrimSuffix(filepath.Base(file.Name), ".zip"),
+
+		id := strings.TrimSuffix(filepath.Base(file.Name), ".zip")
+		item := entry{
+			Server: id,
 			Size:   int64(file.UncompressedSize64),
 			Time:   file.Modified,
-		})
+		}
+		if world, known := worlds[id]; known {
+			item.World, item.Kind = world.Name, world.Kind
+			item.Surfaces = world.Surfaces
+		}
+		out.Entries = append(out.Entries, item)
 	}
 
 	sort.Slice(out.Entries, func(i, j int) bool { return out.Entries[i].Server < out.Entries[j].Server })
-	out.Facts = readFleetFacts(archive.File)
+	out.Facts = facts
 	out.Metadata = readFleetMetadata(archive.File)
+	out.Conflicts = saveConflicts(facts)
 
 	WriteResponse(w, out)
 }

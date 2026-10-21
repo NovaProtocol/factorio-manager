@@ -393,6 +393,8 @@ func StartServer(w http.ResponseWriter, r *http.Request) {
 		payload["version"] = version
 	}
 
+	pushFleetMods()
+
 	if err := registry.Post(node, "/start", payload, nil, nodes.LifecycleTimeout); err != nil {
 		resp = fmt.Sprintf("Error starting the server: %s", err)
 		log.Println(resp)

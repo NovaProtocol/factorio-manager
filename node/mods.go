@@ -139,6 +139,7 @@ func (n *Node) applyMods(mods []Mod) ([]string, error) {
 	}
 
 	var installed []string
+	var missing []string
 
 	for _, mod := range mods {
 		if mod.Name == "" || mod.Version == "" {
@@ -149,12 +150,14 @@ func (n *Node) applyMods(mods []Mod) ([]string, error) {
 		if !fileExists(target) {
 			if mod.URL == "" {
 				log.Printf("[%s] %s %s is wanted but has no source", n.instance, mod.Name, mod.Version)
+				missing = append(missing, fmt.Sprintf("%s %s (no source)", mod.Name, mod.Version))
 				continue
 			}
 
 			log.Printf("[%s] fetching %s %s", n.instance, mod.Name, mod.Version)
 			if err := fetchInto(mod.URL, target); err != nil {
 				log.Printf("[%s] could not fetch %s: %v", n.instance, mod.Name, err)
+				missing = append(missing, fmt.Sprintf("%s %s (%v)", mod.Name, mod.Version, err))
 				continue
 			}
 			installed = append(installed, mod.Name+" "+mod.Version)
@@ -167,6 +170,13 @@ func (n *Node) applyMods(mods []Mod) ([]string, error) {
 				_ = os.Remove(match)
 			}
 		}
+	}
+
+	if len(missing) > 0 {
+		// A server that starts without the set it was told to run is a world that is
+		// missing content, or one that desyncs the moment somebody joins. Refuse instead:
+		// the manager retries the set, and the start reports why.
+		return installed, fmt.Errorf("the mod set is incomplete: %s", strings.Join(missing, "; "))
 	}
 
 	if err := n.enableInModList(mods); err != nil {

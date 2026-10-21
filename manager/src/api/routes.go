@@ -68,6 +68,13 @@ func NewRouter() *mux.Router {
 			Handler(route.HandlerFunc)
 	}
 
+	// The node's route to the manager's own mod files. It is not under /api on purpose: a
+	// node has no session, and this is the set the manager already distributes to it.
+	mainRouter.Path("/internal/mods/{file}").
+		Methods("GET").
+		Name("InternalModFile").
+		HandlerFunc(InternalModFile)
+
 	// The login handler does not check for authentication.
 	mainRouter.Path("/api/login").
 		Methods("POST").
@@ -240,6 +247,9 @@ var fleetRoutes = Routes{
 	{"FleetSaveDetail", "GET", "/fleet/saves/{save}", FleetSaveDetailHandler, false},
 	{"FleetSaveDownload", "GET", "/fleet/saves/{save}/download", FleetSaveDownloadHandler, false},
 	{"FleetSaveLoad", "POST", "/fleet/saves/{save}/load", RequireAdmin(LoadFleetSaveHandler), false},
+	// The other half of a load: put the fleet's structure/settings back to what the archive
+	// says, so a custom world or surface in it has somewhere to be restored.
+	{"FleetSaveSettings", "POST", "/fleet/saves/{save}/settings", RequireAdmin(ApplySaveSettingsHandler), false},
 	// The manager owns saving: what the world's own saves are, when the last one was, and how
 	// often it takes one on its own.
 	{"FleetSaveStatus", "GET", "/fleet/save", FleetSaveStatusHandler, false},

@@ -65,7 +65,7 @@ func ConvertSaveHandler(w http.ResponseWriter, r *http.Request) {
 	// six nodes stay stopped throughout; starting them is the owner's decision, from an
 	// archive they have chosen. Starting all six here put a full save on every server at
 	// once, which is exactly the thing that takes the host down.
-	conversion.start(name, len(coreServers()))
+	conversion.start(name, len(registry.Hosted()))
 
 	result, err := convertSave(name, save)
 	conversion.finish(err)
@@ -162,12 +162,14 @@ func convertSave(name string, save []byte) (*convertResult, error) {
 		return nil, err
 	}
 
-	// The split world is the core fleet. A custom instance is a world of its own and is not
-	// part of it, so it is not a target of a conversion.
-	servers := coreServers()
+	// The split world is the core fleet and is what gets converted. An internal custom
+	// instance is a world of its own: its own newest save goes into the archive as it is,
+	// so loading the archive brings that world back too.
+	servers := registry.Hosted()
+	core := coreServers()
 
 	planetIDs := []string{}
-	for _, node := range servers {
+	for _, node := range core {
 		if node.ID != "space" && node.ID != "nauvis" {
 			planetIDs = append(planetIDs, node.ID)
 		}
@@ -185,7 +187,7 @@ func convertSave(name string, save []byte) (*convertResult, error) {
 	stripped := map[string][]byte{}
 	measurements := map[string]map[string]any{}
 
-	for i, node := range servers {
+	for i, node := range core {
 		if conversion.cancelled() {
 			return nil, fmt.Errorf("cancelled")
 		}
@@ -216,7 +218,7 @@ func convertSave(name string, save []byte) (*convertResult, error) {
 	}
 
 	var failed []string
-	for _, node := range servers {
+	for _, node := range core {
 		if result.Servers[node.ID] != "ok" {
 			failed = append(failed, node.ID+": "+result.Servers[node.ID])
 		}
@@ -224,13 +226,49 @@ func convertSave(name string, save []byte) (*convertResult, error) {
 	if len(failed) > 0 {
 		sort.Strings(failed)
 		return nil, fmt.Errorf("no archive written, %d of %d servers did not convert: %s",
-			len(failed), len(servers), strings.Join(failed, "; "))
+			len(failed), len(core), strings.Join(failed, "; "))
 	}
 	if len(stripped) == 0 {
 		return nil, fmt.Errorf("no server could take the save")
 	}
 
-	path, err := writeConvertedArchive(name, stripped, measurements)
+	// Custom instances are not converted from the uploaded world; they are their own
+	// worlds. Their current saves travel with the archive unchanged, so a load restores
+	// them instead of losing them.
+	extras := map[string][]byte{}
+	for _, node := range servers {
+		if node.Kind != "custom" || conversion.cancelled() {
+			continue
+		}
+
+		conversion.step("keeping %s's own world", node.ID)
+		entry, err := newestSave(node)
+		if err != nil {
+			log.Printf("convert: %s has no save to keep: %v", node.ID, err)
+			result.Servers[node.ID] = "no save yet"
+			continue
+		}
+
+		response, err := registry.Stream(node, "/saves/"+entry.Name, nodes.WriteTimeout)
+		if err != nil {
+			log.Printf("convert: %s unreachable for its save: %v", node.ID, err)
+			result.Servers[node.ID] = err.Error()
+			continue
+		}
+
+		raw, err := io.ReadAll(response.Body)
+		response.Body.Close()
+		if err != nil {
+			result.Servers[node.ID] = err.Error()
+			continue
+		}
+
+		extras[node.ID] = raw
+		result.Servers[node.ID] = "kept its own world"
+		conversion.converted(node.ID, int64(len(raw)))
+	}
+
+	path, err := writeConvertedArchive(name, stripped, measurements, extras, servers)
 	if err != nil {
 		return nil, err
 	}
@@ -408,7 +446,7 @@ func waitForLoaded(node nodes.Node, limit time.Duration) bool {
 
 // writeConvertedArchive writes the six stripped saves and the facts about them, named after
 // the save they came from.
-func writeConvertedArchive(name string, stripped map[string][]byte, measurements map[string]map[string]any) (string, error) {
+func writeConvertedArchive(name string, stripped map[string][]byte, measurements map[string]map[string]any, extras map[string][]byte, servers []nodes.Node) (string, error) {
 	path := filepath.Join(fleetSavesDir(), name+"_converted.zip")
 
 	file, err := os.Create(path)
@@ -418,15 +456,36 @@ func writeConvertedArchive(name string, stripped map[string][]byte, measurements
 	defer file.Close()
 
 	archive := zip.NewWriter(file)
+	written := map[string]bool{}
 
-	for id, raw := range stripped {
+	writeWorld := func(id string, raw []byte) error {
 		header := &zip.FileHeader{Name: id + ".zip", Method: zip.Deflate, Modified: time.Now()}
 		entry, err := archive.CreateHeader(header)
 		if err != nil {
+			return err
+		}
+		if _, err := entry.Write(raw); err != nil {
+			return err
+		}
+		written[id] = true
+		return nil
+	}
+
+	for id, raw := range stripped {
+		if err := writeWorld(id, raw); err != nil {
 			archive.Close()
 			return "", err
 		}
-		if _, err := entry.Write(raw); err != nil {
+	}
+
+	// The custom worlds travel as they were taken.
+	customIDs := make([]string, 0, len(extras))
+	for id := range extras {
+		customIDs = append(customIDs, id)
+	}
+	sort.Strings(customIDs)
+	for _, id := range customIDs {
+		if err := writeWorld(id, extras[id]); err != nil {
 			archive.Close()
 			return "", err
 		}
@@ -446,11 +505,20 @@ func writeConvertedArchive(name string, stripped map[string][]byte, measurements
 	bodyMu.RUnlock()
 
 	facts := fleetFacts{
-		CreatedAt: time.Now().UTC(),
-		Topology:  coreServers(),
-		Bodies:    bodies,
-		Mods:      loadModSet().Mods,
-		Versions:  map[string]string{},
+		CreatedAt:       time.Now().UTC(),
+		Topology:        servers,
+		FactorioVersion: currentFleetVersion(),
+		Bodies:          bodies,
+		Mods:            loadModSet().Mods,
+		Versions:        map[string]string{},
+		Worlds:          worldsFor(servers, written),
+	}
+	facts.ServerSettings, facts.GameSettings = settingsSnapshot()
+	facts.Speeds = storedSpeedsFor(servers)
+	for _, node := range servers {
+		if written[node.ID] {
+			facts.Versions[node.ID] = currentFleetVersion()
+		}
 	}
 
 	entry, err := archive.Create("fleet.json")

@@ -253,7 +253,7 @@ func (n *Node) start(version, save string) error {
 	// already up, Factorio had read mod-list.json at start, and nothing ever
 	// reloaded it. A server therefore starts with whatever it was told to run.
 	if err := n.applyDesiredMods(); err != nil {
-		log.Printf("[%s] could not apply the mod set before start: %v", n.instance, err)
+		return fmt.Errorf("the mod set could not be applied before start: %w", err)
 	}
 
 	if err := n.writeSettings(); err != nil {

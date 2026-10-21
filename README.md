@@ -41,8 +41,11 @@ the connector mod's pinned build, so a first start works with nothing configured
 * **Research** — one tech tree across the fleet. A split world gives every save its own
   copy of the tree, so this is where they are added back together: each planet's science
   is summed onto one shared bar and the result is pushed back to all of them.
-* **Saves as one archive** — every server is asked to write its save now, and all six
-  arrive as a single `.tar.gz` named by server, so a whole world moves as one thing.
+* **Saves as one archive** — every server is asked to write its save now, and all of them
+  arrive as a single archive. Its `fleet.json` carries the structure the world lived in —
+  the instances, their custom surfaces, the build, the mod set and the settings — and an
+  internal custom instance's own save travels unchanged. Loading one checks it against the
+  current settings and warns before a custom world or surface is left behind.
 * **The manager owns saving** — the game's own autosave is forced off and the manager takes the
   save instead: pause all six, ask each for its save, wait for the writes, collect them into one
   archive, read that archive back to be sure it is whole, unpause. The schedule is the manager's

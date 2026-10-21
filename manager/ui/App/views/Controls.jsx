@@ -2,8 +2,10 @@ import React, {useEffect, useState} from "react";
 import Panel from "../components/Panel";
 import Button from "../components/Button";
 import ConfirmDialog from "../components/ConfirmDialog";
+import Modal from "../components/Modal";
 import {Dropdown} from "../components/SettingsControls";
 import fleet from "../../api/resources/fleet";
+import nodes from "../../api/resources/nodes";
 import saves from "../../api/resources/saves";
 
 // The world's controls.
@@ -41,6 +43,15 @@ const Controls = ({board, isAdmin}) => {
     const [versionCheck, setVersionCheck] = useState(null);
     const [applyingVersion, setApplyingVersion] = useState(false);
     const [versionResults, setVersionResults] = useState(null);
+
+    // A server can be started on its own, which is what recovers a fleet where one of them
+    // did not come up. The fleet Start button goes away as soon as anything is running.
+    const [starting, setStarting] = useState(null);
+    const [serverError, setServerError] = useState(null);
+
+    // Loading an archive whose structure the fleet no longer has.
+    const [pendingLoad, setPendingLoad] = useState(null);
+    const [loadBusy, setLoadBusy] = useState(null);
 
     // External instances are not hosted, saved or controlled here. They are a map button, so
     // they are not rows on this page and do not count as a running world.
@@ -166,8 +177,55 @@ const Controls = ({board, isAdmin}) => {
 
     // Start opens the chosen world. An archive goes back on all six before they start: half a world
     // loaded is not the world that was saved.
-    const startWorld = () =>
-        target === "latest" ? act("start", () => fleet.start()) : act(`load ${target}`, () => saves.load(target));
+    //
+    // Before an archive is loaded, it is compared with the fleet's current structure. A custom
+    // world or surface in the save that is not in the settings has nowhere to go; the dialog
+    // offers to restore the save's settings before loading, or to go ahead and lose them.
+    const startWorld = async () => {
+        if (target === "latest") {
+            return act("start", () => fleet.start());
+        }
+
+        const detail = await saves.detail(target).catch(() => null);
+        if (detail && detail.conflicts && detail.conflicts.length > 0) {
+            setPendingLoad({name: target, conflicts: detail.conflicts});
+            return;
+        }
+        return act(`load ${target}`, () => saves.load(target));
+    };
+
+    const loadPending = async useSettings => {
+        const name = pendingLoad?.name;
+        if (!name) {
+            return;
+        }
+
+        setLoadBusy(useSettings ? "settings" : "anyway");
+        try {
+            if (useSettings) {
+                await saves.applySettings(name);
+            }
+            await act(`load ${name}`, () => saves.load(name));
+            setPendingLoad(null);
+        } catch (error) {
+            setResult({label: "load", error: error && error.response ? String(error.response.data) : "it did not finish"});
+        } finally {
+            setLoadBusy(null);
+        }
+    };
+
+    const startServer = async id => {
+        setStarting(id);
+        setServerError(null);
+        try {
+            await nodes.start(id);
+            window.flash(`${id} is starting.`, "green");
+        } catch (error) {
+            setServerError(`${id}: ${error && error.response ? String(error.response.data) : "it did not start"}`);
+        } finally {
+            setStarting(null);
+        }
+    };
 
     const answers = () => {
         if (!result) {
@@ -177,10 +235,17 @@ const Controls = ({board, isAdmin}) => {
             return <p className="mt-3 text-red font-bold">{result.error}</p>;
         }
 
-        // A save answers with what each server did on the way out, a start with what each server
-        // said. Both are a map of server to answer.
+        // A save answers with what each server did on the way out, a start with what each
+        // server said. Both are a map of server to answer.
         const answer = result.answer || {};
-        const servers = answer.stopped || answer.restored;
+        let servers = null;
+        if (result.label === "start" || result.label === "force stop") {
+            servers = answer;
+        } else if (result.label.startsWith("load ")) {
+            servers = answer.started || answer.restored;
+        } else {
+            servers = answer.stopped;
+        }
         if (!servers) {
             return null;
         }
@@ -250,6 +315,43 @@ const Controls = ({board, isAdmin}) => {
                     Every server is killed on the spot and nothing is saved: everything since the last
                     save is lost. The fastest way down and the least careful.
                 </p>}
+            />
+
+            <Modal
+                title="This save has settings the fleet no longer has"
+                isOpen={pendingLoad !== null}
+                content={
+                    <>
+                        <p className="mb-2">It contains:</p>
+                        <ul className="mb-3 text-sm">
+                            {(pendingLoad?.conflicts || []).map((conflict, index) => (
+                                <li key={index}>
+                                    {conflict.kind === "world"
+                                        ? `custom world “${conflict.name}” (${conflict.id})`
+                                        : conflict.kind === "mods"
+                                            ? "a different mod set (the save was made with other mods)"
+                                            : `custom surface “${conflict.surface}” on “${conflict.name}”`}
+                                </li>
+                            ))}
+                        </ul>
+                        <p className="mb-3 text-sm text-gray-light">
+                            Loading it with the current settings can leave a custom world or surface
+                            with nowhere to go, and a different mod set will refuse the world or desync
+                            it. Use the save's settings to bring them back before loading.
+                        </p>
+                    </>
+                }
+                actions={
+                    <>
+                        <Button size="sm" className="mr-2" onClick={() => setPendingLoad(null)}>Cancel</Button>
+                        <Button size="sm" type="danger" className="mr-2"
+                                isLoading={loadBusy === "anyway"}
+                                onClick={() => loadPending(false)}>Load anyway</Button>
+                        <Button size="sm" type="success"
+                                isLoading={loadBusy === "settings"}
+                                onClick={() => loadPending(true)}>Use the settings and load</Button>
+                    </>
+                }
             />
 
             <Panel
@@ -380,6 +482,7 @@ const Controls = ({board, isAdmin}) => {
                                 <th className="pr-4">UPS</th>
                                 <th className="pr-4">Tick</th>
                                 <th className="pr-4">Players</th>
+                                <th className="pr-4">Actions</th>
                             </tr>
                             </thead>
                             <tbody>
@@ -410,14 +513,22 @@ const Controls = ({board, isAdmin}) => {
                                             ? (server.players || []).map(player => player.name).join(", ")
                                             : "—"}
                                     </td>
+                                    <td className="pr-4 py-1">
+                                        {!server.running &&
+                                            <Button size="sm" isLoading={starting === server.id}
+                                                    onClick={() => startServer(server.id)}>Start</Button>}
+                                    </td>
                                 </tr>
                             ))}
                             {hosted.length === 0 &&
                                 <tr>
-                                    <td colSpan={7} className="text-gray-light">No server has answered yet.</td>
+                                    <td colSpan={8} className="text-gray-light">No server has answered yet.</td>
                                 </tr>}
                             </tbody>
                         </table>
+
+                        {serverError &&
+                            <p className="mt-3 text-red font-bold">{serverError}</p>}
 
                         {isAdmin &&
                             <div className="mt-4">
