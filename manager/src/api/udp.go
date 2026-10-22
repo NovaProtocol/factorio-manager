@@ -28,6 +28,11 @@ type FleetEvent struct {
 var (
 	fleetEventsMu sync.Mutex
 	fleetEvents   []FleetEvent
+
+	// The newest continuous payloads, for the API: platform positions (space server only)
+	// and the research delta/state.
+	platformPositions json.RawMessage
+	researchUpdate    json.RawMessage
 )
 
 const maxFleetEvents = 256
@@ -65,20 +70,63 @@ func StartLuaUDP() {
 }
 
 func handleLuaUDP(raw []byte) {
-	var event FleetEvent
-	if err := json.Unmarshal(raw, &event); err != nil || event.Kind == "" {
+	// The datagram is the flat payload with a `kind` field, not an envelope with a nested
+	// payload. Keep the whole raw datagram as the payload so the API returns exactly what
+	// the game sent.
+	var head struct {
+		Instance string `json:"instance"`
+		Kind     string `json:"kind"`
+	}
+	if err := json.Unmarshal(raw, &head); err != nil || head.Kind == "" {
 		return
 	}
-	event.At = time.Now().UTC()
+	event := FleetEvent{
+		Instance: head.Instance,
+		Kind:     head.Kind,
+		At:       time.Now().UTC(),
+		Payload:  append(json.RawMessage(nil), raw...),
+	}
 
 	fleetEventsMu.Lock()
 	fleetEvents = append(fleetEvents, event)
 	if overflow := len(fleetEvents) - maxFleetEvents; overflow > 0 {
 		fleetEvents = fleetEvents[overflow:]
 	}
+	switch event.Kind {
+	case "platform_positions":
+		platformPositions = event.Payload
+	case "research":
+		researchUpdate = event.Payload
+	}
 	fleetEventsMu.Unlock()
 
 	log.Printf("event udp: %s on %s", event.Kind, event.Instance)
+}
+
+// PlatformPositionsHandler returns the last platform position update from the space server.
+func PlatformPositionsHandler(w http.ResponseWriter, r *http.Request) {
+	fleetEventsMu.Lock()
+	out := platformPositions
+	fleetEventsMu.Unlock()
+	if len(out) == 0 {
+		WriteResponse(w, map[string]any{"platforms": []any{}})
+		return
+	}
+	w.Header().Set("Content-Type", "application/json;charset=UTF-8")
+	_, _ = w.Write(out)
+}
+
+// ResearchUpdateHandler returns the last research delta/state received over UDP.
+func ResearchUpdateHandler(w http.ResponseWriter, r *http.Request) {
+	fleetEventsMu.Lock()
+	out := researchUpdate
+	fleetEventsMu.Unlock()
+	if len(out) == 0 {
+		WriteResponse(w, map[string]any{})
+		return
+	}
+	w.Header().Set("Content-Type", "application/json;charset=UTF-8")
+	_, _ = w.Write(out)
 }
 
 // FleetEventsHandler returns the server-side events received over UDP.
