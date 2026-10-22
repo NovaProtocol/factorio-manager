@@ -99,6 +99,7 @@ func NodeStartHandler(w http.ResponseWriter, r *http.Request) {
 
 	safeGo("a topology push", pushTopology)
 	safeGo("a stored speed", func() { enforceStoredSpeed(node.ID) })
+	safeGo("a pause clear", unpauseFleet)
 	WriteResponse(w, fmt.Sprintf("%s started", node.Name))
 }
 
@@ -137,6 +138,7 @@ func NodeRestartHandler(w http.ResponseWriter, r *http.Request) {
 	// A server that just came back has no idea who the others are until it is told.
 	safeGo("a restart follow-up", func() {
 		waitForRunning(node, 3)
+		unpauseFleet()
 		pushTopology()
 		pushBodiesTo(node)
 	})
