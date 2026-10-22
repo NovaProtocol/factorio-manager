@@ -285,9 +285,18 @@ func FleetStartHandler(w http.ResponseWriter, r *http.Request) {
 		first := list[0]
 		safeGo("the fleet start follow-up", func() {
 			waitForRunning(first, 5)
+			// The saves a start opens were taken with the fleet paused, so the pause is in
+			// them. Clear it before anything else: a paused world shows 60 UPS and plays
+			// nothing, and the speed control cannot tell the difference.
+			unpauseFleet()
 			pushTopology()
 			pushFleetMods()
 			normaliseSettings()
+			// A start is a new session. Take the save now so the game's "time since last
+			// saved" begins at zero instead of at the last shutdown.
+			if _, err := saveWorld(""); err != nil {
+				log.Printf("start: the opening save failed: %v", err)
+			}
 		})
 	}
 
@@ -312,6 +321,14 @@ func FleetStopHandler(w http.ResponseWriter, r *http.Request) {
 func FleetKillHandler(w http.ResponseWriter, r *http.Request) {
 	fleetOperation()
 	WriteResponse(w, fleetAction("/kill", map[string]string{}, nodes.WriteTimeout, true))
+}
+
+// unpauseFleet clears the script pause on every running server. Used after anything that
+// opened a save: a save taken while paused contains the pause, so every start would otherwise
+// come up frozen.
+func unpauseFleet() {
+	out := fleetAction("/pause", map[string]bool{"paused": false}, nodes.WriteTimeout, true)
+	log.Printf("pause: cleared on %v", out)
 }
 
 func FleetPauseHandler(w http.ResponseWriter, r *http.Request) {
@@ -663,6 +680,8 @@ func LoadFleetSaveHandler(w http.ResponseWriter, r *http.Request) {
 			if version != "" {
 				startPayload["version"] = version
 			}
+			// The same pause is in every archive save. Clearing it after the starts (below)
+			// covers the whole fleet in one call.
 
 			if err := registry.Post(node, "/start", startPayload, nil, nodes.LifecycleTimeout); err != nil {
 				started[id] = err.Error()
@@ -676,6 +695,17 @@ func LoadFleetSaveHandler(w http.ResponseWriter, r *http.Request) {
 			// The world's speeds go back on with it.
 			safeGo("a stored speed", func() { enforceStoredSpeed(id) })
 		}
+	}
+
+	if len(restored) > 0 {
+		safeGo("the load follow-up", func() {
+			// The archive's saves were taken paused. Without this the loaded world runs no
+			// ticks and every player sees a frozen map at 60 UPS.
+			unpauseFleet()
+			if _, err := saveWorld(""); err != nil {
+				log.Printf("load: the opening save failed: %v", err)
+			}
+		})
 	}
 
 	WriteResponse(w, map[string]any{
