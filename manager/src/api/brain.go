@@ -184,11 +184,8 @@ func runPoll() {
 						state.Speed = &speed
 					}
 				}
-				// A player the mod is not treating as a viewer is one this server
-				// considers at home, which is the only evidence the manager has
-				// about where a body really is.
-				noteBodies(node.ID, cached.Telemetry)
-
+				// Bodies are no longer inferred from telemetry: each server gives a player
+				// its own body on its own surface, so a join has no fleet-wide decision.
 				harvestEvents(node)
 			}
 		}
@@ -313,16 +310,8 @@ func harvestEvents(node nodes.Node) {
 		}
 		log.Printf("event: %s %s on %s", event.Kind, subject, node.ID)
 
-		// A join is the one event with a decision attached -- whether that player is
-		// at home or only looking is the manager's call, because only the manager
-		// knows where their body is -- so the manager answers it.
-		if event.Kind == "joined" && event.Player != "" {
-			// A player the manager has never recorded a body for is parked on nauvis, the
-			// same default the mod applies to the join itself. Without this they join every
-			// server as an observer with nowhere to stand.
-			claimBody(event.Player, "nauvis", false)
-			safeGo("a body push", func() { pushBody(event.Player) })
-		}
+		// A join has no body decision. The server the player joined gives them their body on
+		// its own surface; the manager no longer records or pushes a cross-server home.
 
 		// The map button is an explicit decision about where the body is going. An external
 		// instance cannot report it, so the manager records it here; a hosted one confirms it
