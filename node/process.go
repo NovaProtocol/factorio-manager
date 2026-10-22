@@ -280,6 +280,9 @@ func (n *Node) start(version, save string) error {
 		"--bind", "0.0.0.0",
 		"--rcon-port", fmt.Sprint(n.rconPort),
 		"--rcon-password", n.rconPass,
+		// Server-side events (a platform docking, for one) are pushed to this container's
+		// local UDP listener; the mod cannot open a socket without this flag.
+		"--enable-lua-udp",
 	}
 
 	if save == "" {

@@ -34,6 +34,10 @@ func main() {
 	api.StartPoller()
 	api.StartFanIn()
 
+	// Server-side events from the mod (a platform docking) arrive as localhost UDP: the
+	// mod cannot call the API itself, and the game has no socket without --enable-lua-udp.
+	api.StartLuaUDP()
+
 	// And save the world on the manager's own timer: the game's autosave cannot know about the
 	// other five servers.
 	api.StartSaveSchedule()
