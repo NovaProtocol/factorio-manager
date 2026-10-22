@@ -243,19 +243,31 @@ func noteBodies(serverID string, telemetry *nodes.Telemetry) {
 	if telemetry == nil {
 		return
 	}
+	ensureBodies()
 
-	// A body this world holds is a body, whoever is connected: the save says so, and it outranks
-	// every claim.
-	for _, name := range telemetry.Bodies {
-		if name != "" {
-			claimBody(name, serverID, true)
+	// A viewer's character is a copy from their real home's save. It is held by this world
+	// but it is not this player's body, and claiming it here is what moved a body onto every
+	// server its owner visited.
+	viewing := map[string]bool{}
+	for _, player := range telemetry.Players {
+		if player.Viewing {
+			viewing[player.Name] = true
 		}
 	}
 
-	// And a player standing here with a character is one too, but only a claim: a player no save
-	// has ever held has no body to find, and their first join is where it is.
+	// A body found in a save only fills in a body nobody has recorded. Several servers hold
+	// copies of the same character, so one of them cannot outrank the manager's answer; that
+	// answer is persisted across restarts.
+	for _, name := range telemetry.Bodies {
+		if name != "" && !viewing[name] {
+			claimBody(name, serverID, false)
+		}
+	}
+
+	// A player standing at home with a character is a body too, but it is not an explicit
+	// decision either: the manager's stored body wins, and this only helps a new player.
 	for _, player := range telemetry.Players {
-		if player.HasBody && player.Name != "" {
+		if player.HasBody && !player.Viewing && player.Name != "" {
 			claimBody(player.Name, serverID, false)
 		}
 	}
@@ -267,6 +279,7 @@ func noteBodies(serverID string, telemetry *nodes.Telemetry) {
 // player's body", so a claim from a planet they merely joined cannot move it. The claim only
 // fills in a body nobody has spoken for, which is how a genuinely new player gets one.
 func claimBody(player, serverID string, definitive bool) {
+	ensureBodies()
 	bodyMu.Lock()
 	previous, known := body[player]
 	if definitive || !known {
@@ -280,6 +293,7 @@ func claimBody(player, serverID string, definitive bool) {
 	changed := !known || previous != serverID
 	if changed {
 		log.Printf("body: %s is on %s", player, serverID)
+		saveBodies()
 		pushBody(player)
 	}
 }
@@ -461,6 +475,10 @@ func pushTopology() {
 // Through the node's own mod call, never `/c`: a script command marks the save as
 // cheated and echoes into the chat, and this runs on every join.
 func pushBody(player string) {
+	if registry == nil {
+		return
+	}
+	ensureBodies()
 	bodyMu.RLock()
 	serverID, known := body[player]
 	bodyMu.RUnlock()
