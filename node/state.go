@@ -188,23 +188,9 @@ func (n *Node) housekeep() {
 		state.Research = &research
 	}
 
-	telemetry, err := n.readTelemetry()
-	if err != nil {
-		state.LastError = err.Error()
-		log.Printf("[%s] housekeeping could not read telemetry: %v", n.instance, err)
-	} else {
-		n.sampleTelemetry(&telemetry)
-		state.Telemetry = &telemetry
-	}
-
-	platforms, err := n.readPlatforms()
-	if err != nil {
-		log.Printf("[%s] housekeeping could not read platforms: %v", n.instance, err)
-	} else {
-		state.Platforms = platforms
-	}
-
-	n.drainIntoEvents()
+	// Telemetry, platforms and events are no longer pulled here: the mod writes them to
+	// stdout every second and the game's stdout reader feeds the cache. This pass keeps
+	// the identity push and the research page, the two that are still request/response.
 
 	n.state.mu.Lock()
 	n.state.state = state
@@ -278,7 +264,10 @@ func (n *Node) readTelemetry() (Telemetry, error) {
 	if err != nil {
 		return Telemetry{}, err
 	}
+	return parseReport([]byte(raw))
+}
 
+func parseReport(raw []byte) (Telemetry, error) {
 	var report struct {
 		Tick         uint64          `json:"tick"`
 		UPSTarget    float64         `json:"ups_target"`
@@ -286,7 +275,7 @@ func (n *Node) readTelemetry() (Telemetry, error) {
 		Paused       bool            `json:"paused"`
 		Players      json.RawMessage `json:"players"`
 	}
-	if err := json.Unmarshal([]byte(raw), &report); err != nil {
+	if err := json.Unmarshal(raw, &report); err != nil {
 		return Telemetry{}, err
 	}
 
