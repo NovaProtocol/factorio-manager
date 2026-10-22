@@ -175,6 +175,11 @@ func convertSave(name string, save []byte) (*convertResult, error) {
 		}
 	}
 
+	// The base is what the space conversion derives from, so it has to carry the fleet's
+	// real platforms. A planet's own conversion drops them again: a planet holds copies
+	// made at runtime, not the real platforms.
+	planetIDs = append(planetIDs, "__platforms__")
+
 	// The slow part is nauvis: it cannot be deleted, so it is taken apart entity by entity.
 	// Do that once, into a base with nauvis gone, and derive the other planets from it.
 	conversion.step("making the nauvisless save")
