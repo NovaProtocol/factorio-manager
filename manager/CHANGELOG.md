@@ -5,6 +5,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [0.12.0] - TBD
 ### Changed
+- **Joins no longer consult a cross-server body.** The manager does not infer a body from telemetry or push a home on join; each server gives the player its own body on its own surface, and the space server gives the remote controller. The connector pin is 0.32.7, whose server strip is pinned to the top with no title bar
 - **A player with no recorded body is parked on nauvis**, both in the mod's join rule and in the manager's joined event; on nauvis the mod creates a character if the save holds none. Loading an archive whose `bodies` is empty no longer clears the fleet's body map. The connector pin is 0.32.4, which never destroys or moves a character on join, creates one only on the body's home, and only stores a body pushed over RCON
 - **A start or load clears the pause the save carries.** Fleet saves are taken with the world paused, so the pause is inside every instance save. Starting, loading or restarting now unpauses every running server; without it the worlds reported 60 UPS and ran nothing. The start and load also take an opening save, so the game's "time since last saved" begins at zero rather than at the last shutdown
 - **The body map survives the manager.** It is written to `bodies.json` in the state directory after every change and reloaded at boot. A save copy only fills in a body nobody has recorded, and a remote viewer's character copy never claims one, so the servers' duplicate characters cannot move a body between planets
