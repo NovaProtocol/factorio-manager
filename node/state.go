@@ -193,6 +193,11 @@ func (n *Node) housekeep() {
 	// the identity push and the research page, the two that are still request/response.
 
 	n.state.mu.Lock()
+	// Telemetry and platforms are written in by the stdout reader between passes. This
+	// pass owns the process facts, not those, so carry them over instead of replacing the
+	// whole state and wiping the newest data every interval.
+	state.Telemetry = n.state.state.Telemetry
+	state.Platforms = n.state.state.Platforms
 	n.state.state = state
 	n.state.state.RefreshedAt = time.Now()
 	n.state.state.Events = n.eventCount()
