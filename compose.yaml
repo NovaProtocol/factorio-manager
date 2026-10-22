@@ -1,107 +1,64 @@
-# The whole system, one stack: the manager and the node master that hosts every instance.
+# The whole system in one container: the manager and the node master together.
 #
-#   manager     one. The interface and the brain -- the topology, the shared research,
-#               where each player's body is, and the saves as one artefact.
-#   node        one. The node master: a Factorio instance per id, each with its own
-#               process, version, files, RCON connection, API port and health. The six
-#               core instances live here, and so does any custom server the manager adds.
+#   fleet   the manager (interface, topology, shared research, saves) and the node master
+#           (one Factorio per instance) in one image and one network namespace. The node
+#           spawns the games; the manager reaches it at 127.0.0.1:8080.
 #
-# The manager runs no Factorio and never opens an RCON connection. It reaches the node
-# master and each instance's API over HTTP by container name on this stack's own network,
-# which is the only route between them.
+# The host supplies the account, the cookie key, the topology, the fleet root and the RCON
+# password. Version is not a deployment variable: it is chosen in the interface.
 #
-# Both images are built here, from this repository: `./manager` and `./node`.
-#
-# What a host has to state for itself lives in the stack's environment rather than in
-# this file:
-#
-#   ADMIN_USER / ADMIN_PASS / COOKIE_ENCRYPTION_KEY   the manager's own account and the
-#                                                     key that signs its session cookie.
-#                                                     Give every deployment its own key:
-#                                                     managers sharing one share sessions.
-#   SERVERS_JSON     the topology: one entry per core instance, with the address a *client*
-#                    dials. The API addresses are taken from the node master at boot, so a
-#                    seed written for the six-container layout keeps working unchanged.
-#   FMP_ROOT         where this host keeps the fleet's state. Its subdirectories are the
-#                    instances' own -- <FMP_ROOT>/nauvis, <FMP_ROOT>/fulgora, ... -- exactly
-#                    as the six-container layout kept them, so the master takes over the
-#                    existing saves without moving anything.
-#   FMP_BIND         the address the game ports bind, because a Factorio client runs on
-#                    another machine and cannot reach a loopback port
-#   FMP_RCON_PASS    what every instance starts its server with
-#   FMP_WEB_BIND / FMP_WEB_PORT   where the interface is published
-#
-# Version: it is not a deployment variable. The fleet's build is chosen in the interface,
-# which stores it in the manager's state and downloads it on demand; the manager carries a
-# bundled build only as the fallback until one is chosen. A node fetches the build it is told
-# to use when it starts a server.
-
-x-node: &node
-  build: ./node
-  image: factorio-node:local
-  restart: unless-stopped
-  environment: &node-env
-    # One seed for the whole fleet. Every server's world is generated from it, so a save
-    # moved from one server to another matches the world it came from instead of
-    # generating its own.
-    MAP_SEED: ${MAP_SEED:-123456789}
-    FACTORIO_CACHE: /cache
-    FLEET_ROOT: /fleet
-    # The master's own record file. Each instance's state is /fleet/<id>/state.
-    NODE_STATE_DIR: /opt/node-state
-    RCON_PASS: ${FMP_RCON_PASS:?FMP_RCON_PASS is required}
-    MASTER_ADDR: 0.0.0.0:8080
-    GAME_PORT_BASE: "34200"
-    RCON_PORT_BASE: "27100"
-    API_PORT_BASE: "8081"
-    # Off, and deliberately: a container restart must not launch a Factorio instance.
-    # The game is started by the manager, or by a conversion, and by nothing else.
-    AUTOSTART: "false"
-    # The six core instances. This seeds the master's own record file on first start; after
-    # that /opt/node-state/instances.json is the source, so a custom instance added through
-    # the manager survives a restart. The ports are the ones the six containers used, and the
-    # instance directories under /fleet are the same ones they wrote to.
-    INSTANCES_JSON: >-
-      [
-        {"id":"nauvis","name":"Nauvis Server","game_port":34200,"rcon_port":27100,"api_port":8081},
-        {"id":"vulcanus","name":"Vulcanus Server","game_port":34201,"rcon_port":27101,"api_port":8082},
-        {"id":"fulgora","name":"Fulgora Server","game_port":34202,"rcon_port":27102,"api_port":8083},
-        {"id":"gleba","name":"Gleba Server","game_port":34203,"rcon_port":27103,"api_port":8084},
-        {"id":"aquilo","name":"Aquilo Server","game_port":34204,"rcon_port":27104,"api_port":8085},
-        {"id":"space","name":"Space Platforms Server","game_port":34205,"rcon_port":27105,"api_port":8086}
-      ]
-  logging:
-    options:
-      max-size: "10m"
-      max-file: "3"
+# SERVERS_JSON's `api` addresses must point at this container's loopback, because the node
+# master's per-instance APIs are now local to it -- http://127.0.0.1:8081, :8082, ...
 
 services:
-  # The brain. The only service that knows every instance at once.
-  manager:
-    build: ./manager
-    image: factorio-fleet-manager:local
-    container_name: fmp_manager
+  fleet:
+    build:
+      context: .
+      dockerfile: Dockerfile.fleet
+    image: factorio-fleet:local
+    container_name: fmp_fleet
     restart: unless-stopped
 
     ports:
-      # On the LAN, not loopback: this one is meant to be opened in a browser, which
-      # cannot reach a loopback port from another machine.
       - "${FMP_WEB_BIND:?FMP_WEB_BIND is required}:${FMP_WEB_PORT:-8090}:80"
+      - "${FMP_BIND:?FMP_BIND is required}:34200-34299:34200-34299/udp"
 
     environment:
-      # Required: the manager refuses to start if any of these is missing.
+      # Manager
       ADMIN_USER: ${ADMIN_USER:?ADMIN_USER is required}
       ADMIN_PASS: ${ADMIN_PASS:?ADMIN_PASS is required}
       COOKIE_ENCRYPTION_KEY: ${COOKIE_ENCRYPTION_KEY:?COOKIE_ENCRYPTION_KEY is required}
       SERVERS_JSON: ${SERVERS_JSON:?SERVERS_JSON is required}
-      # The master allocates each hosted instance's API port and answers for the fleet.
-      NODE_MASTER: http://fmp_node:8080
-      # COOKIE_SECURE=false is what makes login stick over plain HTTP.
+      NODE_MASTER: http://127.0.0.1:8080
       COOKIE_SECURE: ${COOKIE_SECURE:-false}
       POLL_SECONDS: ${POLL_SECONDS:-5}
 
+      # Node master
+      MAP_SEED: ${MAP_SEED:-123456789}
+      FACTORIO_CACHE: /cache
+      FLEET_ROOT: /fleet
+      NODE_STATE_DIR: /opt/node-state
+      RCON_PASS: ${FMP_RCON_PASS:?FMP_RCON_PASS is required}
+      MASTER_ADDR: 0.0.0.0:8080
+      GAME_PORT_BASE: "34200"
+      RCON_PORT_BASE: "27100"
+      API_PORT_BASE: "8081"
+      AUTOSTART: "false"
+      INSTANCES_JSON: >-
+        [
+          {"id":"nauvis","name":"Nauvis Server","game_port":34200,"rcon_port":27100,"api_port":8081},
+          {"id":"vulcanus","name":"Vulcanus Server","game_port":34201,"rcon_port":27101,"api_port":8082},
+          {"id":"fulgora","name":"Fulgora Server","game_port":34202,"rcon_port":27102,"api_port":8083},
+          {"id":"gleba","name":"Gleba Server","game_port":34203,"rcon_port":27103,"api_port":8084},
+          {"id":"aquilo","name":"Aquilo Server","game_port":34204,"rcon_port":27104,"api_port":8085},
+          {"id":"space","name":"Space Platforms Server","game_port":34205,"rcon_port":27105,"api_port":8086}
+        ]
+
     volumes:
       - ${FMP_ROOT:?FMP_ROOT is required}/manager:/opt/fsm-data
+      - ${FMP_ROOT:?FMP_ROOT is required}:/fleet
+      - ${FMP_ROOT:?FMP_ROOT is required}/master-state:/opt/node-state
+      - ${FMP_ROOT:?FMP_ROOT is required}/cache:/cache
 
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:80/ >/dev/null || exit 1"]
@@ -110,25 +67,7 @@ services:
       retries: 3
       start_period: 20s
 
-    depends_on:
-      node:
-        condition: service_healthy
-
-  # The fleet. One process, one instance per id; no game is started by the container.
-  node:
-    <<: *node
-    container_name: fmp_node
-    ports:
-      # The six core game ports, and room for custom instances in the same range.
-      - "${FMP_BIND:?FMP_BIND is required}:34200-34299:34200-34299/udp"
-    volumes:
-      - ${FMP_ROOT:?FMP_ROOT is required}/cache:/cache
-      # The whole fleet root, so /fleet/<id> is the same directory the six containers used.
-      - ${FMP_ROOT:?FMP_ROOT is required}:/fleet
-      - ${FMP_ROOT:?FMP_ROOT is required}/master-state:/opt/node-state
-    healthcheck:
-      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8080/health >/dev/null || exit 1"]
-      interval: 30s
-      timeout: 5s
-      retries: 3
-      start_period: 10s
+    logging:
+      options:
+        max-size: "10m"
+        max-file: "3"

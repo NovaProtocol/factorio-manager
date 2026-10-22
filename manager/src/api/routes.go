@@ -208,6 +208,7 @@ var fleetRoutes = Routes{
 	{"FleetLogs", "GET", "/fleet/logs", FleetLogsHandler, false},
 	// The platforms, read from the one server that really runs them.
 	{"FleetPlatforms", "GET", "/fleet/platforms", FleetPlatformsHandler, false},
+	{"FleetEvents", "GET", "/fleet/events", FleetEventsHandler, false},
 
 	{"FleetSettings", "GET", "/fleet/settings", RequireAdmin(FleetSettingsHandler), false},
 	{"FleetSettingsSave", "PUT", "/fleet/settings", RequireAdmin(FleetSettingsHandler), false},
