@@ -14,11 +14,14 @@ import (
 const outboundMarker = "SCMOD|"
 
 func (n *Node) applyOutbound(line string) {
-	if !strings.HasPrefix(line, outboundMarker) {
+	// The game prefixes every log line with "  18.902 Script @…: ", so the marker is not at
+	// the start. Find it anywhere in the line.
+	at := strings.Index(line, outboundMarker)
+	if at < 0 {
 		return
 	}
 
-	rest := strings.TrimPrefix(line, outboundMarker)
+	rest := line[at+len(outboundMarker):]
 	kind, payload, ok := strings.Cut(rest, "|")
 	if !ok {
 		return
