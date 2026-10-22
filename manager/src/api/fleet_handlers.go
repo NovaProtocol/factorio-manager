@@ -252,9 +252,17 @@ func SetBodyHandler(w http.ResponseWriter, r *http.Request) {
 
 	name := mux.Vars(r)["name"]
 
+	ensureBodies()
 	bodyMu.Lock()
-	body[name] = request.Server
+	if request.Server == "" {
+		// An empty server clears the record. The mod has to see "no body", not the empty
+		// string as a server id.
+		delete(body, name)
+	} else {
+		body[name] = request.Server
+	}
 	bodyMu.Unlock()
+	saveBodies()
 
 	safeGo("a body push", func() { pushBody(name) })
 
@@ -302,15 +310,20 @@ func decodeBody(r *http.Request, target any) error {
 // pushBodiesTo re-asserts every known body location on one node, which is what a
 // server needs after it restarts and forgets what it was told.
 func pushBodiesTo(node nodes.Node) {
+	if registry == nil {
+		return
+	}
+	ensureBodies()
 	bodyMu.RLock()
 	defer bodyMu.RUnlock()
 
 	for player, serverID := range body {
-		location := ""
-		if serverID != node.ID {
-			location = serverID
+		if serverID == "" {
+			continue
 		}
 
-		_ = registry.Post(node, "/body", map[string]string{"player": player, "server": location}, nil, nodes.WriteTimeout)
+		// The server id, even when it is this node's own: the mod reads its own id as
+		// "this world is the body's home", while an empty string is "no body at all".
+		_ = registry.Post(node, "/body", map[string]string{"player": player, "server": serverID}, nil, nodes.WriteTimeout)
 	}
 }
