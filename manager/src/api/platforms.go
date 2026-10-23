@@ -153,10 +153,14 @@ func (s *platformStore) copies(instance string) map[string]*platformCopy {
 }
 
 func platformKey(name string, index uint32) string {
-	if name != "" {
-		return name
+	if name == "" {
+		return fmt.Sprintf("#%d", index)
 	}
-	return fmt.Sprintf("#%d", index)
+	// The name alone is not unique: the fleet has several platforms with the same name.
+	// The game's index is unique within a server, and a copy keeps the name but gets its
+	// own index, so this key identifies one platform on one server. Cross-server pairing
+	// is by name and order, in resyncFleet.
+	return fmt.Sprintf("%s#%d", name, index)
 }
 
 func (s *platformStore) ingestMeta(instance string, entries []platformMeta) {
@@ -425,15 +429,8 @@ func (s *platformStore) view() []platformView {
 	out := []platformView{}
 	for _, instance := range instances {
 		copies := s.instances[instance]
-		names := make([]string, 0, len(copies))
-		for name := range copies {
-			names = append(names, name)
-		}
-		sort.Strings(names)
-
-		entries := make([]platformViewEntry, 0, len(names))
-		for _, name := range names {
-			copy := copies[name]
+		entries := make([]platformViewEntry, 0, len(copies))
+		for _, copy := range copies {
 			entries = append(entries, platformViewEntry{
 				platformMeta: copy.Meta,
 				Cargo:        copy.Cargo,
@@ -442,6 +439,12 @@ func (s *platformStore) view() []platformView {
 				Updated:      copy.Updated,
 			})
 		}
+		sort.Slice(entries, func(i, j int) bool {
+			if entries[i].Name != entries[j].Name {
+				return entries[i].Name < entries[j].Name
+			}
+			return entries[i].Index < entries[j].Index
+		})
 
 		updated := s.updated[instance]
 		out = append(out, platformView{
@@ -796,9 +799,10 @@ func resyncFleet(reason string) (map[string]any, error) {
 	// Take a copy of the two sides under the lock, then do the RCON calls without it: a
 	// dump arriving while a resync is applying must not wait on the network.
 	type pair struct {
-		name  string
-		space platformCopy
-		copy  platformCopy
+		name    string
+		ordinal int
+		space   platformCopy
+		copy    platformCopy
 	}
 	type instancePairs struct {
 		node    nodes.Node
@@ -807,21 +811,42 @@ func resyncFleet(reason string) (map[string]any, error) {
 	}
 	work := []instancePairs{}
 
+	// Platforms are paired by name and order, not by index: a copy carries the real name
+	// but the game assigns it its own index, and names are not unique. Within one name,
+	// sorting by index gives the same order on both servers, and that order is what the
+	// mod's own copy builder uses.
+	group := func(copies map[string]*platformCopy) map[string][]platformCopy {
+		out := map[string][]platformCopy{}
+		for _, copy := range copies {
+			out[copy.Meta.Name] = append(out[copy.Meta.Name], *copy)
+		}
+		for name := range out {
+			group := out[name]
+			sort.Slice(group, func(i, j int) bool { return group[i].Meta.Index < group[j].Meta.Index })
+			out[name] = group
+		}
+		return out
+	}
+
 	platformState.mu.RLock()
-	spaceCopies := platformState.instances[space.ID]
+	spaceGroups := group(platformState.instances[space.ID])
 	for _, node := range registry.Hosted() {
 		if node.ID == space.ID {
 			continue
 		}
 		entry := instancePairs{node: node}
-		copies := platformState.instances[node.ID]
-		for name, real := range spaceCopies {
-			copy := copies[name]
-			if copy == nil {
-				entry.missing = true
-				continue
+		copyGroups := group(platformState.instances[node.ID])
+		for name, reals := range spaceGroups {
+			copies := copyGroups[name]
+			for index := range reals {
+				if index >= len(copies) {
+					entry.missing = true
+					continue
+				}
+				entry.pairs = append(entry.pairs, pair{
+					name: name, ordinal: index + 1, space: reals[index], copy: copies[index],
+				})
 			}
-			entry.pairs = append(entry.pairs, pair{name: name, space: *real, copy: *copy})
 		}
 		work = append(work, entry)
 	}
@@ -831,7 +856,7 @@ func resyncFleet(reason string) (map[string]any, error) {
 	for _, entry := range work {
 		result := instanceResult{Pulled: pulled[entry.node.ID]}
 		if entry.missing {
-			result.Error = "a copy has no platform with one of the real indexes"
+			result.Error = "a copy has no platform with one of the real names"
 		}
 
 		for _, pair := range entry.pairs {
@@ -847,7 +872,7 @@ func resyncFleet(reason string) (map[string]any, error) {
 
 			if len(ops) > 0 {
 				answer, err := callMod(entry.node, "apply_cargo_delta", map[string]any{
-					"platform": pair.name, "ops": ops,
+					"platform": pair.name, "ordinal": pair.ordinal, "ops": ops,
 				})
 				if err != nil {
 					result.Error = err.Error()
@@ -858,7 +883,7 @@ func resyncFleet(reason string) (map[string]any, error) {
 
 			if requests {
 				answer, err := callMod(entry.node, "apply_requests", map[string]any{
-					"platform": pair.name, "requests": pair.space.Requests,
+					"platform": pair.name, "ordinal": pair.ordinal, "requests": pair.space.Requests,
 				})
 				if err != nil {
 					result.Error = err.Error()
