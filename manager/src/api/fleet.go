@@ -967,6 +967,7 @@ func pushPlatforms() {
 		Distance   *float64 `json:"distance"`
 		Paused     bool     `json:"paused"`
 		Bays       int      `json:"bays"`
+		Layout     string   `json:"layout"`
 		DeletingIn uint32   `json:"deleting_in"`
 	}
 	if err := json.Unmarshal(reply.Platforms, &entries); err != nil {
@@ -989,6 +990,7 @@ func pushPlatforms() {
 			"distance":   entry.Distance,
 			"paused":     entry.Paused,
 			"bays":       entry.Bays,
+			"layout":     entry.Layout,
 		})
 	}
 
