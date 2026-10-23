@@ -345,7 +345,9 @@ func managerModURL(mod FleetMod) string {
 	return portalDownloadURL(mod.URL)
 }
 
-const managerInternalURL = "http://fmp_manager/internal/mods"
+// The manager and the node master share one container now, so the internal mod archive is
+// on loopback rather than a sibling container name.
+const managerInternalURL = "http://127.0.0.1/internal/mods"
 
 // localModArchive is the manager's own copy of a mod, preferring the exact version.
 func localModArchive(name, version string) string {
