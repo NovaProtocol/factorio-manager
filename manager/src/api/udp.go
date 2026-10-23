@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strings"
 	"sync"
 	"time"
 )
@@ -56,6 +57,11 @@ func StartLuaUDP() {
 	}
 
 	log.Printf("lua udp: listening on %s for server-side events", addr)
+
+	// The store that turns the platform pushes into a durable picture, so the interface
+	// still shows the fleet after a manager restart.
+	startPlatformStore()
+
 	safeGo("lua udp reader", func() {
 		buf := make([]byte, 64*1024)
 		for {
@@ -70,6 +76,10 @@ func StartLuaUDP() {
 }
 
 func handleLuaUDP(raw []byte) {
+	// The platform kinds are stored and diffed by their own path; the event log below
+	// still keeps every datagram, because a debugging view wants the raw pushes too.
+	handlePlatformUDP(raw)
+
 	// The datagram is the flat payload with a `kind` field, not an envelope with a nested
 	// payload. Keep the whole raw datagram as the payload so the API returns exactly what
 	// the game sent.
@@ -80,6 +90,19 @@ func handleLuaUDP(raw []byte) {
 	if err := json.Unmarshal(raw, &head); err != nil || head.Kind == "" {
 		return
 	}
+	// The platform stream is continuous (10 Hz metadata), so it is stored in the platform
+	// store rather than the event ring. Putting it in the ring would evict every join and
+	// research event within seconds. The position snapshot the existing page reads is the
+	// one exception kept here.
+	if strings.HasPrefix(head.Kind, "platform_") {
+		if head.Kind == "platform_positions" {
+			fleetEventsMu.Lock()
+			platformPositions = append(json.RawMessage(nil), raw...)
+			fleetEventsMu.Unlock()
+		}
+		return
+	}
+
 	event := FleetEvent{
 		Instance: head.Instance,
 		Kind:     head.Kind,
