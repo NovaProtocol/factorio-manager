@@ -116,7 +116,17 @@ func (r *rconConn) attempt(command string) (string, error) {
 		}
 	}
 
-	return strings.Join(parts, "\n"), nil
+	// A JSON answer can be split across RCON packets; joining those with a newline inserts
+	// one inside a string and makes the answer unparseable. Console output is genuinely
+	// line-based, so only a JSON-looking answer is concatenated.
+	joined := strings.Join(parts, "\n")
+	if len(parts) > 0 {
+		first := strings.TrimSpace(parts[0])
+		if strings.HasPrefix(first, "{") || strings.HasPrefix(first, "[") {
+			joined = strings.Join(parts, "")
+		}
+	}
+	return joined, nil
 }
 
 func rconPacket(id, kind int32, body string) []byte {
