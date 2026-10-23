@@ -962,18 +962,28 @@ func pushPlatforms() {
 	// decision is made here because it is a decision, and this is the thing that decides.
 	var entries []struct {
 		Name       string   `json:"name"`
+		Index      uint32   `json:"index"`
 		Location   string   `json:"location"`
 		Connection string   `json:"connection"`
 		Distance   *float64 `json:"distance"`
 		Paused     bool     `json:"paused"`
 		Bays       int      `json:"bays"`
-		Layout     string   `json:"layout"`
 		DeletingIn uint32   `json:"deleting_in"`
 	}
 	if err := json.Unmarshal(reply.Platforms, &entries); err != nil {
 		// An empty list leaves Lua as an object rather than an array.
 		entries = nil
 	}
+
+	// The layout rides the 10 Hz UDP meta, not the RCON list: a full set of bay offsets
+	// made the list's reply too large to decode. Look it up by the same name and index the
+	// meta store uses.
+	platformState.mu.RLock()
+	layouts := make(map[string]string)
+	for key, copy := range platformState.instances[space.ID] {
+		layouts[key] = copy.Meta.Layout
+	}
+	platformState.mu.RUnlock()
 
 	// Where each platform is, is part of what is pushed: a copy that stands still while the
 	// real platform flies is a copy that says the wrong thing. All of it goes into the list,
@@ -990,7 +1000,7 @@ func pushPlatforms() {
 			"distance":   entry.Distance,
 			"paused":     entry.Paused,
 			"bays":       entry.Bays,
-			"layout":     entry.Layout,
+			"layout":     layouts[platformKey(entry.Name, entry.Index)],
 		})
 	}
 
