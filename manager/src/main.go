@@ -8,12 +8,20 @@ import (
 
 	"github.com/OpenFactorioServerManager/factorio-server-manager/api"
 	"github.com/OpenFactorioServerManager/factorio-server-manager/bootstrap"
+	"github.com/OpenFactorioServerManager/factorio-server-manager/node"
 	"github.com/OpenFactorioServerManager/factorio-server-manager/nodes"
 )
 
 func main() {
 	// get the all configs based on the flags
 	config := bootstrap.NewConfig(os.Args[1:])
+
+	// The node master is part of this process now. It owns the Factorio instances and
+	// their APIs; the manager is the only client. Starting it before the registry means the
+	// master and every instance are bound before the first poll.
+	if err := node.Start(); err != nil {
+		log.Fatalf("node: %v", err)
+	}
 
 	// The servers this manager runs. Nothing below knows how to start a game: it
 	// asks the node that owns one, over HTTP.

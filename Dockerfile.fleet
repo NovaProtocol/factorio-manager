@@ -1,8 +1,8 @@
 # syntax=docker/dockerfile:1
 
-# One container: the manager and the node master, the node spawning every Factorio
-# instance. Same network namespace, so the manager reaches the master on loopback and the
-# games' stdout/UDP is local to this process tree.
+# One container, one process: the manager binary starts the node master package inside
+# itself. The node master spawns every Factorio instance; the manager reaches it on loopback
+# and the games' stdout/UDP is local to this process tree.
 
 # Web UI bundle (webpack + tailwind), output lands in app/.
 FROM node:20-alpine AS ui
@@ -22,13 +22,6 @@ RUN go mod download
 COPY manager/src ./
 RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o /build/factorio-server-manager .
 
-# Node master binary. It spawns and owns one Factorio per instance.
-FROM golang:1.22-alpine AS nodebuild
-WORKDIR /src
-COPY node/go.mod ./
-COPY node/*.go ./
-RUN CGO_ENABLED=0 go build -o /out/node .
-
 FROM ubuntu:24.04
 
 VOLUME /opt/fsm-data
@@ -46,10 +39,9 @@ COPY --from=ui /build/app /opt/fsm/app
 COPY manager/conf.json.example /opt/fsm/conf.json
 COPY manager/assets/converter-mod/server-connector-converter_0.1.1.zip /opt/fsm/assets/server-connector-converter_0.1.1.zip
 COPY manager/docker-entrypoint.sh /opt/docker-entrypoint.sh
-COPY --from=nodebuild /out/node /opt/node
-COPY node/docker/fetch.sh /opt/fetch.sh
+COPY manager/src/node/docker/fetch.sh /opt/fetch.sh
 COPY entrypoint-fleet.sh /opt/entrypoint-fleet.sh
-RUN chmod 0755 /opt/docker-entrypoint.sh /opt/entrypoint-fleet.sh /opt/node /opt/fetch.sh \
+RUN chmod 0755 /opt/docker-entrypoint.sh /opt/entrypoint-fleet.sh /opt/fetch.sh \
     && mkdir -p /opt/node-state /fleet
 
 # The manager runs the conversion in its own Factorio, so a conversion starts with

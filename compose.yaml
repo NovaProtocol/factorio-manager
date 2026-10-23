@@ -1,8 +1,8 @@
-# The whole system in one container: the manager and the node master together.
+# The whole system in one container and one process: the manager and the node master together.
 #
-#   fleet   the manager (interface, topology, shared research, saves) and the node master
-#           (one Factorio per instance) in one image and one network namespace. The node
-#           spawns the games; the manager reaches it at 127.0.0.1:8080.
+#   fleet   the manager binary (interface, topology, shared research, saves) starts the node
+#           master package (one Factorio per instance) inside itself. The node spawns the
+#           games; the manager reaches it at 127.0.0.1:8080.
 #
 # The host supplies the account, the cookie key, the topology, the fleet root and the RCON
 # password. Version is not a deployment variable: it is chosen in the interface.

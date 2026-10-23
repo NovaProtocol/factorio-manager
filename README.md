@@ -8,26 +8,27 @@ joining any other puts them into the game's own remote view, so they can look, c
 place ghosts but not touch anything. Opening remote view onto another planet and clicking
 it moves them there, because that is the picker the game already has.
 
-## The three parts
+## The two parts
 
 | Directory | Is |
 |---|---|
-| `manager/` | The interface and the brain. The topology, the shared tech tree, where each player's body is, and the saves as one artefact. One of it. |
-| `node/` | The API for one Factorio server: its process, version, files, RCON connection and health. Six of them. |
+| `manager/` | The interface, the brain, and the node master — one binary and one process. The topology, the shared tech tree, where each player's body is, the saves as one artefact, and the node master that owns each Factorio instance's process, files, RCON connection and health. |
 | `../server-connector-mod/` | Runs inside each server, routes players between them, and reports what only Lua can see. Its own repository, distributed as a release. |
 
-**The manager runs no server.** It has no saves directory and no RCON connection of its own, and
-it never talks to a running game: every question about a server is answered by that server's node
-over HTTP. That is what keeps RCON in one place per server, and it is why the six can be
-restarted, upgraded or moved independently.
+**The manager and the node master are one process.** The manager binary starts the node
+master before it opens its own API; the node master starts every instance's API and owns the
+Factorio subprocesses. The manager's own handlers still have no RCON connection and never
+talk to a game directly: they reach the node master over loopback HTTP. That is what keeps
+RCON in one place per server, and it is why the six can be restarted, upgraded or moved
+independently.
 
 It does hold its own copy of Factorio, and its own copy of the fleet's mods. Both exist for the
 things that are the manager's alone: converting a save into the fleet's format, auditing or
 cleaning an archive, and reporting what the enabled mods declare so the settings editor knows what
 can be set. Each job spawns its own game in a workspace of its own — its own mod copy and config
-— so none writes into the install or the live mod set. **None of them needs a node**: the saves
-are the manager's archives and the mod set is the manager's own file, so deleting a node
-container cannot stop a conversion, an audit, a clean or a settings reference. Neither is a
+— so none writes into the install or the live mod set. **None of them needs a running node**:
+the saves are the manager's archives and the mod set is the manager's own file, so a stopped
+node master cannot stop a conversion, an audit, a clean or a settings reference. Neither is a
 question about one server, so none is asked of one.
 
 The mod is not a directory here: it is a release the manager installs, fetched from
@@ -102,15 +103,16 @@ saving and settings are its own machine's business.
 ## Layout
 
 ```
-compose.yaml        the whole stack: manager + the node master
-manager/            the manager (see manager/README.md)
-node/               the node (see node/README.md)
+compose.yaml        the whole stack: manager + node master, one process
+manager/            the manager and the node master (see manager/README.md)
+documentation/node/ the node master's architecture and endpoints
 ```
 
-Each part keeps its own README, and its own Dockerfile, beside its source.
+The manager README describes the one process and its two halves; the node document describes
+the instance API that the manager starts internally.
 
 ## License
 
 See `manager/LICENSE.md` for the manager, which is a fork of
 [OpenFactorioServerManager/factorio-server-manager](https://github.com/OpenFactorioServerManager/factorio-server-manager),
-and `node/README.md` for the node.
+and `documentation/node/README.md` for the node master.

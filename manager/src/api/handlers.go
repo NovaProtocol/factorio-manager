@@ -21,9 +21,10 @@ import (
 // The pages that are about one server.
 //
 // Almost every handler here answers from the node named in the path and never from this
-// machine: the manager runs no server, holds no save of its own and opens no RCON. What it
-// does have is the code that reads what those files mean, and that is what these handlers
-// are -- a fetch from the node, then the decode.
+// machine: these handlers run no server, hold no save of their own and open no RCON. The
+// manager process does host the node master, but the handlers reach it over loopback HTTP
+// like any other client. What they have is the code that reads what those files mean, and
+// that is what they are -- a fetch from the node, then the decode.
 //
 // The exception is the settings reference. It describes the fleet's mod set, and the manager
 // is what holds that set, so the manager's own game is what reports it.

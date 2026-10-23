@@ -1,4 +1,4 @@
-package main
+package node
 
 import (
 	"encoding/json"
@@ -138,26 +138,6 @@ func decode(r *http.Request, target any) error {
 		return err
 	}
 	return nil
-}
-
-func main() {
-	cfg := loadConfig()
-
-	if cfg.RCONPass == "" {
-		log.Fatal("RCON_PASS is required")
-	}
-
-	// A master has a fleet root or a seed; a single node has neither.
-	if cfg.FleetRoot != "" || cfg.InstancesJSON != "" {
-		if err := NewMaster(cfg).Run(); err != nil {
-			log.Fatal(err)
-		}
-		return
-	}
-
-	if err := serveNode(cfg); err != nil {
-		log.Fatal(err)
-	}
 }
 
 // nodeMux is every route one instance answers.
