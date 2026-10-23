@@ -1,0 +1,850 @@
+package api
+
+import (
+	"encoding/json"
+	"fmt"
+	"log"
+	"net/http"
+	"os"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/OpenFactorioServerManager/factorio-server-manager/nodes"
+)
+
+// Platform logistics: the manager's copy of what every server's platforms hold.
+//
+// The mod reads and emits; the manager stores, diffs and decides. Two paths feed the
+// store: the periodic pushes (see control/outbound.lua) and a resync, which asks a server
+// for a fresh dump over RCON through the node. Nothing here mutates a real platform: a
+// resync only sends differences to a planet's copy, and the mod applies them.
+
+type platformMeta struct {
+	Index       uint32  `json:"index"`
+	Name        string  `json:"name"`
+	State       string  `json:"state"`
+	Location    string  `json:"location,omitempty"`
+	Connection  string  `json:"connection,omitempty"`
+	Distance    float64 `json:"distance,omitempty"`
+	Paused      bool    `json:"paused,omitempty"`
+	Hub         uint32  `json:"hub,omitempty"`
+	Bays        *int    `json:"bays,omitempty"`
+	RequestHash uint32  `json:"request_hash,omitempty"`
+}
+
+type platformItem struct {
+	Item    string `json:"item"`
+	Quality string `json:"quality"`
+	Count   int64  `json:"count"`
+}
+
+type platformRequest struct {
+	Item     string `json:"item"`
+	Quality  string `json:"quality"`
+	Count    int64  `json:"count"`
+	MaxCount int64  `json:"max_count,omitempty"`
+}
+
+// Factorio's JSON encoder writes an empty table as {}, not []. Every list that can be
+// empty accepts both shapes, as the event and research handlers already do.
+type platformItemList []platformItem
+
+func (list *platformItemList) UnmarshalJSON(raw []byte) error {
+	if len(raw) == 0 || string(raw) == "{}" || string(raw) == "null" {
+		*list = nil
+		return nil
+	}
+	return json.Unmarshal(raw, (*[]platformItem)(list))
+}
+
+type platformRequestList []platformRequest
+
+func (list *platformRequestList) UnmarshalJSON(raw []byte) error {
+	if len(raw) == 0 || string(raw) == "{}" || string(raw) == "null" {
+		*list = nil
+		return nil
+	}
+	return json.Unmarshal(raw, (*[]platformRequest)(list))
+}
+
+type platformMetaList []platformMeta
+
+func (list *platformMetaList) UnmarshalJSON(raw []byte) error {
+	if len(raw) == 0 || string(raw) == "{}" || string(raw) == "null" {
+		*list = nil
+		return nil
+	}
+	return json.Unmarshal(raw, (*[]platformMeta)(list))
+}
+
+type platformDump struct {
+	Instance string `json:"instance"`
+	Platform struct {
+		Index uint32 `json:"index"`
+		Name  string `json:"name"`
+	} `json:"platform"`
+	Cursor      int                 `json:"cursor"`
+	Next        int                 `json:"next"`
+	Total       int                 `json:"total"`
+	Done        bool                `json:"done"`
+	Hash        uint32              `json:"hash"`
+	Cargo       platformItemList    `json:"cargo"`
+	Requests    platformRequestList `json:"requests"`
+	RequestHash uint32              `json:"request_hash"`
+	OK          bool                `json:"ok"`
+	Error       string              `json:"error"`
+}
+
+type platformCopy struct {
+	Meta     platformMeta
+	Cargo    []platformItem
+	Requests []platformRequest
+	Hash     uint32
+	Updated  time.Time
+}
+
+type hubAssembly struct {
+	index    uint32
+	hash     uint32
+	pages    map[int][]platformItem
+	requests []platformRequest
+	at       time.Time
+}
+
+type platformStore struct {
+	mu sync.RWMutex
+
+	// Keyed by platform name, not index: a copy is created with the real name but the game
+	// assigns it a new index, so an index match across servers would compare the wrong
+	// platforms.
+	instances  map[string]map[string]*platformCopy
+	audits     map[string]map[string]int64
+	auditDiff  map[string]map[string]int64
+	auditAt    map[string]time.Time
+	updated    map[string]time.Time
+	epoch      map[string]string
+	seq        map[string]uint64
+	assembling map[string]*hubAssembly
+	dirty      bool
+}
+
+var platformState = &platformStore{
+	instances:  map[string]map[string]*platformCopy{},
+	audits:     map[string]map[string]int64{},
+	auditDiff:  map[string]map[string]int64{},
+	auditAt:    map[string]time.Time{},
+	updated:    map[string]time.Time{},
+	epoch:      map[string]string{},
+	seq:        map[string]uint64{},
+	assembling: map[string]*hubAssembly{},
+}
+
+func (s *platformStore) copies(instance string) map[string]*platformCopy {
+	copies, known := s.instances[instance]
+	if !known {
+		copies = map[string]*platformCopy{}
+		s.instances[instance] = copies
+	}
+	return copies
+}
+
+func platformKey(name string, index uint32) string {
+	if name != "" {
+		return name
+	}
+	return fmt.Sprintf("#%d", index)
+}
+
+func (s *platformStore) ingestMeta(instance string, entries []platformMeta) {
+	if instance == "" {
+		return
+	}
+	for _, entry := range entries {
+		key := platformKey(entry.Name, entry.Index)
+		copy := s.copies(instance)[key]
+		if copy == nil {
+			copy = &platformCopy{}
+			s.copies(instance)[key] = copy
+		}
+		copy.Meta = entry
+		copy.Updated = time.Now().UTC()
+	}
+	s.updated[instance] = time.Now().UTC()
+	s.dirty = true
+}
+
+func (s *platformStore) ingestDump(dump platformDump) {
+	instance := dump.Instance
+	index := dump.Platform.Index
+	if instance == "" || index == 0 {
+		return
+	}
+
+	key := fmt.Sprintf("%s|%s|%d", instance, platformKey(dump.Platform.Name, index), dump.Hash)
+	assembly := s.assembling[key]
+	if dump.Cursor == 0 || assembly == nil {
+		assembly = &hubAssembly{index: index, hash: dump.Hash, pages: map[int][]platformItem{}}
+		s.assembling[key] = assembly
+	}
+	assembly.at = time.Now().UTC()
+	assembly.pages[dump.Cursor] = append([]platformItem(nil), dump.Cargo...)
+	if dump.Requests != nil {
+		assembly.requests = append([]platformRequest(nil), dump.Requests...)
+	}
+
+	// Drop a dump nobody finished. A missing page is a lost datagram; the next scheduled
+	// dump (or a resync) sends it again rather than leaving half a hub in the store.
+	for other, stale := range s.assembling {
+		if time.Since(stale.at) > 30*time.Second {
+			delete(s.assembling, other)
+		}
+	}
+
+	if !dump.Done {
+		s.dirty = true
+		return
+	}
+
+	cursors := make([]int, 0, len(assembly.pages))
+	for cursor := range assembly.pages {
+		cursors = append(cursors, cursor)
+	}
+	sort.Ints(cursors)
+
+	cargo := []platformItem{}
+	for _, cursor := range cursors {
+		cargo = append(cargo, assembly.pages[cursor]...)
+	}
+
+	copy := s.copies(instance)[platformKey(dump.Platform.Name, index)]
+	if copy == nil {
+		copy = &platformCopy{}
+		s.copies(instance)[platformKey(dump.Platform.Name, index)] = copy
+	}
+	if copy.Meta.Index == 0 {
+		copy.Meta.Index = index
+		copy.Meta.Name = dump.Platform.Name
+	}
+	if assembly.requests != nil {
+		copy.Requests = assembly.requests
+	}
+	copy.Cargo = cargo
+	copy.Hash = dump.Hash
+	copy.Updated = time.Now().UTC()
+	delete(s.assembling, key)
+
+	s.updated[instance] = time.Now().UTC()
+	s.dirty = true
+}
+
+func (s *platformStore) ingestAudit(instance string, totals map[string]int64) {
+	if instance == "" {
+		return
+	}
+	s.audits[instance] = totals
+	s.auditAt[instance] = time.Now().UTC()
+	if instance != "space" {
+		space := s.audits["space"]
+		diff := map[string]int64{}
+		for key, count := range totals {
+			if delta := count - space[key]; delta != 0 {
+				diff[key] = delta
+			}
+		}
+		for key, count := range space {
+			if _, seen := totals[key]; !seen && count != 0 {
+				diff[key] = -count
+			}
+		}
+		s.auditDiff[instance] = diff
+		if len(diff) > 0 {
+			log.Printf("platforms: %s differs from space in %d item stacks", instance, len(diff))
+		}
+	}
+	s.updated[instance] = time.Now().UTC()
+	s.dirty = true
+}
+
+// handlePlatformUDP is called for every datagram; it picks out the platform kinds and
+// leaves the rest to the existing handlers.
+func handlePlatformUDP(raw []byte) {
+	var head struct {
+		Kind     string `json:"kind"`
+		Instance string `json:"instance"`
+		Origin   string `json:"origin"`
+		Epoch    string `json:"origin_epoch"`
+		Seq      uint64 `json:"seq"`
+	}
+	if err := json.Unmarshal(raw, &head); err != nil || head.Kind == "" {
+		return
+	}
+	instance := head.Instance
+	if instance == "" {
+		instance = head.Origin
+	}
+
+	switch head.Kind {
+	case "platform_meta":
+		var payload struct {
+			Platforms platformMetaList `json:"platforms"`
+		}
+		if err := json.Unmarshal(raw, &payload); err != nil {
+			return
+		}
+		platformState.mu.Lock()
+		platformState.touchEpoch(instance, head.Epoch, head.Seq)
+		platformState.ingestMeta(instance, []platformMeta(payload.Platforms))
+		platformState.mu.Unlock()
+
+	case "platform_hub_dump":
+		var dump platformDump
+		if err := json.Unmarshal(raw, &dump); err != nil {
+			return
+		}
+		if dump.Instance == "" {
+			dump.Instance = instance
+		}
+		platformState.mu.Lock()
+		platformState.touchEpoch(instance, head.Epoch, head.Seq)
+		platformState.ingestDump(dump)
+		platformState.mu.Unlock()
+
+	case "platform_audit":
+		var payload struct {
+			Totals map[string]int64 `json:"totals"`
+		}
+		if err := json.Unmarshal(raw, &payload); err != nil {
+			return
+		}
+		platformState.mu.Lock()
+		platformState.touchEpoch(instance, head.Epoch, head.Seq)
+		platformState.ingestAudit(instance, payload.Totals)
+		platformState.mu.Unlock()
+	}
+}
+
+func (s *platformStore) touchEpoch(instance, epoch string, seq uint64) {
+	if instance == "" {
+		return
+	}
+	if epoch != "" && s.epoch[instance] != "" && s.epoch[instance] != epoch {
+		// A save restarted. Everything remembered about it is from another run, and the
+		// first push after a restart is a full picture anyway.
+		delete(s.instances, instance)
+		delete(s.audits, instance)
+		delete(s.auditDiff, instance)
+		delete(s.updated, instance)
+		s.dirty = true
+	}
+	if epoch != "" {
+		s.epoch[instance] = epoch
+	}
+	if seq != 0 {
+		s.seq[instance] = seq
+	}
+}
+
+// viewEntry is one platform as the interface reads it.
+type platformViewEntry struct {
+	platformMeta
+	Cargo    []platformItem    `json:"cargo"`
+	Requests []platformRequest `json:"requests"`
+	Hash     uint32            `json:"hash"`
+	Updated  time.Time         `json:"updated"`
+}
+
+type platformView struct {
+	Instance  string              `json:"instance"`
+	Platforms []platformViewEntry `json:"platforms"`
+	Audit     map[string]int64    `json:"audit,omitempty"`
+	AuditDiff map[string]int64    `json:"audit_diff,omitempty"`
+	Updated   time.Time           `json:"updated"`
+	Stale     bool                `json:"stale"`
+}
+
+func (s *platformStore) view() []platformView {
+	now := time.Now().UTC()
+	instances := make([]string, 0, len(s.instances))
+	for instance := range s.instances {
+		instances = append(instances, instance)
+	}
+	sort.Strings(instances)
+
+	out := []platformView{}
+	for _, instance := range instances {
+		copies := s.instances[instance]
+		names := make([]string, 0, len(copies))
+		for name := range copies {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+
+		entries := make([]platformViewEntry, 0, len(names))
+		for _, name := range names {
+			copy := copies[name]
+			entries = append(entries, platformViewEntry{
+				platformMeta: copy.Meta,
+				Cargo:        copy.Cargo,
+				Requests:     copy.Requests,
+				Hash:         copy.Hash,
+				Updated:      copy.Updated,
+			})
+		}
+
+		updated := s.updated[instance]
+		out = append(out, platformView{
+			Instance:  instance,
+			Platforms: entries,
+			Audit:     s.audits[instance],
+			AuditDiff: s.auditDiff[instance],
+			Updated:   updated,
+			Stale:     updated.IsZero() || now.Sub(updated) > 30*time.Second,
+		})
+	}
+	return out
+}
+
+// PlatformsDetailHandler returns what every server's platforms hold, as the manager knows it.
+func PlatformsDetailHandler(w http.ResponseWriter, r *http.Request) {
+	platformState.mu.RLock()
+	views := platformState.view()
+	platformState.mu.RUnlock()
+	WriteResponse(w, views)
+}
+
+func PlatformsAuditHandler(w http.ResponseWriter, r *http.Request) {
+	platformState.mu.RLock()
+	out := map[string]any{}
+	for instance, totals := range platformState.audits {
+		entry := map[string]any{
+			"totals":  totals,
+			"diff":    platformState.auditDiff[instance],
+			"updated": platformState.auditAt[instance],
+		}
+		out[instance] = entry
+	}
+	platformState.mu.RUnlock()
+	WriteResponse(w, out)
+}
+
+func PlatformsSyncStatusHandler(w http.ResponseWriter, r *http.Request) {
+	now := time.Now().UTC()
+	platformState.mu.RLock()
+	out := map[string]any{}
+	for _, node := range registry.List() {
+		updated := platformState.updated[node.ID]
+		age := 0.0
+		if !updated.IsZero() {
+			age = now.Sub(updated).Seconds()
+		}
+		out[node.ID] = map[string]any{
+			"updated":     updated,
+			"stale":       updated.IsZero() || age > 30,
+			"age_seconds": age,
+		}
+	}
+	platformState.mu.RUnlock()
+	WriteResponse(w, out)
+}
+
+// PlatformsPage is the platform board. The interface's React bundle predates this
+// feature, so the page is self-contained: it reads the same authenticated API and issues
+// the same resync call a future page would.
+func PlatformsPage(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/html;charset=UTF-8")
+	w.Header().Set("Cache-Control", "no-cache")
+	_, _ = w.Write([]byte(platformsPageHTML))
+}
+
+const platformsPageHTML = `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Platforms</title>
+<style>
+body{font:14px/1.4 system-ui,sans-serif;background:#16191d;color:#d8dee6;margin:0;padding:24px}
+h1{font-size:18px;font-weight:600;margin:0 0 16px}
+h2{font-size:15px;margin:24px 0 8px;color:#9fb3c8}
+table{border-collapse:collapse;width:100%;margin-bottom:8px}
+th,td{text-align:left;padding:6px 10px;border-bottom:1px solid #2a3038}
+th{color:#8fa3b8;font-weight:500;font-size:12px;text-transform:uppercase;letter-spacing:.04em}
+tr:hover td{background:#1c2127}
+.bad{color:#e06c75}.ok{color:#98c379}.muted{color:#6b7a8c}
+#resync{background:#2c6e49;color:#fff;border:0;border-radius:4px;padding:8px 14px;cursor:pointer}
+#resync:disabled{opacity:.5;cursor:default}
+pre{background:#1c2127;padding:10px;border-radius:4px;overflow:auto;font-size:12px}
+</style></head>
+<body>
+<h1>Platform logistics</h1>
+<p class="muted">Cargo, requests and drift, as the manager last received them from each server.</p>
+<button id="resync">Resync copies from space</button>
+<pre id="out"></pre>
+<div id="app">Loading…</div>
+<script>
+const fmt = n => (n||0).toLocaleString();
+async function load() {
+  const app = document.getElementById('app');
+  try {
+    const response = await fetch('/api/fleet/platforms/detail', {credentials:'same-origin'});
+    if (response.status === 401) { app.textContent = 'Log in to the manager first.'; return; }
+    const views = await response.json();
+    if (!views.length) { app.textContent = 'No platform data yet. The mod pushes every 10 s once a server is up.'; return; }
+    app.innerHTML = views.map(view => {
+      const rows = (view.platforms||[]).map(p => {
+        const cargo = (p.cargo||[]).map(c => c.item + (c.quality && c.quality !== 'normal' ? ' ['+c.quality+']' : '') + ' × ' + fmt(c.count)).join(', ') || '<span class="muted">empty</span>';
+        const reqs = (p.requests||[]).map(c => c.item + ' × ' + fmt(c.count)).join(', ') || '<span class="muted">none</span>';
+        return '<tr><td>'+(p.index||'')+'</td><td>'+escapeHTML(p.name||'')+'</td><td>'+escapeHTML(p.state||'')+'</td><td>'+escapeHTML(p.location||'')+'</td><td>'+fmt(p.distance)+'</td><td>'+cargo+'</td><td>'+reqs+'</td></tr>';
+      }).join('');
+      const diff = Object.entries(view.audit_diff||{}).map(([k,v]) => k+' '+ (v>0?'+':'')+v).join(', ');
+      return '<h2>'+escapeHTML(view.instance)+' <span class="'+(view.stale?'bad':'ok')+'">'+(view.stale?'stale':'live')+'</span></h2>'
+        + '<div class="muted">last update '+escapeHTML(view.updated||'')+'</div>'
+        + (diff ? '<p class="bad">audit drift: '+escapeHTML(diff)+'</p>' : '')
+        + '<table><thead><tr><th>#</th><th>Name</th><th>State</th><th>Location</th><th>Distance</th><th>Cargo</th><th>Requests</th></tr></thead><tbody>'+rows+'</tbody></table>';
+    }).join('');
+  } catch (e) { app.textContent = 'Could not read the platform store: ' + e; }
+}
+function escapeHTML(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+document.getElementById('resync').onclick = async () => {
+  const button = document.getElementById('resync'); const out = document.getElementById('out');
+  button.disabled = true; out.textContent = 'Pulling dumps and applying differences…';
+  try {
+    const response = await fetch('/api/fleet/platforms/resync', {method:'POST', credentials:'same-origin'});
+    out.textContent = JSON.stringify(await response.json(), null, 2);
+    await load();
+  } catch (e) { out.textContent = String(e); }
+  button.disabled = false;
+};
+load(); setInterval(load, 5000);
+</script>
+</body></html>`
+
+// callMod invokes one of the mod's calls through the node and returns the JSON the mod
+// printed. The node wraps it as {"output":"..."} because RCON is text.
+func callMod(node nodes.Node, fn string, args ...any) (json.RawMessage, error) {
+	var envelope struct {
+		Output string `json:"output"`
+	}
+	if err := registry.Post(node, "/call", map[string]any{"fn": fn, "args": args}, &envelope, nodes.WriteTimeout); err != nil {
+		return nil, err
+	}
+	raw := strings.TrimSpace(envelope.Output)
+	if raw == "" {
+		return nil, fmt.Errorf("%s returned nothing for %s", node.ID, fn)
+	}
+	return json.RawMessage(raw), nil
+}
+
+// pullInstance asks one server for its current picture: the cheap metadata first, then
+// every hub in pages. This is the resync's read; the scheduled pushes are the same data.
+func pullInstance(node nodes.Node) error {
+	raw, err := callMod(node, "platform_meta")
+	if err != nil {
+		return err
+	}
+	var meta struct {
+		Platforms platformMetaList `json:"platforms"`
+	}
+	if err := json.Unmarshal(raw, &meta); err != nil {
+		return err
+	}
+
+	platformState.mu.Lock()
+	platformState.ingestMeta(node.ID, []platformMeta(meta.Platforms))
+	platformState.mu.Unlock()
+
+	for _, entry := range meta.Platforms {
+		cursor := 0
+		for pages := 0; pages < 2000; pages++ {
+			pageRaw, err := callMod(node, "platform_hub_dump", map[string]any{
+				"index": entry.Index, "cursor": cursor, "limit": 60,
+			})
+			if err != nil {
+				return err
+			}
+
+			var dump platformDump
+			if err := json.Unmarshal(pageRaw, &dump); err != nil {
+				return err
+			}
+			if !dump.OK && dump.Error != "" {
+				return fmt.Errorf("%s: %s", node.ID, dump.Error)
+			}
+			if dump.Instance == "" {
+				dump.Instance = node.ID
+			}
+			if dump.Platform.Index == 0 {
+				dump.Platform.Index = entry.Index
+				dump.Platform.Name = entry.Name
+			}
+
+			platformState.mu.Lock()
+			platformState.ingestDump(dump)
+			platformState.mu.Unlock()
+
+			if dump.Done {
+				break
+			}
+			if dump.Next <= cursor {
+				break
+			}
+			cursor = dump.Next
+		}
+	}
+
+	return nil
+}
+
+// spaceInstance names the server the real platforms live on.
+func spaceInstance() (nodes.Node, bool) {
+	if node, known := registry.Get("space"); known {
+		return node, true
+	}
+	for _, node := range registry.List() {
+		if node.Kind == "space" {
+			return node, true
+		}
+	}
+	return nodes.Node{}, false
+}
+
+func itemKey(item platformItem) string {
+	return item.Item + "|" + item.Quality
+}
+
+// diffItems returns what the copy must gain or lose to match the space hub: positive
+// counts are inserted, negative counts removed.
+func diffItems(space, copy []platformItem) []platformItem {
+	sum := func(items []platformItem) map[string]int64 {
+		out := map[string]int64{}
+		for _, item := range items {
+			out[itemKey(item)] += item.Count
+		}
+		return out
+	}
+
+	wanted := sum(space)
+	have := sum(copy)
+
+	keys := map[string]bool{}
+	for key := range wanted {
+		keys[key] = true
+	}
+	for key := range have {
+		keys[key] = true
+	}
+
+	out := []platformItem{}
+	for key := range keys {
+		delta := wanted[key] - have[key]
+		if delta == 0 {
+			continue
+		}
+		parts := strings.SplitN(key, "|", 2)
+		item := platformItem{Item: parts[0], Quality: "normal", Count: delta}
+		if len(parts) == 2 && parts[1] != "" {
+			item.Quality = parts[1]
+		}
+		out = append(out, item)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Item != out[j].Item {
+			return out[i].Item < out[j].Item
+		}
+		return out[i].Quality < out[j].Quality
+	})
+	return out
+}
+
+func sameRequests(a, b []platformRequest) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for index := range a {
+		if a[index].Item != b[index].Item || a[index].Quality != b[index].Quality ||
+			a[index].Count != b[index].Count || a[index].MaxCount != b[index].MaxCount {
+			return false
+		}
+	}
+	return true
+}
+
+// PlatformsResyncHandler pulls a fresh picture from the space server and every planet,
+// computes the differences, and sends each planet only what it is missing or over. It
+// never writes to the space server: the real platforms are the source.
+func PlatformsResyncHandler(w http.ResponseWriter, r *http.Request) {
+	space, known := spaceInstance()
+	if !known {
+		fail(w, http.StatusBadGateway, "the fleet has no space server")
+		return
+	}
+
+	pulled := map[string]string{}
+	for _, node := range registry.Hosted() {
+		if err := pullInstance(node); err != nil {
+			pulled[node.ID] = err.Error()
+			log.Printf("platforms: resync could not read %s: %v", node.ID, err)
+			continue
+		}
+		pulled[node.ID] = "ok"
+	}
+
+	type platformDiff struct {
+		Platform string         `json:"platform"`
+		Cargo    []platformItem `json:"cargo,omitempty"`
+		Requests bool           `json:"requests,omitempty"`
+	}
+	type instanceResult struct {
+		Pulled  string         `json:"pulled"`
+		Diffs   []platformDiff `json:"diffs,omitempty"`
+		Applied []string       `json:"applied,omitempty"`
+		Error   string         `json:"error,omitempty"`
+	}
+
+	// Take a copy of the two sides under the lock, then do the RCON calls without it: a
+	// dump arriving while a resync is applying must not wait on the network.
+	type pair struct {
+		name  string
+		space platformCopy
+		copy  platformCopy
+	}
+	type instancePairs struct {
+		node    nodes.Node
+		pairs   []pair
+		missing bool
+	}
+	work := []instancePairs{}
+
+	platformState.mu.RLock()
+	spaceCopies := platformState.instances[space.ID]
+	for _, node := range registry.Hosted() {
+		if node.ID == space.ID {
+			continue
+		}
+		entry := instancePairs{node: node}
+		copies := platformState.instances[node.ID]
+		for name, real := range spaceCopies {
+			copy := copies[name]
+			if copy == nil {
+				entry.missing = true
+				continue
+			}
+			entry.pairs = append(entry.pairs, pair{name: name, space: *real, copy: *copy})
+		}
+		work = append(work, entry)
+	}
+	platformState.mu.RUnlock()
+
+	results := map[string]instanceResult{}
+	for _, entry := range work {
+		result := instanceResult{Pulled: pulled[entry.node.ID]}
+		if entry.missing {
+			result.Error = "a copy has no platform with one of the real indexes"
+		}
+
+		for _, pair := range entry.pairs {
+			ops := diffItems(pair.space.Cargo, pair.copy.Cargo)
+			requests := !sameRequests(pair.space.Requests, pair.copy.Requests)
+			if len(ops) == 0 && !requests {
+				continue
+			}
+
+			result.Diffs = append(result.Diffs, platformDiff{
+				Platform: pair.name, Cargo: ops, Requests: requests,
+			})
+
+			if len(ops) > 0 {
+				answer, err := callMod(entry.node, "apply_cargo_delta", map[string]any{
+					"platform": pair.name, "ops": ops,
+				})
+				if err != nil {
+					result.Error = err.Error()
+					continue
+				}
+				result.Applied = append(result.Applied, fmt.Sprintf("%s cargo: %s", pair.name, strings.TrimSpace(string(answer))))
+			}
+
+			if requests {
+				answer, err := callMod(entry.node, "apply_requests", map[string]any{
+					"platform": pair.name, "requests": pair.space.Requests,
+				})
+				if err != nil {
+					result.Error = err.Error()
+					continue
+				}
+				result.Applied = append(result.Applied, fmt.Sprintf("%s requests: %s", pair.name, strings.TrimSpace(string(answer))))
+			}
+		}
+		results[entry.node.ID] = result
+	}
+
+	WriteResponse(w, map[string]any{"space": space.ID, "pulled": pulled, "instances": results})
+}
+
+// ---- persistence -------------------------------------------------------------
+
+type storedPlatforms struct {
+	Instances map[string]map[string]*platformCopy `json:"instances"`
+	Audits    map[string]map[string]int64         `json:"audits"`
+	AuditDiff map[string]map[string]int64         `json:"audit_diff"`
+	Updated   map[string]time.Time                `json:"updated"`
+}
+
+func (s *platformStore) load() {
+	raw, err := os.ReadFile(statePath("platforms.json"))
+	if err != nil {
+		return
+	}
+	var stored storedPlatforms
+	if err := json.Unmarshal(raw, &stored); err != nil {
+		log.Printf("platforms: the store on disk is unreadable: %v", err)
+		return
+	}
+	if stored.Instances != nil {
+		s.instances = stored.Instances
+	}
+	if stored.Audits != nil {
+		s.audits = stored.Audits
+	}
+	if stored.AuditDiff != nil {
+		s.auditDiff = stored.AuditDiff
+	}
+	if stored.Updated != nil {
+		s.updated = stored.Updated
+	}
+}
+
+func (s *platformStore) save() {
+	// Marshal under the lock: the maps are mutated by the UDP reader, and handing them
+	// to encoding/json after unlocking is a concurrent map read/write waiting to panic.
+	s.mu.Lock()
+	if !s.dirty {
+		s.mu.Unlock()
+		return
+	}
+	raw, err := json.Marshal(storedPlatforms{
+		Instances: s.instances,
+		Audits:    s.audits,
+		AuditDiff: s.auditDiff,
+		Updated:   s.updated,
+	})
+	s.dirty = false
+	s.mu.Unlock()
+
+	if err != nil {
+		return
+	}
+	if err := os.WriteFile(statePath("platforms.json"), raw, 0o644); err != nil {
+		log.Printf("platforms: could not write the store: %v", err)
+	}
+}
+
+func startPlatformStore() {
+	platformState.load()
+	safeGo("the platform store saver", func() {
+		ticker := time.NewTicker(5 * time.Second)
+		defer ticker.Stop()
+		for range ticker.C {
+			safeDo("saving the platform store", platformState.save)
+		}
+	})
+}

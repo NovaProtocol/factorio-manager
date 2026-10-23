@@ -1,0 +1,72 @@
+# Platform logistics
+
+The fleet runs one save per server. The real space platforms live on the `space` server;
+every planet keeps a copy — a hub and its cargo bays — so its players can see the platforms,
+request from them and launch to them.
+
+Cargo moves in two directions, and they are not the same shape:
+
+| Direction | Where it happens | How it is carried |
+|---|---|---|
+| Planet ↔ platform | Between two saves: the pod is in the planet's save, the hub in space's | Pod events + RCON mirror, per item/quality/count |
+| Platform ↔ platform | Inside the space server, by the game's own platform logistics | No pod event crosses a save; the periodic audit catches it |
+
+## Lua does the bare minimum
+
+The mod exposes helpers; the manager owns every decision. They are registered with the RCON
+interface (`server-connector-call {"fn": ...}`) and called by the scheduler with the same
+functions.
+
+| Helper | Cost | What it does |
+|---|---|---|
+| `platform_meta()` | cheap | Index, name, state, location, connection, distance, paused, hub unit, bay count, request hash. No inventory. |
+| `platform_hub_dump{index, cursor, limit}` | heavy, paged | Hub cargo (`item`, `quality`, `count`) and requests. One page per call; `done` says when it ends. |
+| `platform_cargo{index}` / `platform_requests{index}` | heavy | The unpaged read, for a manual RCON call. |
+| `platform_audit()` | heavy | Raw item totals summed across every platform on this server. Platform identity is deliberately absent. |
+| `apply_cargo_delta{platform, ops}` | write | Inserts positive counts, removes negative ones. Inventory writes are replicated by the game, so this is the live-safe mutation. |
+| `apply_requests{platform, requests}` | write | Replaces a copy's logistics filters. Refused while anybody is connected: an RCON-driven world change is not replicated to a client. |
+
+The scheduler runs `platform_meta` every 6 ticks (10 Hz, all servers), and the hub dump only
+when its cargo hash changed (checked every 10 s). The aggregate audit runs every 60 s. A
+whole hub is never sent in one datagram: pages carry `platform`, `cursor`, `next`, `total`,
+`hash`, `done`.
+
+## The manager owns the math
+
+`manager/src/api/platforms.go` stores every push and persists it to
+`<state-dir>/platforms.json`, so the interface still shows the fleet after a manager restart.
+
+- **Meta** is merged per instance and platform index.
+- **Hub pages** are reassembled by `instance|platform|hash`; an unfinished dump is dropped
+  after 30 s and the next push (or a resync) sends it again.
+- **Audit**: each planet's raw totals are compared with space's. The difference is logged and
+  exposed at `/api/fleet/platforms/audit`; it names the stacks that are missing or over.
+  It is what catches a platform-to-platform transfer, a missed pod event and a duplicate
+  apply. Repair only happens at boot/empty.
+- **Resync** (`POST /api/fleet/platforms/resync`, admin) pulls a fresh meta and every hub page
+  from each server over RCON through the node, computes the per-platform difference against
+  space, and sends each planet only that difference (`apply_cargo_delta`) plus the current
+  requests (`apply_requests`). The real space platforms are never written to.
+- Every push carries `origin`, `origin_epoch`, `seq` and `kind`. An epoch change means the
+  save restarted, so the store is cleared and the next picture is trusted as new.
+
+## Interface
+
+- Manager: `/platforms` — per-server platform list, cargo, requests, audit drift, freshness,
+  and the resync button. JSON at `/api/fleet/platforms/detail`,
+  `/api/fleet/platforms/audit`, `/api/fleet/platforms/sync-status`.
+- The existing `/api/fleet/platforms` still proxies the space server's live list; it is what
+  the current React pages read.
+
+## Failure modes
+
+| What happened | What heals it |
+|---|---|
+| A UDP datagram dropped | The next 10 s hash-driven dump, or a resync; an unfinished assembly is discarded after 30 s |
+| A duplicate datagram | The store replaces by the same assembly key; the diff is idempotent |
+| A save restarted | `origin_epoch` changes; the store clears that instance |
+| A platform↔platform move on space | No pod event; the aggregate audit reports it, and a resync sends the per-platform difference to the copies |
+| A pod destroyed in flight | The source was already decremented by the game; nothing is credited. The snapshot expires and is logged |
+| A copy edited by a player | Space wins: the next resync/dump brings the copy back |
+| A hub deleted on space | Its copy is recreated by the mirror at boot/empty; the store keeps the old row until the next dump |
+| A node unreachable during resync | That server is reported in `pulled` and the rest still apply |
