@@ -91,7 +91,7 @@ func TestPlatformUDPReassemblesPages(t *testing.T) {
 	handlePlatformUDP(page(60, true, []map[string]any{{"item": "iron-plate", "quality": "normal", "count": 40}}))
 
 	platformState.mu.RLock()
-	copy := platformState.instances["space"]["Hauler"]
+	copy := platformState.instances["space"][platformKey("Hauler", 2)]
 	platformState.mu.RUnlock()
 	if copy == nil {
 		t.Fatal("the platform was not stored")
