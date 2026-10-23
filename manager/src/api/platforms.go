@@ -235,6 +235,8 @@ func (s *platformStore) ingestDump(dump platformDump) {
 	copy.Updated = time.Now().UTC()
 	delete(s.assembling, key)
 
+	log.Printf("[%s]: udp platform_hub_dump %s (%d stacks)",
+		instance, platformKey(dump.Platform.Name, index), len(cargo))
 	s.updated[instance] = time.Now().UTC()
 	s.dirty = true
 }
@@ -245,6 +247,7 @@ func (s *platformStore) ingestAudit(instance string, totals map[string]int64) {
 	}
 	s.audits[instance] = totals
 	s.auditAt[instance] = time.Now().UTC()
+	log.Printf("[%s]: udp platform_audit (%d stacks)", instance, len(totals))
 	if instance != "space" {
 		space := s.audits["space"]
 		diff := map[string]int64{}
@@ -260,7 +263,8 @@ func (s *platformStore) ingestAudit(instance string, totals map[string]int64) {
 		}
 		s.auditDiff[instance] = diff
 		if len(diff) > 0 {
-			log.Printf("platforms: %s differs from space in %d item stacks", instance, len(diff))
+			log.Printf("[%s]: udp platform_audit mismatch vs space (%d stacks)", instance, len(diff))
+			requestAutoResync(instance)
 		}
 	}
 	s.updated[instance] = time.Now().UTC()
@@ -536,7 +540,9 @@ func callMod(node nodes.Node, fn string, args ...any) (json.RawMessage, error) {
 
 // pullInstance asks one server for its current picture: the cheap metadata first, then
 // every hub in pages. This is the resync's read; the scheduled pushes are the same data.
-func pullInstance(node nodes.Node) error {
+func pullInstance(node nodes.Node, reason string) error {
+	log.Printf("[%s]: called fleet resync. Reason: %s", node.ID, reason)
+
 	// The metadata is paged over RCON: a fleet with long platform names does not fit in
 	// one frame. The hub pages use 20 stacks for the same reason; the UDP push can carry
 	// more because a datagram is 64 KB.
@@ -686,21 +692,44 @@ func sameRequests(a, b []platformRequest) bool {
 	return true
 }
 
-// PlatformsResyncHandler pulls a fresh picture from the space server and every planet,
-// computes the differences, and sends each planet only what it is missing or over. It
-// never writes to the space server: the real platforms are the source.
+// PlatformsResyncHandler triggers the one resync path. The reason is carried into the log,
+// because "a resync ran" is not enough when the repair was automatic.
 func PlatformsResyncHandler(w http.ResponseWriter, r *http.Request) {
+	reason := strings.TrimSpace(r.URL.Query().Get("reason"))
+	if reason == "" {
+		reason = "manual request"
+	}
+
+	result, err := resyncFleet(reason)
+	if err != nil {
+		fail(w, http.StatusBadGateway, "%s", err)
+		return
+	}
+	WriteResponse(w, result)
+}
+
+// resyncFleet pulls a fresh picture from the space server and every planet, computes the
+// differences, and sends each planet only what it is missing or over. It never writes to
+// the space server: the real platforms are the source. A manual endpoint and the
+// audit-driven repair share this, so a UDP mismatch is fixed by the same code.
+func resyncFleet(reason string) (map[string]any, error) {
+	if registry == nil {
+		return nil, fmt.Errorf("no fleet registry")
+	}
+
+	resyncRunMu.Lock()
+	defer resyncRunMu.Unlock()
+
 	space, known := spaceInstance()
 	if !known {
-		fail(w, http.StatusBadGateway, "the fleet has no space server")
-		return
+		return nil, fmt.Errorf("the fleet has no space server")
 	}
 
 	pulled := map[string]string{}
 	for _, node := range registry.Hosted() {
-		if err := pullInstance(node); err != nil {
+		if err := pullInstance(node, reason); err != nil {
 			pulled[node.ID] = err.Error()
-			log.Printf("platforms: resync could not read %s: %v", node.ID, err)
+			log.Printf("[%s]: fleet resync could not read it: %v", node.ID, err)
 			continue
 		}
 		pulled[node.ID] = "ok"
@@ -795,7 +824,36 @@ func PlatformsResyncHandler(w http.ResponseWriter, r *http.Request) {
 		results[entry.node.ID] = result
 	}
 
-	WriteResponse(w, map[string]any{"space": space.ID, "pulled": pulled, "instances": results})
+	return map[string]any{"space": space.ID, "pulled": pulled, "instances": results}, nil
+}
+
+var (
+	resyncRunMu  sync.Mutex
+	autoResyncMu sync.Mutex
+	autoResyncAt time.Time
+)
+
+// requestAutoResync repairs a copy after the aggregate audit found a mismatch. The audit
+// runs once a minute; the cooldown keeps a persistent mismatch (say, a busy server refusing
+// requests) from turning that into a resync storm.
+func requestAutoResync(instance string) {
+	if registry == nil {
+		return
+	}
+
+	autoResyncMu.Lock()
+	if time.Since(autoResyncAt) < 45*time.Second {
+		autoResyncMu.Unlock()
+		return
+	}
+	autoResyncAt = time.Now()
+	autoResyncMu.Unlock()
+
+	go func() {
+		if _, err := resyncFleet("manager data mismatch"); err != nil {
+			log.Printf("[%s]: fleet resync failed: %v", instance, err)
+		}
+	}()
 }
 
 // ---- persistence -------------------------------------------------------------
