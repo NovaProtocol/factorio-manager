@@ -372,6 +372,12 @@ func handlePlatformUDP(raw []byte) {
 		platformState.ingestDump(dump)
 		platformState.mu.Unlock()
 
+	case "platform_layout":
+		// A building was placed or removed on the real platform. Read the new list now
+		// rather than waiting for the poll; the push is idempotent and the planet applies
+		// it at its next empty window.
+		go pushPlatforms()
+
 	case "platform_audit":
 		var payload struct {
 			Totals map[string]int64 `json:"totals"`
@@ -880,9 +886,13 @@ func resyncFleet(reason string) (map[string]any, error) {
 			})
 
 			if len(ops) > 0 {
-				answer, err := callMod(entry.node, "apply_cargo_delta", map[string]any{
+				payload := map[string]any{
 					"platform": pair.name, "ordinal": pair.ordinal, "ops": ops,
-				})
+				}
+				if pair.space.Meta.Bays != nil {
+					payload["bays"] = *pair.space.Meta.Bays
+				}
+				answer, err := callMod(entry.node, "apply_cargo_delta", payload)
 				if err != nil {
 					result.Error = err.Error()
 					continue
@@ -891,9 +901,13 @@ func resyncFleet(reason string) (map[string]any, error) {
 			}
 
 			if requests {
-				answer, err := callMod(entry.node, "apply_requests", map[string]any{
+				payload := map[string]any{
 					"platform": pair.name, "ordinal": pair.ordinal, "requests": pair.space.Requests,
-				})
+				}
+				if pair.space.Meta.Bays != nil {
+					payload["bays"] = *pair.space.Meta.Bays
+				}
+				answer, err := callMod(entry.node, "apply_requests", payload)
 				if err != nil {
 					result.Error = err.Error()
 					continue
