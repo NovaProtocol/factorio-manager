@@ -188,16 +188,28 @@ func (n *Node) housekeep() {
 		state.Research = &research
 	}
 
-	// Telemetry, platforms and events are no longer pulled here: the mod writes them to
-	// stdout every second and the game's stdout reader feeds the cache. This pass keeps
-	// the identity push and the research page, the two that are still request/response.
+	// Telemetry, platforms and events come back over RCON. The mod's data paths are RCON
+	// (calls into the game) and localhost UDP (pushes from the game); nothing is scraped
+	// from stdout.
+	telemetry, err := n.readTelemetry()
+	if err != nil {
+		state.LastError = err.Error()
+		log.Printf("[%s] housekeeping could not read telemetry: %v", n.instance, err)
+	} else {
+		n.sampleTelemetry(&telemetry)
+		state.Telemetry = &telemetry
+	}
+
+	platforms, err := n.readPlatforms()
+	if err != nil {
+		log.Printf("[%s] housekeeping could not read platforms: %v", n.instance, err)
+	} else {
+		state.Platforms = platforms
+	}
+
+	n.drainIntoEvents()
 
 	n.state.mu.Lock()
-	// Telemetry and platforms are written in by the stdout reader between passes. This
-	// pass owns the process facts, not those, so carry them over instead of replacing the
-	// whole state and wiping the newest data every interval.
-	state.Telemetry = n.state.state.Telemetry
-	state.Platforms = n.state.state.Platforms
 	n.state.state = state
 	n.state.state.RefreshedAt = time.Now()
 	n.state.state.Events = n.eventCount()

@@ -87,7 +87,6 @@ func (n *Node) tee(source io.Reader) {
 		line := scanner.Text()
 		fmt.Fprintln(os.Stdout, line)
 		n.log.add(line)
-		n.applyOutbound(line)
 	}
 }
 
