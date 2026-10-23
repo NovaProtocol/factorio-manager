@@ -1,8 +1,16 @@
 # Platform logistics
 
 The fleet runs one save per server. The real space platforms live on the `space` server;
-every planet keeps a copy — a hub and its cargo bays — so its players can see the platforms,
-request from them and launch to them.
+every planet keeps a copy — a hub and the same number of cargo bays as the real platform, no
+asteroids and nothing that can damage it — so its players can see the platforms, request from
+them and launch to them.
+
+Copies are made, kept and pruned only by `mirror_platforms`, from the manager's RCON list and
+only while the server is empty. Boot, configuration-change and leave handlers do not touch
+platforms: those run on a client as well, a client that applied them removed its own copies,
+and the game desynced on the next rejoin. Names are not unique — the fleet has several
+`[item=calcite]` platforms — so both the copy builder and the manager pair platforms by name
+and then by index order, never by name alone.
 
 Cargo moves in two directions, and they are not the same shape:
 
@@ -23,8 +31,8 @@ functions.
 | `platform_hub_dump{index, cursor, limit}` | heavy, paged | Hub cargo (`item`, `quality`, `count`) and requests. One page per call; `done` says when it ends. |
 | `platform_cargo{index}` / `platform_requests{index}` | heavy | The unpaged read, for a manual RCON call. |
 | `platform_audit()` | heavy | Raw item totals summed across every platform on this server. Platform identity is deliberately absent. |
-| `apply_cargo_delta{platform, ops}` | write | Inserts positive counts, removes negative ones. Inventory writes are replicated by the game, so this is the live-safe mutation. |
-| `apply_requests{platform, requests}` | write | Replaces a copy's logistics filters. Refused while anybody is connected: an RCON-driven world change is not replicated to a client. |
+| `apply_cargo_delta{platform, ordinal, ops}` | write | Inserts positive counts, removes negative ones. `ordinal` picks one of several platforms with the same name, in index order. Inventory writes are replicated by the game, so this is the live-safe mutation. |
+| `apply_requests{platform, ordinal, requests}` | write | Replaces a copy's logistics filters, selected the same way. Refused while anybody is connected: an RCON-driven world change is not replicated to a client. |
 
 The scheduler runs `platform_meta` every 6 ticks (10 Hz, all servers), and the hub dump only
 when its cargo hash changed (checked every 10 s). The aggregate audit runs every 60 s. A
@@ -36,7 +44,8 @@ whole hub is never sent in one datagram: pages carry `platform`, `cursor`, `next
 `manager/src/api/platforms.go` stores every push and persists it to
 `<state-dir>/platforms.json`, so the interface still shows the fleet after a manager restart.
 
-- **Meta** is merged per instance and platform index.
+- **Meta** is a whole list from each server. Each push rebuilds that instance's map, so a
+  platform that is gone is pruned; duplicates are kept by name and index.
 - **Hub pages** are reassembled by `instance|platform|hash`; an unfinished dump is dropped
   after 30 s and the next push (or a resync) sends it again.
 - **Audit**: each planet's raw totals are compared with space's. The difference is logged and
@@ -44,9 +53,10 @@ whole hub is never sent in one datagram: pages carry `platform`, `cursor`, `next
   It is what catches a platform-to-platform transfer, a missed pod event and a duplicate
   apply. Repair only happens at boot/empty.
 - **Resync** (`POST /api/fleet/platforms/resync`, admin) pulls a fresh meta and every hub page
-  from each server over RCON through the node, computes the per-platform difference against
-  space, and sends each planet only that difference (`apply_cargo_delta`) plus the current
-  requests (`apply_requests`). The real space platforms are never written to.
+  from each server over RCON through the node, pairs space and copy entries by name and then
+  index order (names repeat), computes the per-platform difference against space, and sends
+  each planet only that difference (`apply_cargo_delta`) plus the current requests
+  (`apply_requests`) with the same ordinal. The real space platforms are never written to.
 - Every push carries `origin`, `origin_epoch`, `seq` and `kind`. An epoch change means the
   save restarted, so the store is cleared and the next picture is trusted as new.
 
@@ -68,5 +78,5 @@ whole hub is never sent in one datagram: pages carry `platform`, `cursor`, `next
 | A platform↔platform move on space | No pod event; the aggregate audit reports it, and a resync sends the per-platform difference to the copies |
 | A pod destroyed in flight | The source was already decremented by the game; nothing is credited. The snapshot expires and is logged |
 | A copy edited by a player | Space wins: the next resync/dump brings the copy back |
-| A hub deleted on space | Its copy is recreated by the mirror at boot/empty; the store keeps the old row until the next dump |
+| A hub deleted on space | Its copy is recreated by the mirror at boot/empty; the next meta push prunes the old row |
 | A node unreachable during resync | That server is reported in `pulled` and the rest still apply |
