@@ -5,12 +5,21 @@ every planet keeps a copy — a hub and the same number of cargo bays as the rea
 asteroids and nothing that can damage it — so its players can see the platforms, request from
 them and launch to them.
 
-Copies are made, kept and pruned only by `mirror_platforms`, from the manager's RCON list and
-only while the server is empty. Boot, configuration-change and leave handlers do not touch
-platforms: those run on a client as well, a client that applied them removed its own copies,
-and the game desynced on the next rejoin. Names are not unique — the fleet has several
+Copies are made, kept, repaired and pruned only by `mirror_platforms`, from the manager's
+RCON list and only while the server is empty. Boot, configuration-change and leave handlers do
+not touch platforms: those run on a client as well, a client that applied them removed its own
+copies, and the game desynced on the next rejoin. Names are not unique — the fleet has several
 `[item=calcite]` platforms — so both the copy builder and the manager pair platforms by name
 and then by index order, never by name alone.
+
+The manager sends each real ship's cargo-bay offsets from its hub. A copy's bays are placed at
+those offsets, so a copy is the same hub-and-bay shape rather than a ring. On every empty-server
+push the copy is compared with the ship: a missing hub is rebuilt; a wrong bay count or layout
+is repaired in place; any entity other than the hub or a bay is removed; asteroid chunks are
+destroyed. The mirror log reports `layout mismatch(es)`, `with other entities` and
+`with asteroids` for exactly this check. Copies are protected with `destructible=false`, and a
+copy that has to go is unprotected before `destroy(1)` — a protected platform survives
+`destroy(0)` even though the call succeeds.
 
 Cargo moves in two directions, and they are not the same shape:
 
@@ -77,6 +86,6 @@ whole hub is never sent in one datagram: pages carry `platform`, `cursor`, `next
 | A save restarted | `origin_epoch` changes; the store clears that instance |
 | A platform↔platform move on space | No pod event; the aggregate audit reports it, and a resync sends the per-platform difference to the copies |
 | A pod destroyed in flight | The source was already decremented by the game; nothing is credited. The snapshot expires and is logged |
-| A copy edited by a player | Space wins: the next resync/dump brings the copy back |
+| A copy edited by a player | The next empty-server mirror push repairs a moved/missing bay, removes a built entity, and rebuilds only when the hub is gone; space still wins the cargo and requests |
 | A hub deleted on space | Its copy is recreated by the mirror at boot/empty; the next meta push prunes the old row |
 | A node unreachable during resync | That server is reported in `pulled` and the rest still apply |
