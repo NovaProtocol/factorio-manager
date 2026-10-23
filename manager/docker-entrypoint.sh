@@ -96,4 +96,5 @@ init_config() {
 init_config
 check_nodes
 
-cd /opt/fsm && ./factorio-server-manager --conf /opt/fsm-data/conf.json --port 80
+cd /opt/fsm
+exec ./factorio-server-manager --conf /opt/fsm-data/conf.json --port 80
