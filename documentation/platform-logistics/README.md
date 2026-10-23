@@ -16,10 +16,20 @@ The manager sends each real ship's cargo-bay offsets from its hub. A copy's bays
 those offsets, so a copy is the same hub-and-bay shape rather than a ring. On every empty-server
 push the copy is compared with the ship: a missing hub is rebuilt; a wrong bay count or layout
 is repaired in place; any entity other than the hub or a bay is removed; asteroid chunks are
-destroyed. The mirror log reports `layout mismatch(es)`, `with other entities` and
-`with asteroids` for exactly this check. Copies are protected with `destructible=false`, and a
-copy that has to go is unprotected before `destroy(1)` — a protected platform survives
-`destroy(0)` even though the call succeeds.
+destroyed. The mirror log reports `layout mismatch(es)`, `with other entities`, `with asteroids`
+and `unprotected` for exactly this check. A build or mine on the real platform emits a
+`platform_layout` event, which makes the manager push the new list at once instead of waiting
+for the next poll.
+
+The copies are read-only for players: `destructible=false`, `minable_flag=false` and
+`operable=false` on the hub and every bay; a deconstruction order on a copy is cancelled. A
+cargo or request write is refused if the copy's bay count no longer matches the real ship, and
+an insert/remove counts only what actually moved, so a reduced copy cannot silently stop at a
+smaller cap. A copy that has to go is unprotected before `destroy(1)` — a protected platform
+survives `destroy(0)` even though the call succeeds.
+
+The bay layout is carried by the 10 Hz UDP meta, not the RCON platform list: a full layout in
+the list made the space server's reply too large to decode.
 
 Cargo moves in two directions, and they are not the same shape:
 
@@ -86,6 +96,6 @@ whole hub is never sent in one datagram: pages carry `platform`, `cursor`, `next
 | A save restarted | `origin_epoch` changes; the store clears that instance |
 | A platform↔platform move on space | No pod event; the aggregate audit reports it, and a resync sends the per-platform difference to the copies |
 | A pod destroyed in flight | The source was already decremented by the game; nothing is credited. The snapshot expires and is logged |
-| A copy edited by a player | The next empty-server mirror push repairs a moved/missing bay, removes a built entity, and rebuilds only when the hub is gone; space still wins the cargo and requests |
+| A copy edited by a player | The hub and bays are minable=false/operable=false and deconstruction is cancelled; a cargo write to a copy whose bay count differs is refused. The next empty-server push repairs any remaining difference; space still wins the cargo and requests |
 | A hub deleted on space | Its copy is recreated by the mirror at boot/empty; the next meta push prunes the old row |
 | A node unreachable during resync | That server is reported in `pulled` and the rest still apply |
