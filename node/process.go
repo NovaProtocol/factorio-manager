@@ -281,8 +281,9 @@ func (n *Node) start(version, save string) error {
 		"--rcon-port", fmt.Sprint(n.rconPort),
 		"--rcon-password", n.rconPass,
 		// Server-side events (a platform docking, for one) are pushed to this container's
-		// local UDP listener; the mod cannot open a socket without this flag.
-		"--enable-lua-udp",
+		// local UDP listener; the mod cannot open a socket without this flag. It takes the
+		// game's local UDP port, which must be distinct per instance.
+		"--enable-lua-udp", fmt.Sprint(n.rconPort + 100),
 	}
 
 	if save == "" {
