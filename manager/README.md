@@ -6,28 +6,29 @@ This is a fork of [OpenFactorioServerManager/factorio-server-manager](https://gi
 that turns it into the manager of a **fleet**. The live dashboards, the companion mod
 they ran on and the single local game server have been removed — see the CHANGELOG.
 
-It is one of three parts:
+It is one of two parts:
 
 | Part | Is |
 |---|---|
-| **manager** (this) | The interface and the brain. The topology, the shared tech tree, where each player's body is, and the saves as one artefact. |
-| **node** | The API for one Factorio server, in its own container. Six of them: five planets and one for the whole of space. |
+| **manager** (this) | The interface, the brain, and the node master — one binary and one process. The topology, the shared tech tree, where each player's body is, the saves as one artefact, and the node master that owns every Factorio instance. |
 | **server-connector-mod** | Runs inside each server, routes players between them, and reports what only Lua can see. |
 
-**The manager runs no server.** It has no saves directory, no RCON connection and no world of its
-own, and it never talks to a running game — every question about a server is answered by that
-server's node over HTTP. That is what keeps RCON in one place per server, and it is why the servers
-can run on different machines from the interface.
+**The manager and the node master are one process.** The manager binary starts the node
+master before it opens its own API; the node master starts each instance's API and owns the
+Factorio subprocesses. The manager's own handlers still have no RCON connection and never
+talk to a running game — every question about a server is answered by that server's node
+master over loopback HTTP. That is what keeps RCON in one place per server, and it is why the
+servers can run independently inside the one process.
 
 It does hold its own Factorio, and its own copy of the fleet's mods, for the jobs that belong
 to the manager rather than to a server: converting a save into the fleet's format, auditing or
 cleaning an archive, and running `--dump-data` to learn what the enabled mods declare. Each job
 spawns its own game in a workspace of its own — its own mod copy and config — so none writes into
-the manager's install or the live mod set. **None of them needs a node**: the saves are the
-manager's archives, the mod set is the manager's own file, and the work happens inside its own
-container. A node that is down or deleted makes those operations slower at worst, never
-impossible. Only saving a live world, loading one back onto the fleet, and the per-server pages
-need the nodes.
+the manager's install or the live mod set. **None of them needs a running node**: the saves are
+the manager's archives, the mod set is the manager's own file, and the work happens inside its
+own container. A stopped node master makes those operations slower at worst, never impossible.
+Only saving a live world, loading one back onto the fleet, and the per-server pages need the
+node master's instances.
 
 The interface is unchanged in shape: pick a server in the sidebar and Controls,
 Saves, Mods, Console, Logs and the settings pages all become about that server.
@@ -105,7 +106,7 @@ re-applies the configured credentials.
 | `ADMIN_PASS` | yes | — | Password of that account |
 | `COOKIE_ENCRYPTION_KEY` | yes | — | Base64 key signing the session cookie; must decode to 16, 24 or 32 bytes (`openssl rand -base64 32`). **Unique per deployment**: two managers sharing it accept each other's sessions, and two managers on one host with different keys are kept apart by a key-derived cookie name |
 | `SERVERS_JSON` | yes | — | The core topology: a JSON array of `{id, name, address, kind}`. `api` is optional when `NODE_MASTER` is set |
-| `NODE_MASTER` | no | — | The node master's URL (`http://fmp_node:8080`). Hosted instances' API ports are taken from it, and an instance it knows is adopted on a restart |
+| `NODE_MASTER` | no | — | The node master's URL (`http://127.0.0.1:8080`). The manager starts it in this process; hosted instances' API ports are taken from it, and an instance it knows is adopted on a restart |
 | `COOKIE_SECURE` | no | `true` | Behind plain HTTP set `false`, or the browser discards the `Secure` cookie and login never sticks |
 | `POLL_SECONDS` | no | `5` | How often every node is polled |
 | `FSM_STATE_DIR` | no | `/opt/fsm-data` | Where the manager keeps its own state: its accounts, the mod set, the packs, the dial addresses, what each server opens on a load, the settings reference, and the selected Factorio builds |
@@ -133,7 +134,7 @@ or, against an existing installation:
 
 ```sh
 ADMIN_USER=you ADMIN_PASS=... COOKIE_ENCRYPTION_KEY=... \
-NODE_MASTER=http://fmp_node:8080 \
+NODE_MASTER=http://127.0.0.1:8080 \
 SERVERS_JSON='[{"id":"nauvis","name":"Nauvis Server","address":"192.168.18.63:34200","kind":"planet"}]' \
 FSM_DATA_DIR=/where/the/state/lives docker compose up -d
 ```
@@ -144,7 +145,8 @@ The interface answers on port 80 inside the container, which the compose publish
 ## Container
 
 The image is built from two stages: the SPA is compiled with webpack and served from
-`./app/`, and the Go binary is built beside it. One Factorio build is bundled into the image
+`./app/`, and the Go binary is built beside it. That binary contains both halves — the manager
+and the node master package in `src/node`. One Factorio build is bundled into the image
 as the fallback, because the manager's own jobs need a game — a conversion, an audit, a clean,
 and the `--dump-data` run behind the settings reference — and each runs it in a workspace of
 its own. The fleet's chosen version is downloaded into the manager's state on demand; the
@@ -152,10 +154,10 @@ bundled build is only what is used until one is chosen. It is never started as a
 
 ## Deploying it
 
-This directory is one part of a single stack. The stack, and the instances its node master
-hosts, are described by `compose.yaml` at the repository root, and `README.md` there is
-where the variables and the layout are written down. What follows is only what this part
-needs:
+This directory is one part of a single stack. The stack, and the instances the node master
+inside this binary hosts, are described by `compose.yaml` at the repository root, and
+`README.md` there is where the variables and the layout are written down. What follows is only
+what this part needs:
 
 ```
 ADMIN_USER=admin
@@ -164,7 +166,7 @@ COOKIE_ENCRYPTION_KEY=...
 FMP_ROOT=/path/to/the/fleet/state
 FMP_MANAGER_BIND=192.168.18.63
 FMP_MANAGER_PORT=8090
-NODE_MASTER=http://fmp_node:8080
+NODE_MASTER=http://127.0.0.1:8080
 SERVERS_JSON=[{"id":"nauvis","name":"Nauvis Server","address":"192.168.18.63:34200","kind":"planet"}, ...]
 ```
 

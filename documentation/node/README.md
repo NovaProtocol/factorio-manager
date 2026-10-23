@@ -1,23 +1,24 @@
-# server-connector-node
+# Node master (inside the manager process)
 
-The API for **one** Factorio server. The node master runs one of these per instance in a
-single container: the five planets, the space server, and any custom server the manager
-adds. The earlier six-container layout ran one per container.
+The API for **one** Factorio server. The node master runs one of these per instance inside
+the manager process: the five planets, the space server, and any custom server the manager
+adds. The earlier multi-container layouts ran a node binary per container; there is now one
+binary and one process.
 
-It is one of three parts:
+The manager and the node master are one program:
 
 | Part | Is |
 |---|---|
-| **node** (this) | One server's process, version, files, RCON connection and health, plus the interface to the mod inside it. |
-| **manager** | The interface and the brain: the topology, the shared tech tree, where each player's body is, and the saves as one artefact. |
+| **manager** | The interface and the brain: the topology, the shared tech tree, where each player's body is, and the saves as one artefact. Its `main` starts the node master. |
+| **node master** (this package) | Each server's process, version, files, RCON connection and health, plus the interface to the mod inside it. `manager/src/node`, compiled into the same binary. |
 | **server-connector-mod** | Runs inside the server, routes players between them, and reports what only Lua can see. |
 
-The manager is the only client. No node knows that the others exist, which is the
+The manager is the only client. No instance knows that the others exist, which is the
 point: everything here is one server's own business.
 
 ## What it is not
 
-It is not a Factorio image that runs Factorio; it is a Go API that runs Factorio as a
+It is not a Factorio image that runs Factorio; it is a Go package that runs Factorio as a
 subprocess. The version is a runtime decision: the manager sends the fleet's build when it
 starts a server or moves one, and the node fetches it. There is no version in the stack's
 environment, so moving a server to a new build is an API call rather than a redeploy.
@@ -30,8 +31,8 @@ set is missing: opening the world without it is a world with missing content, or
 
 ## Master mode
 
-With `FLEET_ROOT` (or `INSTANCES_JSON`) set, the binary is a master and runs many instances
-in one process:
+With `FLEET_ROOT` (or `INSTANCES_JSON`) set, the package is a master and runs many instances
+inside the manager process:
 
 - each instance lives at `<FLEET_ROOT>/<id>/`, with its own `saves`, `config`, `mods` and
   `state`, and its own game, RCON and API ports. The directories are the same ones the
@@ -44,7 +45,7 @@ in one process:
   manager starts what it was asked to start.
 
 The master's record file is `NODE_STATE_DIR/instances.json`; `INSTANCES_JSON` seeds it on
-first start and is ignored afterwards. Without those variables the binary runs exactly one
+first start and is ignored afterwards. Without those variables the package runs exactly one
 instance, as it always did.
 
 ## One loop, one queue
@@ -110,20 +111,21 @@ Nothing this node does on its own marks a save as cheated.
 
 ## Running it
 
-This directory is one part of a single stack. The stack, and the manager that tells these
-nodes what the others are, are described by `compose.yaml` at the repository root: six
-services from this directory's image, one per planet plus one for space, and the manager
-beside them.
+There is no separate image, container or binary. `manager/src/node` is a package in the
+manager module, and the manager's `main` calls `node.Start()` before it opens its own API.
+`compose.yaml` at the repository root has one `fleet` service; the node master and the
+manager run in that one process.
 
 What a host has to state for itself — where the state lives, which address the game ports
 bind, the RCON password — lives in the stack's environment. `README.md` at the root lists
 them.
 
-The same six ids appear in the manager's `SERVERS_JSON`, because a node has to know
-which planet it is and the manager is the one that knows they exist.
+The same instance ids appear in the manager's `SERVERS_JSON`, because the node master has to
+know which planet it holds and the manager is the one that knows they exist.
 
-Builds and tests run directly: `go build ./...`, `go vet ./...`, `go test ./...`.
+Builds and tests run from the manager module: `cd manager/src && go build ./... && go vet
+./... && go test ./...`.
 
 ## License
 
-MIT, see [LICENSE](LICENSE).
+The manager repository's license applies; this package is compiled into the manager binary.

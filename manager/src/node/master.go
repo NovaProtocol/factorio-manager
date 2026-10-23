@@ -1,9 +1,10 @@
-package main
+package node
 
 import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -187,12 +188,20 @@ func (m *Master) startInstance(record *instanceRecord) {
 		}
 	}
 
+	// Bind before returning: the manager's first poll should find the instance, not race
+	// the listener.
+	listener, err := net.Listen("tcp", cfg.APIAddr)
+	if err != nil {
+		log.Printf("master: %s cannot bind %s: %v", record.ID, cfg.APIAddr, err)
+		return
+	}
+
 	node, server := newNodeServer(cfg)
 	m.nodes[record.ID] = node
 	m.servers[record.ID] = server
 
 	safeGo("instance "+record.ID, func() {
-		if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		if err := server.Serve(listener); err != nil && err != http.ErrServerClosed {
 			log.Printf("[%s] API stopped: %v", record.ID, err)
 		}
 	})
@@ -201,22 +210,32 @@ func (m *Master) startInstance(record *instanceRecord) {
 		record.ID, cfg.APIAddr, record.GamePort, record.RCONPort)
 }
 
-// Run starts the persisted instances and the master's own API.
-func (m *Master) Run() error {
+// Start brings up the persisted instances and the master API, then returns. The manager
+// owns the process from here, so this cannot block the way a standalone binary would.
+func (m *Master) Start() error {
 	m.mu.Lock()
 	for _, record := range m.records {
 		m.startInstance(record)
 	}
 	m.mu.Unlock()
 
+	listener, err := net.Listen("tcp", m.base.MasterAddr)
+	if err != nil {
+		return err
+	}
+
 	server := &http.Server{
-		Addr:              m.base.MasterAddr,
 		Handler:           recoverMiddleware(m.masterMux()),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
 	log.Printf("master: %d instance(s), API on %s", len(m.records), m.base.MasterAddr)
-	return server.ListenAndServe()
+	safeGo("master API", func() {
+		if err := server.Serve(listener); err != nil && err != http.ErrServerClosed {
+			log.Printf("master: API stopped: %v", err)
+		}
+	})
+	return nil
 }
 
 func (m *Master) masterMux() *http.ServeMux {
