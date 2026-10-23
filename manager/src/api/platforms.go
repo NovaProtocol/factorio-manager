@@ -33,6 +33,7 @@ type platformMeta struct {
 	Bays        *int    `json:"bays,omitempty"`
 	Asteroids   *int    `json:"asteroids,omitempty"`
 	Other       *int    `json:"other,omitempty"`
+	Layout      string  `json:"layout,omitempty"`
 	RequestHash uint32  `json:"request_hash,omitempty"`
 }
 
@@ -180,6 +181,9 @@ func (s *platformStore) ingestMeta(instance string, entries []platformMeta) {
 		copy := s.copies(instance)[key]
 		if copy == nil {
 			copy = &platformCopy{}
+		} else if entry.Layout == "" && copy.Meta.Layout != "" {
+			// A resync meta page leaves the layout out; keep the one the UDP meta gave us.
+			entry.Layout = copy.Meta.Layout
 		}
 		copy.Meta = entry
 		copy.Updated = time.Now().UTC()
