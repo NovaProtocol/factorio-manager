@@ -167,16 +167,23 @@ func (s *platformStore) ingestMeta(instance string, entries []platformMeta) {
 	if instance == "" {
 		return
 	}
+
+	// A meta push is the whole list for that server, so it also says what is gone: a
+	// platform destroyed since the last push, or a copy from an earlier boot. Rebuild the
+	// map and carry over the cargo of the entries that are still there, rather than adding
+	// to a map nothing ever prunes.
+	next := make(map[string]*platformCopy, len(entries))
 	for _, entry := range entries {
 		key := platformKey(entry.Name, entry.Index)
 		copy := s.copies(instance)[key]
 		if copy == nil {
 			copy = &platformCopy{}
-			s.copies(instance)[key] = copy
 		}
 		copy.Meta = entry
 		copy.Updated = time.Now().UTC()
+		next[key] = copy
 	}
+	s.instances[instance] = next
 	s.updated[instance] = time.Now().UTC()
 	s.dirty = true
 }

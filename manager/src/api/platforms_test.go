@@ -107,6 +107,36 @@ func TestPlatformUDPReassemblesPages(t *testing.T) {
 	}
 }
 
+func TestMetaKeepsDuplicateNamesAndPrunes(t *testing.T) {
+	freshPlatformStore()
+
+	push := func(entries ...map[string]any) {
+		raw, _ := json.Marshal(map[string]any{
+			"kind": "platform_meta", "instance": "space", "origin_epoch": "boot-1", "seq": 1,
+			"platforms": entries,
+		})
+		handlePlatformUDP(raw)
+	}
+
+	push(
+		map[string]any{"index": 1, "name": "Calcite"},
+		map[string]any{"index": 2, "name": "Calcite"},
+	)
+	if got := len(platformState.instances["space"]); got != 2 {
+		t.Fatalf("both platforms with the same name should be kept, got %d", got)
+	}
+
+	push(map[string]any{"index": 1, "name": "Calcite"})
+	platformState.mu.RLock()
+	defer platformState.mu.RUnlock()
+	if got := len(platformState.instances["space"]); got != 1 {
+		t.Fatalf("a meta push should prune what it no longer lists, got %d", got)
+	}
+	if platformState.instances["space"][platformKey("Calcite", 2)] != nil {
+		t.Fatal("the removed platform is still in the store")
+	}
+}
+
 func TestAuditDiff(t *testing.T) {
 	freshPlatformStore()
 
