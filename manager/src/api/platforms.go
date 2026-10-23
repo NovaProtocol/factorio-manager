@@ -123,6 +123,7 @@ type platformStore struct {
 	audits     map[string]map[string]int64
 	auditDiff  map[string]map[string]int64
 	auditAt    map[string]time.Time
+	auditParts map[string]map[int]map[string]int64
 	updated    map[string]time.Time
 	epoch      map[string]string
 	seq        map[string]uint64
@@ -135,6 +136,7 @@ var platformState = &platformStore{
 	audits:     map[string]map[string]int64{},
 	auditDiff:  map[string]map[string]int64{},
 	auditAt:    map[string]time.Time{},
+	auditParts: map[string]map[int]map[string]int64{},
 	updated:    map[string]time.Time{},
 	epoch:      map[string]string{},
 	seq:        map[string]uint64{},
@@ -237,8 +239,50 @@ func (s *platformStore) ingestDump(dump platformDump) {
 
 	log.Printf("[%s]: udp platform_hub_dump %s (%d stacks)",
 		instance, platformKey(dump.Platform.Name, index), len(cargo))
+	// A copy that differs from space here is only logged; the aggregate audit is the one
+	// that repairs, so a pod in flight cannot make the hub stream fight itself.
+	if instance != "space" {
+		if real := s.instances["space"][platformKey(dump.Platform.Name, index)]; real != nil {
+			if diff := diffItems(real.Cargo, cargo); len(diff) > 0 {
+				log.Printf("[%s]: platform cargo differs from space (%d stacks)", instance, len(diff))
+			}
+		}
+	}
+
 	s.updated[instance] = time.Now().UTC()
 	s.dirty = true
+}
+
+func (s *platformStore) ingestAuditPage(instance string, chunk, chunks int, totals map[string]int64) {
+	if chunks <= 1 {
+		s.ingestAudit(instance, totals)
+		return
+	}
+
+	if s.auditParts == nil {
+		s.auditParts = map[string]map[int]map[string]int64{}
+	}
+	key := fmt.Sprintf("%s|%d", instance, chunks)
+	pages := s.auditParts[key]
+	if pages == nil {
+		pages = map[int]map[string]int64{}
+		s.auditParts[key] = pages
+	}
+	pages[chunk] = totals
+	log.Printf("[%s]: udp platform_audit page %d/%d (%d stacks)", instance, chunk, chunks, len(totals))
+
+	if len(pages) < chunks {
+		return
+	}
+
+	all := map[string]int64{}
+	for index := 1; index <= chunks; index++ {
+		for key, value := range pages[index] {
+			all[key] = value
+		}
+	}
+	delete(s.auditParts, key)
+	s.ingestAudit(instance, all)
 }
 
 func (s *platformStore) ingestAudit(instance string, totals map[string]int64) {
@@ -318,13 +362,15 @@ func handlePlatformUDP(raw []byte) {
 	case "platform_audit":
 		var payload struct {
 			Totals map[string]int64 `json:"totals"`
+			Chunk  int              `json:"chunk"`
+			Chunks int              `json:"chunks"`
 		}
 		if err := json.Unmarshal(raw, &payload); err != nil {
 			return
 		}
 		platformState.mu.Lock()
 		platformState.touchEpoch(instance, head.Epoch, head.Seq)
-		platformState.ingestAudit(instance, payload.Totals)
+		platformState.ingestAuditPage(instance, payload.Chunk, payload.Chunks, payload.Totals)
 		platformState.mu.Unlock()
 	}
 }
