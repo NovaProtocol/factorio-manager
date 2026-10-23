@@ -537,26 +537,44 @@ func callMod(node nodes.Node, fn string, args ...any) (json.RawMessage, error) {
 // pullInstance asks one server for its current picture: the cheap metadata first, then
 // every hub in pages. This is the resync's read; the scheduled pushes are the same data.
 func pullInstance(node nodes.Node) error {
-	raw, err := callMod(node, "platform_meta")
-	if err != nil {
-		return err
-	}
-	var meta struct {
-		Platforms platformMetaList `json:"platforms"`
-	}
-	if err := json.Unmarshal(raw, &meta); err != nil {
-		return err
+	// The metadata is paged over RCON: a fleet with long platform names does not fit in
+	// one frame. The hub pages use 20 stacks for the same reason; the UDP push can carry
+	// more because a datagram is 64 KB.
+	platforms := []platformMeta{}
+	offset := 0
+	for pages := 0; pages < 100; pages++ {
+		raw, err := callMod(node, "platform_meta_page", map[string]any{
+			"offset": offset, "limit": 4,
+		})
+		if err != nil {
+			return err
+		}
+		var page struct {
+			Platforms platformMetaList `json:"platforms"`
+			Total     int              `json:"total"`
+			Next      int              `json:"next"`
+			Done      bool             `json:"done"`
+		}
+		if err := json.Unmarshal(raw, &page); err != nil {
+			return err
+		}
+		platforms = append(platforms, page.Platforms...)
+
+		platformState.mu.Lock()
+		platformState.ingestMeta(node.ID, []platformMeta(page.Platforms))
+		platformState.mu.Unlock()
+
+		if page.Done || page.Next <= offset {
+			break
+		}
+		offset = page.Next
 	}
 
-	platformState.mu.Lock()
-	platformState.ingestMeta(node.ID, []platformMeta(meta.Platforms))
-	platformState.mu.Unlock()
-
-	for _, entry := range meta.Platforms {
+	for _, entry := range platforms {
 		cursor := 0
 		for pages := 0; pages < 2000; pages++ {
 			pageRaw, err := callMod(node, "platform_hub_dump", map[string]any{
-				"index": entry.Index, "cursor": cursor, "limit": 60,
+				"index": entry.Index, "cursor": cursor, "limit": 20,
 			})
 			if err != nil {
 				return err
