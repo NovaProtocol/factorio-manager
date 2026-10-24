@@ -181,9 +181,26 @@ func (s *platformStore) ingestMeta(instance string, entries []platformMeta) {
 		copy := s.copies(instance)[key]
 		if copy == nil {
 			copy = &platformCopy{}
-		} else if entry.Layout == "" && copy.Meta.Layout != "" {
-			// A resync meta page leaves the layout out; keep the one the UDP meta gave us.
-			entry.Layout = copy.Meta.Layout
+		} else {
+			// The cheap meta is sent ten times a second and carries only identity and
+			// position. The full one is sent once a second and carries the bay count,
+			// layout and copy checks. A cheap push must not erase what the full one said.
+			old := copy.Meta
+			if entry.Bays == nil {
+				entry.Bays = old.Bays
+			}
+			if entry.Layout == "" {
+				entry.Layout = old.Layout
+			}
+			if entry.Asteroids == nil {
+				entry.Asteroids = old.Asteroids
+			}
+			if entry.Other == nil {
+				entry.Other = old.Other
+			}
+			if entry.RequestHash == 0 {
+				entry.RequestHash = old.RequestHash
+			}
 		}
 		copy.Meta = entry
 		copy.Updated = time.Now().UTC()
@@ -377,9 +394,35 @@ func handlePlatformUDP(raw []byte) {
 		platformState.mu.Unlock()
 
 	case "platform_layout":
-		// A building was placed or removed on the real platform. Read the new list now
-		// rather than waiting for the poll; the push is idempotent and the planet applies
-		// it at its next empty window.
+		// A building was placed or removed on the real platform. Take the layout from the
+		// event so the push does not wait for the next full meta, then read the new list
+		// now. The planet applies it at its next empty window.
+		var payload struct {
+			Instance string `json:"instance"`
+			Name     string `json:"name"`
+			Index    uint32 `json:"index"`
+			Bays     *int   `json:"bays"`
+			Layout   string `json:"layout"`
+		}
+		if err := json.Unmarshal(raw, &payload); err == nil {
+			where := payload.Instance
+			if where == "" {
+				where = instance
+			}
+			platformState.mu.Lock()
+			if copies := platformState.instances[where]; copies != nil {
+				if copy := copies[platformKey(payload.Name, payload.Index)]; copy != nil {
+					if payload.Layout != "" {
+						copy.Meta.Layout = payload.Layout
+					}
+					if payload.Bays != nil {
+						copy.Meta.Bays = payload.Bays
+					}
+					copy.Updated = time.Now().UTC()
+				}
+			}
+			platformState.mu.Unlock()
+		}
 		go pushPlatforms()
 
 	case "platform_audit":
