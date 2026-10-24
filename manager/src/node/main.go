@@ -609,7 +609,10 @@ func registerModInterface(mux *http.ServeMux, node *Node) {
 		}
 
 		value, err := node.submit("lua", time.Minute, func() (any, error) {
-			out, err := node.rconCommand("/c " + body.Code)
+			// /silent-command is the same script execution as /c but does not echo the
+			// code into chat. It still marks the save as cheated, which is the price of a
+			// raw executor.
+			out, err := node.rconCommand("/silent-command " + body.Code)
 			return map[string]string{"output": out}, err
 		})
 		if err != nil {
