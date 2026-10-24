@@ -916,8 +916,9 @@ func FleetPlatformsHandler(w http.ResponseWriter, r *http.Request) {
 
 // The fleet's platform list, as last pushed, so an order is only sent when it changed.
 var (
-	platformsMu   sync.RWMutex
-	platformsLast string
+	platformsMu       sync.RWMutex
+	platformsLast     string
+	platformsLastPush time.Time
 )
 
 // pushPlatforms sends the fleet's platform list to every server.
@@ -1011,13 +1012,23 @@ func pushPlatforms() {
 	}
 	list := string(encoded)
 
+	// The list is pushed on change, and also periodically even when it has not
+	// changed. A starter-pack platform is created on a planet, not on the space
+	// server, so the space list can stay identical while a planet is holding a
+	// native platform that needs adopting. Without the periodic pass the planet
+	// mirror was never called again and the adoption waited forever.
 	platformsMu.RLock()
 	unchanged := platformsLast == list
+	lastPush := platformsLastPush
 	platformsMu.RUnlock()
 
-	if unchanged {
+	if unchanged && time.Since(lastPush) < 30*time.Second {
 		return
 	}
+
+	platformsMu.Lock()
+	platformsLastPush = time.Now()
+	platformsMu.Unlock()
 
 	delivered := 0
 	refused := 0
