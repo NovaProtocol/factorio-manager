@@ -114,10 +114,10 @@ flowchart TD
     A3 --> A4["outbound.push('platform_layout')<br/>name, index, bays, layout, layout_hash"]
     A4 --> A5["manager: update the stored layout<br/>and pushPlatforms()"]
     A5 --> A6["every hosted node:<br/>POST /platforms/mirror"]
-    A6 --> A7["node: RCON server-connector-mod-call<br/>-> mirror_platforms(entries)"]
+    A6 --> A7["node: RCON server-connector-mod-call<br/>calls mirror_platforms(entries)"]
     A7 --> A8{"known, empty, planet?"}
     A8 -- no --> A9["skip: no identity / somebody connected /<br/>space / custom instance"]
-    A8 -- yes --> A10["group by name; prune copies beyond the wanted count"]
+    A8 -- yes --> A10["group by name<br/>prune copies beyond the wanted count"]
     A10 --> A11{"copy exists<br/>and has a hub?"}
     A11 -- yes --> A12["keep: set position/paused,<br/>place bays at real offsets,<br/>remove other entities,<br/>destroy asteroids, protect"]
     A11 -- no --> A13["destroy a broken copy, then<br/>create_space_platform + apply_starter_pack,<br/>bays, strip others, protect"]
@@ -157,10 +157,10 @@ flowchart TD
     K -- yes --> S2["map.tick<br/>refresh the server buttons"]
     K -- yes --> S3["tick_research<br/>only when progress moved -> 'research'"]
     K -- yes --> F{"game.tick % 300 == 0?"}
-    F -- yes --> F1["tick_meta_full<br/>bays, layout, request hash;<br/>asteroids/other on planets only"]
+    F -- yes --> F1["tick_meta_full<br/>bays, layout, request hash<br/>asteroids/other on planets only"]
 
     T1800["on_nth_tick(1800) — 30 s"] --> H1["tick_hub<br/>dump changed hubs -> 'platform_hub_dump'"]
-    T18000["on_nth_tick(18000) — 5 min"] --> A1["tick_audit<br/>item totals -> 'platform_audit'"]
+    T18000["on_nth_tick(18000) — 5 min"] --> A1["tick_audit<br/>item totals to platform_audit"]
 ```
 
 | cadence | path | data | cost control |
