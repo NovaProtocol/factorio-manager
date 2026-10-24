@@ -393,6 +393,9 @@ func handlePlatformUDP(raw []byte) {
 		platformState.ingestDump(dump)
 		platformState.mu.Unlock()
 
+	case "platform_pod":
+		handlePlatformPod(raw, instance)
+
 	case "platform_layout":
 		// A building was placed or removed on the real platform. Take the layout from the
 		// event so the push does not wait for the next full meta, then read the new list
@@ -972,7 +975,114 @@ var (
 	resyncRunMu  sync.Mutex
 	autoResyncMu sync.Mutex
 	autoResyncAt time.Time
+
+	podMu   sync.Mutex
+	podDone = map[string]time.Time{}
 )
+
+// spacePlatformFor finds the real platform by name and the same index order the copy builder
+// uses. The copy's ordinal is its position among platforms of that name.
+func spacePlatformFor(name string, ordinal int) *platformCopy {
+	platformState.mu.RLock()
+	defer platformState.mu.RUnlock()
+	space, known := spaceInstance()
+	if !known {
+		return nil
+	}
+	var group []*platformCopy
+	for _, copy := range platformState.instances[space.ID] {
+		if copy.Meta.Name == name {
+			group = append(group, copy)
+		}
+	}
+	sort.Slice(group, func(i, j int) bool { return group[i].Meta.Index < group[j].Meta.Index })
+	if ordinal < 1 || ordinal > len(group) {
+		return nil
+	}
+	return group[ordinal-1]
+}
+
+// handlePlatformPod applies one planet-side cargo move to the real hub on the space server.
+// It is a delta: add for a delivery to a copy, remove for a launch from a copy. The event id
+// makes the mod's re-sends harmless.
+func handlePlatformPod(raw []byte, source string) {
+	var event struct {
+		ID        string `json:"id"`
+		Instance  string `json:"instance"`
+		Direction string `json:"direction"`
+		Platform  struct {
+			Name    string `json:"name"`
+			Ordinal int    `json:"ordinal"`
+		} `json:"platform"`
+		Cargo []platformItem `json:"cargo"`
+	}
+	if err := json.Unmarshal(raw, &event); err != nil {
+		return
+	}
+	if event.ID == "" || event.Platform.Name == "" || len(event.Cargo) == 0 {
+		return
+	}
+	if event.Direction != "add" && event.Direction != "remove" {
+		return
+	}
+
+	podMu.Lock()
+	if _, seen := podDone[event.ID]; seen {
+		podMu.Unlock()
+		return
+	}
+	now := time.Now().UTC()
+	podDone[event.ID] = now
+	for id, at := range podDone {
+		if now.Sub(at) > time.Hour {
+			delete(podDone, id)
+		}
+	}
+	podMu.Unlock()
+
+	space, known := spaceInstance()
+	if !known {
+		podMu.Lock()
+		delete(podDone, event.ID)
+		podMu.Unlock()
+		return
+	}
+
+	real := spacePlatformFor(event.Platform.Name, event.Platform.Ordinal)
+	sign := int64(1)
+	if event.Direction == "remove" {
+		sign = -1
+	}
+	ops := make([]map[string]any, 0, len(event.Cargo))
+	for _, item := range event.Cargo {
+		if item.Count > 0 {
+			ops = append(ops, map[string]any{
+				"item": item.Item, "quality": item.Quality, "count": sign * item.Count,
+			})
+		}
+	}
+	if len(ops) == 0 {
+		return
+	}
+	payload := map[string]any{
+		"platform": event.Platform.Name,
+		"ordinal":  event.Platform.Ordinal,
+		"ops":      ops,
+	}
+	if real != nil && real.Meta.Bays != nil {
+		payload["bays"] = *real.Meta.Bays
+	}
+	answer, err := callMod(space, "apply_cargo_delta", payload)
+	if err != nil {
+		podMu.Lock()
+		delete(podDone, event.ID)
+		podMu.Unlock()
+		log.Printf("platform_pod: %s %s %s failed: %v", source, event.Direction, event.Platform.Name, err)
+		return
+	}
+	log.Printf("platform_pod: %s %s %s ordinal %d: %s", source, event.Direction,
+		event.Platform.Name, event.Platform.Ordinal, strings.TrimSpace(string(answer)))
+}
 
 // requestAutoResync repairs a copy after the aggregate audit found a mismatch. The audit
 // runs once a minute; the cooldown keeps a persistent mismatch (say, a busy server refusing
