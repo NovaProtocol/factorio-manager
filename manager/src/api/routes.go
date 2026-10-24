@@ -209,6 +209,7 @@ var fleetRoutes = Routes{
 	{"FleetKill", "POST", "/fleet/kill", RequireAdmin(FleetKillHandler), false},
 	{"FleetPause", "POST", "/fleet/pause", RequireAdmin(FleetPauseHandler), false},
 	{"FleetCommand", "POST", "/fleet/command", RequireAdmin(FleetCommandHandler), false},
+	{"FleetLua", "POST", "/fleet/lua", RequireAdmin(FleetLuaHandler), false},
 	// The world's speed: per server, because it is set inside a running game and every
 	// server pays for its own.
 	{"FleetSpeed", "POST", "/fleet/speed", RequireAdmin(FleetSpeedHandler), false},
