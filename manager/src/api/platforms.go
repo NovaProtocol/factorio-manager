@@ -728,7 +728,9 @@ func pullInstance(node nodes.Node, reason string) error {
 			Next      int              `json:"next"`
 			Done      bool             `json:"done"`
 		}
-		if err := json.Unmarshal(raw, &page); err != nil {
+		// The node's RCON answer can carry more than one JSON value. Decode the first
+		// value instead of requiring the whole string to be one object.
+		if err := json.NewDecoder(strings.NewReader(string(raw))).Decode(&page); err != nil {
 			return err
 		}
 		platforms = append(platforms, page.Platforms...)
@@ -754,7 +756,7 @@ func pullInstance(node nodes.Node, reason string) error {
 			}
 
 			var dump platformDump
-			if err := json.Unmarshal(pageRaw, &dump); err != nil {
+			if err := json.NewDecoder(strings.NewReader(string(pageRaw))).Decode(&dump); err != nil {
 				return err
 			}
 			if !dump.OK && dump.Error != "" {
