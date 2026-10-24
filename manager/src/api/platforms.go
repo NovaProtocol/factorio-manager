@@ -396,6 +396,22 @@ func handlePlatformUDP(raw []byte) {
 	case "platform_pod":
 		handlePlatformPod(raw, instance)
 
+	case "platform_create":
+		// A planet kept a native platform it found in its own save and asked the fleet to
+		// adopt it: a player launched a starter pack there. The space server is where real
+		// platforms live, so create it there; the next push turns the planet's platform
+		// into its protected copy.
+		var payload struct {
+			Name     string `json:"name"`
+			Location string `json:"location"`
+		}
+		if err := json.Unmarshal(raw, &payload); err != nil || payload.Name == "" {
+			return
+		}
+		safeGo("platform create", func() {
+			createFleetPlatform(instance, payload.Name, payload.Location)
+		})
+
 	case "platform_layout":
 		// A building was placed or removed on the real platform. Take the layout from the
 		// event so the push does not wait for the next full meta, then read the new list
@@ -442,6 +458,32 @@ func handlePlatformUDP(raw []byte) {
 		platformState.ingestAuditPage(instance, payload.Chunk, payload.Chunks, payload.Totals)
 		platformState.mu.Unlock()
 	}
+}
+
+// createFleetPlatform asks the space server to create a real platform for one a planet
+// found natively. The call is idempotent by name on the space server, and it refuses while
+// anybody is connected: the planet mirror sends the request again on its next empty pass.
+func createFleetPlatform(source, name, location string) {
+	space, known := registry.Get("space")
+	if !known {
+		return
+	}
+
+	var result map[string]any
+	err := registry.Post(space, "/call", map[string]any{
+		"fn": "platform_create",
+		"args": []any{map[string]any{
+			"name":     name,
+			"location": location,
+		}},
+	}, &result, nodes.WriteTimeout)
+	if err != nil {
+		log.Printf("platforms: space could not create %s for %s: %v", name, source, err)
+		return
+	}
+
+	log.Printf("platforms: space created %s for %s: %v", name, source, result)
+	go pushPlatforms()
 }
 
 func (s *platformStore) touchEpoch(instance, epoch string, seq uint64) {
