@@ -202,8 +202,12 @@ func (s *platformStore) ingestMeta(instance string, entries []platformMeta) {
 			if entry.RequestHash == 0 {
 				entry.RequestHash = old.RequestHash
 			}
-			if entry.Requests == nil {
-				entry.Requests = old.Requests
+			if entry.Requests != nil {
+				copy.Requests = entry.Requests
+			} else if entry.RequestHash == 5381 {
+				// The empty-request hash: the hub really has no requests. Without this a
+				// stale list survived every meta refresh.
+				copy.Requests = nil
 			}
 		}
 		copy.Meta = entry
