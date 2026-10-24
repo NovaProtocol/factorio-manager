@@ -250,7 +250,7 @@ func readResearchPages(call func(string, ...any) (string, error)) (Research, err
 			Level    int             `json:"level"`
 			Tick     uint64          `json:"tick"`
 		}
-		if err := json.Unmarshal([]byte(raw), &chunk); err != nil {
+		if err := decodeFirst(raw, &chunk); err != nil {
 			return research, err
 		}
 
@@ -292,7 +292,7 @@ func parseReport(raw []byte) (Telemetry, error) {
 		Paused       bool            `json:"paused"`
 		Players      json.RawMessage `json:"players"`
 	}
-	if err := json.Unmarshal(raw, &report); err != nil {
+	if err := decodeFirst(string(raw), &report); err != nil {
 		return Telemetry{}, err
 	}
 
@@ -423,7 +423,7 @@ func (n *Node) readPlatforms() (json.RawMessage, error) {
 	var envelope struct {
 		Output string `json:"output"`
 	}
-	if err := json.Unmarshal([]byte(raw), &envelope); err == nil && envelope.Output != "" {
+	if err := decodeFirst(raw, &envelope); err == nil && envelope.Output != "" {
 		raw = envelope.Output
 	}
 

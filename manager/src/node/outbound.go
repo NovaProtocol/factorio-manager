@@ -45,7 +45,7 @@ func (n *Node) applyOutbound(line string) {
 
 	case "events":
 		var list []Event
-		if err := json.Unmarshal([]byte(payload), &list); err != nil {
+		if err := decodeFirst(payload, &list); err != nil {
 			return
 		}
 		n.appendEvents(list)

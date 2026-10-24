@@ -418,7 +418,7 @@ func registerProcess(mux *http.ServeMux, node *Node, cfg Config) {
 		var envelope struct {
 			Output string `json:"output"`
 		}
-		if err := json.Unmarshal([]byte(raw), &envelope); err == nil && envelope.Output != "" {
+		if err := decodeFirst(raw, &envelope); err == nil && envelope.Output != "" {
 			raw = envelope.Output
 		}
 
