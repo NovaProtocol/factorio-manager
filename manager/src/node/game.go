@@ -3,6 +3,7 @@ package node
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"sync"
 )
 
@@ -18,6 +19,14 @@ import (
 // anyone playing. A mod's own command does neither.
 
 const modInterface = "server-connector"
+
+// decodeFirst decodes the first JSON value in raw and ignores trailing data. RCON
+// can append a second value to a mod's answer; requiring the whole string to be one
+// object made telemetry and research reads fail with "invalid character '{' after
+// top-level value".
+func decodeFirst(raw string, into any) error {
+	return json.NewDecoder(strings.NewReader(raw)).Decode(into)
+}
 
 // rconCommand runs one line. It must be called from the loop.
 func (n *Node) rconCommand(command string) (string, error) {
@@ -50,7 +59,7 @@ func (n *Node) modCallOn(mod, fn string, args ...any) (string, error) {
 		OK    *bool  `json:"ok"`
 		Error string `json:"error"`
 	}
-	if err := json.Unmarshal([]byte(out), &envelope); err == nil && envelope.OK != nil && !*envelope.OK {
+	if err := decodeFirst(out, &envelope); err == nil && envelope.OK != nil && !*envelope.OK {
 		if envelope.Error != "" {
 			return out, fmt.Errorf("mod refused %s: %s", fn, envelope.Error)
 		}
@@ -91,9 +100,9 @@ func (n *Node) drainIntoEvents() {
 	// An empty queue comes back as {} and a populated one as [], because
 	// table_to_json cannot tell an empty table from an empty array.
 	var list []Event
-	if err := json.Unmarshal([]byte(raw), &list); err != nil {
+	if err := decodeFirst(raw, &list); err != nil {
 		var keyed map[string]Event
-		if err := json.Unmarshal([]byte(raw), &keyed); err != nil {
+		if err := decodeFirst(raw, &keyed); err != nil {
 			return
 		}
 		for _, event := range keyed {
