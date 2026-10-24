@@ -269,7 +269,25 @@ func FleetStartHandler(w http.ResponseWriter, r *http.Request) {
 	pushFleetMods()
 
 	fleetOperation()
-	results := fleetAction("/start", map[string]string{}, nodes.LifecycleTimeout, false)
+
+	// The space server is the source of truth for platforms, cargo and requests. Start it
+	// first and wait for its platform meta to arrive, then open the planets: a planet that
+	// boots before space has nothing to pull and its copy is wrong until the next push.
+	results := map[string]string{}
+	space, hasSpace := spaceInstance()
+	if hasSpace {
+		results[space.ID] = startFleetOne(space, nil)
+		if results[space.ID] == "ok" {
+			waitForRunning(space, 20)
+			waitForPlatformStore(space.ID, 15)
+		}
+	}
+	for _, node := range registry.List() {
+		if hasSpace && node.ID == space.ID {
+			continue
+		}
+		results[node.ID] = startFleetOne(node, nil)
+	}
 
 	// Whatever speed each server is kept at goes back on as it comes up: nothing the game reads
 	// holds it, so a boot is 1x until this says otherwise.
@@ -282,9 +300,10 @@ func FleetStartHandler(w http.ResponseWriter, r *http.Request) {
 	// A start with an empty registry has nothing to wait for. Indexing it inside a goroutine
 	// would be a panic, and a panic outside an HTTP handler takes the whole manager down.
 	if list := registry.Hosted(); len(list) > 0 {
-		first := list[0]
 		safeGo("the fleet start follow-up", func() {
-			waitForRunning(first, 5)
+			for _, node := range list {
+				waitForRunning(node, 10)
+			}
 			// The saves a start opens were taken with the fleet paused, so the pause is in
 			// them. Clear it before anything else: a paused world shows 60 UPS and plays
 			// nothing, and the speed control cannot tell the difference.
@@ -292,6 +311,13 @@ func FleetStartHandler(w http.ResponseWriter, r *http.Request) {
 			pushTopology()
 			pushFleetMods()
 			normaliseSettings()
+			// A boot is the one forced full copy: layout/bays to every copy, then cargo and
+			// requests. After this the streams are event-driven; there is no periodic
+			// building push.
+			pushPlatforms()
+			if _, err := resyncFleet("fleet start"); err != nil {
+				log.Printf("start: the opening platform sync failed: %v", err)
+			}
 			// A start is a new session. Take the save now so the game's "time since last
 			// saved" begins at zero instead of at the last shutdown.
 			if _, err := saveWorld(""); err != nil {
@@ -307,6 +333,33 @@ func FleetStartHandler(w http.ResponseWriter, r *http.Request) {
 //
 // Save-and-stop rather than stop: five servers stopping while the sixth has not saved is
 // the split world's version of losing a session's work.
+// startFleetOne starts one node on the fleet build. It is the per-node half of
+// fleetAction, with the space-first ordering applied by FleetStartHandler.
+func startFleetOne(node nodes.Node, extra map[string]string) string {
+	if node.External {
+		return "external"
+	}
+	if !isReachable(node.ID) {
+		return "unreachable"
+	}
+	body := map[string]string{}
+	for key, value := range extra {
+		body[key] = value
+	}
+	version := node.Version
+	if version == "" {
+		version = currentFleetVersion()
+	}
+	if version != "" {
+		body["version"] = version
+	}
+	if err := registry.Post(node, "/start", body, nil, nodes.LifecycleTimeout); err != nil {
+		return err.Error()
+	}
+	markExpected(node.ID, "/start")
+	return "ok"
+}
+
 func FleetStopHandler(w http.ResponseWriter, r *http.Request) {
 	fleetOperation()
 	WriteResponse(w, fleetAction("/stop", map[string]string{}, nodes.LifecycleTimeout, true))
@@ -318,6 +371,21 @@ func FleetStopHandler(w http.ResponseWriter, r *http.Request) {
 // missing is a world that has moved on without one of its parts, and no rollback undoes
 // that. Losing the ticks since the last save is a very long rollback, which is the lesser
 // thing.
+// waitForPlatformStore waits until this instance has sent at least one platform meta.
+// Used only for the space server at boot: the planets' copies should not be opened into
+// an empty source.
+func waitForPlatformStore(instance string, attempts int) {
+	for i := 0; i < attempts; i++ {
+		platformState.mu.RLock()
+		updated := platformState.updated[instance]
+		platformState.mu.RUnlock()
+		if !updated.IsZero() {
+			return
+		}
+		time.Sleep(time.Second)
+	}
+}
+
 func FleetKillHandler(w http.ResponseWriter, r *http.Request) {
 	fleetOperation()
 	WriteResponse(w, fleetAction("/kill", map[string]string{}, nodes.WriteTimeout, true))
