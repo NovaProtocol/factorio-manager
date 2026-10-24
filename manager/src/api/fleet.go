@@ -889,6 +889,38 @@ func FleetLogsHandler(w http.ResponseWriter, r *http.Request) {
 	WriteResponse(w, out)
 }
 
+// FleetLuaHandler runs raw Lua on one server through the node's /lua endpoint.
+//
+// It is a debugging and repair tool, not part of the normal control surface. The code
+// runs as Factorio's /c, so the save is marked cheated; the caller chooses that.
+func FleetLuaHandler(w http.ResponseWriter, r *http.Request) {
+	var request struct {
+		Instance string `json:"instance"`
+		Code     string `json:"code"`
+	}
+	if _, err := ReadFromRequestBody(w, r, &request); err != nil {
+		return
+	}
+
+	node, known := registry.Get(request.Instance)
+	if !known {
+		fail(w, http.StatusNotFound, "no such instance: %s", request.Instance)
+		return
+	}
+	if strings.TrimSpace(request.Code) == "" {
+		fail(w, http.StatusBadRequest, "code is required")
+		return
+	}
+
+	var result map[string]any
+	if err := registry.Post(node, "/lua", map[string]any{"code": request.Code}, &result, nodes.WriteTimeout); err != nil {
+		fail(w, http.StatusBadGateway, "%s refused the Lua: %s", node.ID, err)
+		return
+	}
+
+	WriteResponse(w, result)
+}
+
 // FleetPlatformsHandler is what the fleet's platforms are.
 //
 // One server holds them -- the space server -- and every other server holds a copy of them,

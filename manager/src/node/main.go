@@ -596,6 +596,29 @@ func registerModInterface(mux *http.ServeMux, node *Node) {
 		writeJSON(w, http.StatusOK, value)
 	})
 
+	// Raw Lua, for an operator who needs to ask the running game a question or run a
+	// repair without a new mod release. This is Factorio's /c: it executes on the server
+	// and marks the save as cheated.
+	mux.HandleFunc("POST /lua", func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Code string `json:"code"`
+		}
+		if err := decode(r, &body); err != nil || body.Code == "" {
+			errorJSON(w, http.StatusBadRequest, fmt.Errorf("code is required"))
+			return
+		}
+
+		value, err := node.submit("lua", time.Minute, func() (any, error) {
+			out, err := node.rconCommand("/c " + body.Code)
+			return map[string]string{"output": out}, err
+		})
+		if err != nil {
+			errorJSON(w, http.StatusBadGateway, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, value)
+	})
+
 	// The raw console, which is what the manager's Console page drives.
 	mux.HandleFunc("POST /command", func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
