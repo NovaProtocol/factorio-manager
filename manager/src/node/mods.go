@@ -87,6 +87,7 @@ func (n *Node) saveDesired(mods []Mod) error {
 // node that looks like it took the set and is not running it.
 func (n *Node) setMods(mods []Mod) (any, error) {
 	n.mu.Lock()
+	previous := append([]Mod(nil), n.desired...)
 	n.desired = mods
 	n.mu.Unlock()
 
@@ -99,8 +100,15 @@ func (n *Node) setMods(mods []Mod) (any, error) {
 		return nil, err
 	}
 
+	// A version already on disk does not mean the running server is using it. The
+	// manager pushes a set, the files land, and without this the old process keeps
+	// the build it started with -- which is exactly how the fleet ran 0.36.19 while
+	// the pinned set said 0.36.20. Restart when the set itself moved, not only when
+	// a download happened.
+	changed := !sameMods(previous, mods)
+
 	restarted := false
-	if len(installed) > 0 && n.processRunning() {
+	if (len(installed) > 0 || changed) && n.processRunning() {
 		log.Printf("[%s] mod set changed, restarting to load it", n.instance)
 		if err := n.restart(""); err != nil {
 			return nil, fmt.Errorf("installed %v but the restart failed: %w", installed, err)
@@ -109,6 +117,26 @@ func (n *Node) setMods(mods []Mod) (any, error) {
 	}
 
 	return map[string]any{"installed": installed, "restarted": restarted}, nil
+}
+
+// sameMods compares the builds a set names, ignoring order and download URL. A
+// node that already has the right build does not need to restart because the
+// manager rewrote the same version's source.
+func sameMods(a, b []Mod) bool {
+	if len(a) != len(b) {
+		return false
+	}
+
+	versions := make(map[string]string, len(a))
+	for _, mod := range a {
+		versions[mod.Name] = mod.Version
+	}
+	for _, mod := range b {
+		if versions[mod.Name] != mod.Version {
+			return false
+		}
+	}
+	return true
 }
 
 // applyDesiredMods is the pre-start call: whatever this node was last told, make
@@ -147,6 +175,20 @@ func (n *Node) applyMods(mods []Mod) ([]string, error) {
 		}
 
 		target := filepath.Join(dir, fmt.Sprintf("%s_%s.zip", mod.Name, mod.Version))
+
+		// The file name is not evidence. A 0.36.19 archive used to arrive at the
+		// 0.36.20 name through the manager's old fallback, and Factorio loaded the
+		// info.json inside it. Check the archive's own name and version, and replace
+		// it rather than trusting either the file name or the cache.
+		if fileExists(target) {
+			entry := readModInfo(target)
+			if entry.Name != mod.Name || entry.Version != mod.Version {
+				log.Printf("[%s] %s holds %s %s, not %s %s; refetching",
+					n.instance, filepath.Base(target), entry.Name, entry.Version, mod.Name, mod.Version)
+				_ = os.Remove(target)
+			}
+		}
+
 		if !fileExists(target) {
 			if mod.URL == "" {
 				log.Printf("[%s] %s %s is wanted but has no source", n.instance, mod.Name, mod.Version)
@@ -160,6 +202,16 @@ func (n *Node) applyMods(mods []Mod) ([]string, error) {
 				missing = append(missing, fmt.Sprintf("%s %s (%v)", mod.Name, mod.Version, err))
 				continue
 			}
+
+			entry := readModInfo(target)
+			if entry.Name != mod.Name || entry.Version != mod.Version {
+				log.Printf("[%s] fetched %s but its info.json is %s %s; refusing",
+					n.instance, filepath.Base(target), entry.Name, entry.Version)
+				_ = os.Remove(target)
+				missing = append(missing, fmt.Sprintf("%s %s (wrong archive)", mod.Name, mod.Version))
+				continue
+			}
+
 			installed = append(installed, mod.Name+" "+mod.Version)
 		}
 

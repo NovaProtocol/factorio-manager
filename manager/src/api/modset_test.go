@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"math"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/OpenFactorioServerManager/factorio-server-manager/bootstrap"
@@ -305,4 +306,34 @@ func buildZip(t *testing.T, files map[string]string) []byte {
 	}
 
 	return buffer.Bytes()
+}
+
+// The connector is pinned to one build. A local copy of a different version must
+// never be handed out under the pinned name: that is how a node fetched a 0.36.19
+// archive as 0.36.20 and Factorio went on running the old build.
+func TestLocalModArchiveRequiresExactVersion(t *testing.T) {
+	withStateDir(t)
+
+	dir := statePath("mods")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	old := filepath.Join(dir, "server-connector-mod_0.36.19.zip")
+	if err := os.WriteFile(old, []byte("old"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := localModArchive("server-connector-mod", "0.36.20"); got != "" {
+		t.Errorf("a different version was offered as the exact build: %q", got)
+	}
+
+	exact := filepath.Join(dir, "server-connector-mod_0.36.20.zip")
+	if err := os.WriteFile(exact, []byte("new"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := localModArchive("server-connector-mod", "0.36.20"); got != "server-connector-mod_0.36.20.zip" {
+		t.Errorf("the exact build was not found: %q", got)
+	}
 }
