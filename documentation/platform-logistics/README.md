@@ -53,10 +53,18 @@ functions.
 | `apply_cargo_delta{platform, ordinal, ops}` | write | Inserts positive counts, removes negative ones. `ordinal` picks one of several platforms with the same name, in index order. Inventory writes are replicated by the game, so this is the live-safe mutation. |
 | `apply_requests{platform, ordinal, requests}` | write | Replaces a copy's logistics filters, selected the same way. Refused while anybody is connected: an RCON-driven world change is not replicated to a client. |
 
-The scheduler runs `platform_meta` every 6 ticks (10 Hz, all servers), and the hub dump only
-when its cargo hash changed (checked every 10 s). The aggregate audit runs every 60 s. A
-whole hub is never sent in one datagram: pages carry `platform`, `cursor`, `next`, `total`,
-`hash`, `done`.
+The cheap `platform_meta` (identity, position, state) runs every 30 ticks (2 Hz, all
+servers). The full `platform_meta` — bay count, layout, copy checks and request hash — runs
+every 5 s; a build/mine event carries a new layout at once. The hub dump runs every 30 s and
+only when its cargo hash changed; the aggregate audit every five minutes. A whole hub is
+never sent in one datagram: pages carry `platform`, `cursor`, `next`, `total`, `hash`,
+`done`.
+
+The heavy walks were deliberately taken off the 10 Hz path after the space server fell to
+17 UPS: walking every bay and every entity ten times a second was the mod's largest
+constant cost. `/server-connector-mod-streams off` on one server stops its platform UDP
+streams for a baseline measurement; `on` restores them. Slow calls log their cost
+(`slow cheap meta`, `slow full meta`, `slow hub dump`, `slow audit`).
 
 ## The manager owns the math
 
