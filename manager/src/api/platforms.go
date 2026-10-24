@@ -22,19 +22,20 @@ import (
 // resync only sends differences to a planet's copy, and the mod applies them.
 
 type platformMeta struct {
-	Index       uint32  `json:"index"`
-	Name        string  `json:"name"`
-	State       string  `json:"state"`
-	Location    string  `json:"location,omitempty"`
-	Connection  string  `json:"connection,omitempty"`
-	Distance    float64 `json:"distance,omitempty"`
-	Paused      bool    `json:"paused,omitempty"`
-	Hub         uint32  `json:"hub,omitempty"`
-	Bays        *int    `json:"bays,omitempty"`
-	Asteroids   *int    `json:"asteroids,omitempty"`
-	Other       *int    `json:"other,omitempty"`
-	Layout      string  `json:"layout,omitempty"`
-	RequestHash uint32  `json:"request_hash,omitempty"`
+	Index       uint32              `json:"index"`
+	Name        string              `json:"name"`
+	State       string              `json:"state"`
+	Location    string              `json:"location,omitempty"`
+	Connection  string              `json:"connection,omitempty"`
+	Distance    float64             `json:"distance,omitempty"`
+	Paused      bool                `json:"paused,omitempty"`
+	Hub         uint32              `json:"hub,omitempty"`
+	Bays        *int                `json:"bays,omitempty"`
+	Asteroids   *int                `json:"asteroids,omitempty"`
+	Other       *int                `json:"other,omitempty"`
+	Layout      string              `json:"layout,omitempty"`
+	Requests    platformRequestList `json:"requests,omitempty"`
+	RequestHash uint32              `json:"request_hash,omitempty"`
 }
 
 type platformItem struct {
@@ -200,6 +201,9 @@ func (s *platformStore) ingestMeta(instance string, entries []platformMeta) {
 			}
 			if entry.RequestHash == 0 {
 				entry.RequestHash = old.RequestHash
+			}
+			if entry.Requests == nil {
+				entry.Requests = old.Requests
 			}
 		}
 		copy.Meta = entry
