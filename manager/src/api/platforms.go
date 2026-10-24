@@ -396,6 +396,17 @@ func handlePlatformUDP(raw []byte) {
 	case "platform_pod":
 		handlePlatformPod(raw, instance)
 
+	case "platform_requests":
+		// A hub's logistic filters changed. The request hash in the periodic meta is
+		// enough to notice it eventually; this is the event that makes it immediate.
+		var payload struct {
+			Name string `json:"name"`
+		}
+		if err := json.Unmarshal(raw, &payload); err != nil || payload.Name == "" {
+			return
+		}
+		requestAutoResync(instance)
+
 	case "platform_create":
 		// A planet kept a native platform it found in its own save and asked the fleet to
 		// adopt it: a player launched a starter pack there. The space server is where real
