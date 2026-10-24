@@ -11,6 +11,7 @@ Three parts, one world:
 - [node-api/endpoints.md](node-api/endpoints.md) — every route the node serves, and what it does
 - [manager-endpoints/endpoints.md](manager-endpoints/endpoints.md) — the fleet routes, and the inherited ones
 - [game-interface/README.md](game-interface/README.md) — **RCON, not stdin/stdout**, and how the mod is reached
+- [event-flows.md](event-flows.md) — every mod event, its gate and its manager/node round trip
 - [platform-logistics/pod-events.md](platform-logistics/pod-events.md) — the planet ↔ platform cargo signal design
 
 ## The two rules everything else follows from
