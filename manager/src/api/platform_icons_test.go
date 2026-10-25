@@ -51,3 +51,17 @@ func TestPlatformIconRejectsUnsafeNames(t *testing.T) {
 		}
 	}
 }
+
+func TestPlatformWikiIconName(t *testing.T) {
+	cases := map[string]string{
+		"barrel":                    "Barrel",
+		"heat-exchanger":            "Heat_exchanger",
+		"landing-pad-unloading-bay": "Landing_pad_unloading_bay",
+		"fluoroketone-cold-barrel":  "Fluoroketone_(cold)_barrel",
+	}
+	for item, want := range cases {
+		if got := platformWikiIconName(item); got != want {
+			t.Errorf("%s: got %q, want %q", item, got, want)
+		}
+	}
+}

@@ -868,7 +868,8 @@ const platformsContent = `<style>
 const INITIAL = __INITIAL__;
 const fmt = n => (n === null || n === undefined) ? '—' : Number(n).toLocaleString();
 const escapeHTML = s => String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const iconURL = item => '/api/fleet/platforms/icon?item='+encodeURIComponent(item);
+const iconVersion = '2';
+const iconURL = item => '/api/fleet/platforms/icon?item='+encodeURIComponent(item)+'&v='+iconVersion;
 const qualityClass = quality => quality && quality !== 'normal' ? ' quality-'+encodeURIComponent(quality) : '';
 const qualityTag = quality => quality && quality !== 'normal' ? '<span class="fac-quality quality-'+escapeHTML(quality)+'">'+escapeHTML(quality.slice(0,3).toUpperCase())+'</span>' : '';
 
