@@ -5,13 +5,13 @@ import (
 	"fmt"
 	"log"
 	"net/http"
-	"os"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/OpenFactorioServerManager/factorio-server-manager/nodes"
+	"gorm.io/gorm"
 )
 
 // Platform logistics: the manager's copy of what every server's platforms hold.
@@ -119,6 +119,7 @@ type hubAssembly struct {
 
 type platformStore struct {
 	mu sync.RWMutex
+	db *gorm.DB
 
 	// Keyed by platform name, not index: a copy is created with the real name but the game
 	// assigns it a new index, so an index match across servers would compare the wrong
@@ -336,17 +337,7 @@ func (s *platformStore) ingestAudit(instance string, totals map[string]int64) {
 	log.Printf("[%s]: udp platform_audit (%d stacks)", instance, len(totals))
 	if instance != "space" {
 		space := s.audits["space"]
-		diff := map[string]int64{}
-		for key, count := range totals {
-			if delta := count - space[key]; delta != 0 {
-				diff[key] = delta
-			}
-		}
-		for key, count := range space {
-			if _, seen := totals[key]; !seen && count != 0 {
-				diff[key] = -count
-			}
-		}
+		diff := auditDifference(totals, space)
 		s.auditDiff[instance] = diff
 		if len(diff) > 0 {
 			log.Printf("[%s]: udp platform_audit mismatch vs space (%d stacks)", instance, len(diff))
@@ -538,6 +529,7 @@ func (s *platformStore) touchEpoch(instance, epoch string, seq uint64) {
 		delete(s.instances, instance)
 		delete(s.audits, instance)
 		delete(s.auditDiff, instance)
+		delete(s.auditAt, instance)
 		delete(s.updated, instance)
 		s.dirty = true
 	}
@@ -559,12 +551,36 @@ type platformViewEntry struct {
 }
 
 type platformView struct {
-	Instance  string              `json:"instance"`
-	Platforms []platformViewEntry `json:"platforms"`
-	Audit     map[string]int64    `json:"audit,omitempty"`
-	AuditDiff map[string]int64    `json:"audit_diff,omitempty"`
-	Updated   time.Time           `json:"updated"`
-	Stale     bool                `json:"stale"`
+	Instance     string              `json:"instance"`
+	Platforms    []platformViewEntry `json:"platforms"`
+	Audit        map[string]int64    `json:"audit,omitempty"`
+	AuditDiff    map[string]int64    `json:"audit_diff,omitempty"`
+	AuditUpdated time.Time           `json:"audit_updated,omitempty"`
+	Updated      time.Time           `json:"updated"`
+	Stale        bool                `json:"stale"`
+}
+
+func (s *platformStore) liveAuditDiff(instance string, now time.Time) map[string]int64 {
+	if instance == "space" {
+		return nil
+	}
+	totals, known := s.audits[instance]
+	if !known {
+		return nil
+	}
+	space, known := s.audits["space"]
+	if !known {
+		return nil
+	}
+	at, known := s.auditAt[instance]
+	if !known || now.Sub(at) > 30*time.Second {
+		return nil
+	}
+	spaceAt, known := s.auditAt["space"]
+	if !known || now.Sub(spaceAt) > 30*time.Second {
+		return nil
+	}
+	return auditDifference(totals, space)
 }
 
 func (s *platformStore) view() []platformView {
@@ -597,12 +613,13 @@ func (s *platformStore) view() []platformView {
 
 		updated := s.updated[instance]
 		out = append(out, platformView{
-			Instance:  instance,
-			Platforms: entries,
-			Audit:     s.audits[instance],
-			AuditDiff: s.auditDiff[instance],
-			Updated:   updated,
-			Stale:     updated.IsZero() || now.Sub(updated) > 30*time.Second,
+			Instance:     instance,
+			Platforms:    entries,
+			Audit:        s.audits[instance],
+			AuditDiff:    s.liveAuditDiff(instance, now),
+			AuditUpdated: s.auditAt[instance],
+			Updated:      updated,
+			Stale:        updated.IsZero() || now.Sub(updated) > 30*time.Second,
 		})
 	}
 	return out
@@ -610,19 +627,30 @@ func (s *platformStore) view() []platformView {
 
 // PlatformsDetailHandler returns what every server's platforms hold, as the manager knows it.
 func PlatformsDetailHandler(w http.ResponseWriter, r *http.Request) {
+	instance := strings.TrimSpace(r.URL.Query().Get("instance"))
 	platformState.mu.RLock()
 	views := platformState.view()
 	platformState.mu.RUnlock()
+	if instance != "" {
+		filtered := views[:0]
+		for _, view := range views {
+			if view.Instance == instance {
+				filtered = append(filtered, view)
+			}
+		}
+		views = filtered
+	}
 	WriteResponse(w, views)
 }
 
 func PlatformsAuditHandler(w http.ResponseWriter, r *http.Request) {
+	now := time.Now().UTC()
 	platformState.mu.RLock()
 	out := map[string]any{}
 	for instance, totals := range platformState.audits {
 		entry := map[string]any{
 			"totals":  totals,
-			"diff":    platformState.auditDiff[instance],
+			"diff":    platformState.liveAuditDiff(instance, now),
 			"updated": platformState.auditAt[instance],
 		}
 		out[instance] = entry
@@ -776,15 +804,45 @@ func PlatformsCreateHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func PlatformsPage(w http.ResponseWriter, r *http.Request) {
+	platformState.mu.RLock()
+	views := platformState.view()
+	platformState.mu.RUnlock()
+
+	initial := make([]platformView, 0, 1)
+	for _, view := range views {
+		if view.Instance == "space" {
+			initial = append(initial, view)
+			break
+		}
+	}
+	raw, _ := json.Marshal(initial)
+	encoded := strings.ReplaceAll(string(raw), "<", `\u003c`)
+	encoded = strings.ReplaceAll(encoded, ">", `\u003e`)
+	encoded = strings.ReplaceAll(encoded, "&", `\u0026`)
+
 	w.Header().Set("Content-Type", "text/html;charset=UTF-8")
 	w.Header().Set("Cache-Control", "no-cache")
-	_, _ = w.Write([]byte(fleetPage("Platforms", "platforms", platformsContent)))
+	_, _ = w.Write([]byte(fleetPage("Platforms", "platforms", strings.Replace(platformsContent, "__INITIAL__", encoded, 1))))
 }
 
-const platformsContent = `<div class="accentuated rounded-sm bg-gray-dark shadow-xl pb-4 mb-6">
+const platformsContent = `<style>
+.fac-grid-wrap{overflow-x:auto;padding-bottom:2px}
+.fac-grid{display:grid;grid-template-columns:repeat(10,40px);gap:2px;width:max-content}
+.fac-slot{position:relative;width:40px;height:40px;background:#1C1C1C;box-shadow:inset 0 0 0 2px rgba(0,0,0,.65),inset 0 0 0 3px rgba(255,255,255,.06);display:flex;align-items:center;justify-content:center}
+.fac-slot.empty{background:#2B2A2A;opacity:.55}
+.fac-slot:hover{box-shadow:inset 0 0 0 2px #E39827}
+.fac-slot img{width:32px;height:32px;image-rendering:pixelated;pointer-events:none}
+.fac-fallback{display:none;font:700 10px/1 system-ui,sans-serif;color:#8E8E8E;letter-spacing:.02em}
+.fac-count{position:absolute;right:2px;bottom:1px;font:700 11px/1 system-ui,sans-serif;color:#F9F9F9;text-shadow:0 1px 2px #000,0 0 3px #000;pointer-events:none}
+.fac-quality{position:absolute;left:2px;top:1px;font:700 9px/1 system-ui,sans-serif;text-shadow:0 1px 2px #000;pointer-events:none}
+.fac-drift-positive .fac-count{color:#92e897}
+.fac-drift-negative .fac-count{color:#FF9B9B}
+.quality-uncommon{border-color:#5EB663}.quality-rare{border-color:#5C8FFF}.quality-epic{border-color:#B76BFF}.quality-legendary{border-color:#E39827}
+</style>
+<div class="accentuated rounded-sm bg-gray-dark shadow-xl pb-4 mb-6">
   <div class="px-4 py-2 text-xl text-dirty-white font-bold">Platform logistics</div>
   <div class="text-white rounded-sm bg-gray-medium shadow-inner mx-4 px-6 pt-4 pb-6">
-    <p class="mb-4 text-sm text-gray-light">Cargo, requests and drift, as the manager last received them from each server.</p>
+    <p class="mb-4 text-sm text-gray-light">The space server is authoritative. Select an instance to see its mirrored cargo and requests. Drift is shown only while both snapshots are live.</p>
     <div class="flex flex-wrap gap-3 mb-4">
       <button id="resync" class="bg-gray-light hover:glow-orange hover:bg-orange py-2 px-4 inline-block accentuated text-black font-bold">Resync copies from space</button>
       <button id="check" class="bg-gray-light hover:glow-orange hover:bg-orange py-2 px-4 inline-block accentuated text-black font-bold">Check copies</button>
@@ -801,66 +859,198 @@ const platformsContent = `<div class="accentuated rounded-sm bg-gray-dark shadow
       </select>
       <button id="create" class="bg-green hover:glow-green hover:bg-green-light py-2 px-4 inline-block accentuated text-black font-bold">Create platform</button>
     </div>
-    <pre id="out" class="bg-black text-gray-light p-3 text-sm overflow-x-auto mt-4"></pre>
-    <div id="app" class="text-gray-light mt-4">Loading…</div>
+    <div id="instances" class="flex flex-wrap gap-2 mb-4"></div>
+    <pre id="out" class="bg-black text-gray-light p-3 text-sm overflow-x-auto mt-4 hidden"></pre>
+    <div id="app"></div>
   </div>
 </div>
 <script>
-const fmt = n => (n||0).toLocaleString();
-const icon = item => '<img class="w-4 h-4 inline align-middle mr-1" src="https://wiki.factorio.com/images/thumb/'+encodeURIComponent(item)+'.png/32px-'+encodeURIComponent(item)+'.png" onerror="this.style.display=\'none\'">';
-async function load() {
-  const app = document.getElementById('app');
-  try {
-    const response = await fetch('/api/fleet/platforms/detail', {credentials:'same-origin'});
-    if (response.status === 401) { app.textContent = 'Log in to the manager first.'; return; }
-    const views = await response.json();
-    if (!views.length) { app.textContent = 'No platform data yet. The mod pushes every 10 s once a server is up.'; return; }
-    app.innerHTML = views.map(view => {
-      const rows = (view.platforms||[]).map(p => {
-        const cargo = (p.cargo||[]).map(c => icon(c.item) + escapeHTML(c.item) + (c.quality && c.quality !== 'normal' ? ' ['+escapeHTML(c.quality)+']' : '') + ' × ' + fmt(c.count)).join(', ') || '<span class="text-gray-light">empty</span>';
-        const reqs = (p.requests||[]).map(c => icon(c.item) + ' ' + escapeHTML(c.item) + ' × ' + fmt(c.count)).join(', ') || '<span class="text-gray-light">none</span>';
-        return '<tr><td class="pr-4 py-1">'+(p.index||'')+'</td><td class="pr-4 py-1">'+escapeHTML(p.name||'')+'</td><td class="pr-4 py-1">'+escapeHTML(p.state||'')+'</td><td class="pr-4 py-1">'+escapeHTML(p.location||'')+'</td><td class="pr-4 py-1">'+fmt(p.distance)+'</td><td class="pr-4 py-1">'+cargo+'</td><td class="pr-4 py-1">'+reqs+'</td></tr>';
-      }).join('');
-      const diff = Object.entries(view.audit_diff||{}).map(([k,v]) => k+' '+ (v>0?'+':'')+v).join(', ');
-      return '<div class="accentuated rounded-sm bg-gray-dark shadow-xl pb-4 mb-6"><div class="px-4 py-2 text-xl text-dirty-white font-bold">'+escapeHTML(view.instance)+' <span class="text-sm '+(view.stale?'text-red':'text-green')+'">'+(view.stale?'stale':'live')+'</span></div><div class="text-white rounded-sm bg-gray-medium shadow-inner mx-4 px-6 pt-4 pb-6"><div class="text-sm text-gray-light mb-2">last update '+escapeHTML(view.updated||'')+'</div>'+(diff ? '<p class="text-red mb-2">audit drift: '+escapeHTML(diff)+'</p>' : '')+'<div class="overflow-x-auto"><table class="w-full text-left"><thead><tr class="text-gray-light"><th class="pr-4">#</th><th class="pr-4">Name</th><th class="pr-4">State</th><th class="pr-4">Location</th><th class="pr-4">Distance</th><th class="pr-4">Cargo</th><th class="pr-4">Requests</th></tr></thead><tbody>'+rows+'</tbody></table></div></div></div>';
-    }).join('');
-  } catch (e) { app.textContent = 'Could not read the platform store: ' + e; }
+const INITIAL = __INITIAL__;
+const fmt = n => (n === null || n === undefined) ? '—' : Number(n).toLocaleString();
+const escapeHTML = s => String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const iconBase = 'https://raw.githubusercontent.com/deniszholob/icons-factorio/main/factorio-icons/';
+const iconAliases = {'stone-wall':'wall'};
+const iconSources = item => {
+  const name = iconAliases[item] || item;
+  return [iconBase+'base/icons/'+encodeURIComponent(name)+'.png', iconBase+'space-age/icons/'+encodeURIComponent(name)+'.png'];
+};
+const iconURL = item => iconSources(item)[0];
+const qualityClass = quality => quality && quality !== 'normal' ? ' quality-'+encodeURIComponent(quality) : '';
+const qualityTag = quality => quality && quality !== 'normal' ? '<span class="fac-quality quality-'+escapeHTML(quality)+'">'+escapeHTML(quality.slice(0,3).toUpperCase())+'</span>' : '';
+
+function iconFailed(img) {
+  const item = img.dataset.item || '';
+  const next = Number(img.dataset.try || 0) + 1;
+  const sources = iconSources(item);
+  if (next < sources.length) {
+    img.dataset.try = String(next);
+    img.src = sources[next];
+    return;
+  }
+  img.style.display = 'none';
+  const fallback = img.nextElementSibling;
+  if (fallback) fallback.style.display = 'block';
 }
-function escapeHTML(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+
+function slot(item, signed) {
+  const count = Number(item.count) || 0;
+  const label = escapeHTML(item.item) + (item.quality && item.quality !== 'normal' ? ' ['+escapeHTML(item.quality)+']' : '') + ' × ' + fmt(count);
+  const sign = signed && count !== 0 ? (count > 0 ? 'fac-drift-positive' : 'fac-drift-negative') : '';
+  const shown = signed ? (count > 0 ? '+' : '') + fmt(count) : fmt(count);
+  return '<div class="fac-slot'+qualityClass(item.quality)+' '+sign+'" title="'+label+'">'
+    + '<img src="'+iconURL(item.item)+'" data-item="'+escapeHTML(item.item)+'" data-try="0" alt="" loading="lazy" onerror="iconFailed(this)">'
+    + '<span class="fac-fallback">'+escapeHTML(String(item.item||'?').slice(0,3).toUpperCase())+'</span>'
+    + qualityTag(item.quality)
+    + '<span class="fac-count">'+shown+'</span></div>';
+}
+
+function grid(items, minimum, signed) {
+  const list = items || [];
+  const total = Math.max(minimum, Math.ceil(list.length/10)*10);
+  let out = '';
+  for (let i=0; i<total; i++) out += i < list.length ? slot(list[i], signed) : '<div class="fac-slot empty" aria-hidden="true"></div>';
+  return '<div class="fac-grid-wrap"><div class="fac-grid">'+out+'</div></div>';
+}
+
+let nodes = [];
+let sync = {};
+let selected = 'space';
+let views = Array.isArray(INITIAL) ? INITIAL.slice() : [];
+
+function nodeFor(id) { return nodes.find(n => n.id === id); }
+function viewFor(id) { return views.find(v => v.instance === id); }
+function statusFor(id) {
+  const node = nodeFor(id);
+  if (!node) return {label:'unknown', cls:'text-gray-light'};
+  if (!node.running) return {label:'offline', cls:'text-gray-light'};
+  const state = sync[id];
+  if (!state || state.stale) return {label:'stale', cls:'text-orange'};
+  return {label:'live', cls:'text-green'};
+}
+function updatedText(view) {
+  if (!view || !view.updated || String(view.updated).startsWith('0001-')) return 'never';
+  return new Date(view.updated).toLocaleString();
+}
+function renderTabs() {
+  const tabs = document.getElementById('instances');
+  const order = ['space'].concat(nodes.map(n => n.id).filter(id => id !== 'space'));
+  tabs.innerHTML = order.map(id => {
+    const state = statusFor(id);
+    const active = id === selected;
+    return '<button data-instance="'+escapeHTML(id)+'" class="'+(active?'bg-orange':'bg-gray-light hover:bg-orange')+' hover:glow-orange py-1 px-2 accentuated text-black font-bold">'+escapeHTML(id)+' <span class="'+state.cls+'">'+state.label+'</span></button>';
+  }).join('');
+}
+function driftCard(view) {
+  if (!view || !view.audit_diff) return '';
+  const entries = Object.entries(view.audit_diff).map(([key, count]) => {
+    const parts = key.split('|');
+    return {item: parts[0], quality: parts[1] || 'normal', count: count};
+  });
+  if (!entries.length) return '';
+  entries.sort((a,b) => Math.abs(b.count) - Math.abs(a.count));
+  return '<div class="accentuated rounded-sm bg-gray-dark shadow-xl pb-4 mb-4"><div class="px-4 py-2 text-xl text-dirty-white font-bold">Drift vs space</div><div class="text-white rounded-sm bg-gray-medium shadow-inner mx-4 px-4 pt-3 pb-4"><p class="text-sm text-gray-light mb-2">Green: this copy needs more. Red: this copy has excess.</p>'+grid(entries, 10, true)+'</div></div>';
+}
+function render() {
+  const app = document.getElementById('app');
+  const node = nodeFor(selected);
+  const state = statusFor(selected);
+  const view = viewFor(selected);
+  if (!view) {
+    app.innerHTML = '<p class="text-gray-light">'+(node && !node.running ? 'This server is offline; no snapshot is stored for it yet.' : 'No platform data has arrived from this server yet.')+'</p>';
+    return;
+  }
+  const platforms = view.platforms || [];
+  let html = '<div class="text-sm text-gray-light mb-3">Last update: '+escapeHTML(updatedText(view))+' · <span class="'+state.cls+'">'+state.label+'</span> · '+platforms.length+' platforms</div>';
+  if (view.stale || state.label !== 'live') html += '<p class="text-sm text-orange mb-3">Showing the last stored snapshot. Drift is hidden until this server and space are both live.</p>';
+  html += driftCard((view.stale || state.label !== 'live') ? null : view);
+  if (!platforms.length) {
+    html += '<p class="text-gray-light">No platforms are mirrored on this server.</p>';
+  } else {
+    html += platforms.map(p => {
+      const where = p.location || p.connection || 'in transit';
+      const distance = p.distance ? ' · distance '+Number(p.distance).toFixed(1) : '';
+      const paused = p.paused ? ' · paused' : '';
+      return '<div class="accentuated rounded-sm bg-gray-dark shadow-xl pb-4 mb-4">'
+        + '<div class="px-4 py-2 flex flex-wrap items-baseline gap-3"><span class="text-xl text-dirty-white font-bold">'+escapeHTML(p.name||'unnamed')+'</span><span class="text-sm text-gray-light">'+escapeHTML(where)+distance+paused+'</span></div>'
+        + '<div class="text-white rounded-sm bg-gray-medium shadow-inner mx-4 px-4 pt-3 pb-4"><div class="grid grid-cols-1 xl:grid-cols-2 gap-4">'
+        + '<div><div class="font-bold text-dirty-white mb-2">Cargo</div>'+grid(p.cargo, 20, false)+'</div>'
+        + '<div><div class="font-bold text-dirty-white mb-2">Requests</div>'+grid(p.requests, 10, false)+'</div>'
+        + '</div></div></div>';
+    }).join('');
+  }
+  app.innerHTML = html;
+}
+async function loadMeta() {
+  try {
+    const [nodeResponse, syncResponse] = await Promise.all([
+      fetch('/api/nodes', {credentials:'same-origin'}),
+      fetch('/api/fleet/platforms/sync-status', {credentials:'same-origin'})
+    ]);
+    if (nodeResponse.ok) nodes = await nodeResponse.json();
+    if (syncResponse.ok) sync = await syncResponse.json();
+    renderTabs();
+    render();
+  } catch (e) { console.error(e); }
+}
+async function loadSelected() {
+  try {
+    const response = await fetch('/api/fleet/platforms/detail?instance='+encodeURIComponent(selected), {credentials:'same-origin'});
+    if (response.status === 401) { document.getElementById('app').textContent = 'Log in to the manager first.'; return; }
+    if (!response.ok) throw new Error('HTTP '+response.status);
+    const found = await response.json();
+    views = views.filter(v => v.instance !== selected).concat(found);
+    renderTabs();
+    render();
+  } catch (e) {
+    document.getElementById('app').textContent = 'Could not read the platform store: '+e;
+  }
+}
+function say(text) {
+  const out = document.getElementById('out');
+  out.classList.remove('hidden');
+  out.textContent = text;
+}
+document.getElementById('instances').onclick = event => {
+  const button = event.target.closest('button[data-instance]');
+  if (!button || button.dataset.instance === selected) return;
+  selected = button.dataset.instance;
+  renderTabs();
+  render();
+  loadSelected();
+};
 document.getElementById('resync').onclick = async () => {
-  const button = document.getElementById('resync'); const out = document.getElementById('out');
-  button.disabled = true; out.textContent = 'Pulling dumps and applying differences…';
+  const button = document.getElementById('resync');
+  button.disabled = true; say('Pulling dumps and applying differences…');
   try {
     const response = await fetch('/api/fleet/platforms/resync', {method:'POST', credentials:'same-origin'});
-    out.textContent = JSON.stringify(await response.json(), null, 2);
-    await load();
-  } catch (e) { out.textContent = String(e); }
+    say(JSON.stringify(await response.json(), null, 2));
+    await loadSelected();
+  } catch (e) { say(String(e)); }
   button.disabled = false;
 };
 document.getElementById('check').onclick = async () => {
-  const button = document.getElementById('check'); const out = document.getElementById('out');
-  button.disabled = true; out.textContent = 'Checking live platform contents…';
+  const button = document.getElementById('check');
+  button.disabled = true; say('Checking live platform contents…');
   try {
     const response = await fetch('/api/fleet/platforms/check', {credentials:'same-origin'});
-    out.textContent = JSON.stringify(await response.json(), null, 2);
-  } catch (e) { out.textContent = String(e); }
+    say(JSON.stringify(await response.json(), null, 2));
+  } catch (e) { say(String(e)); }
   button.disabled = false;
 };
 document.getElementById('rebuild').onclick = async () => {
-  const button = document.getElementById('rebuild'); const out = document.getElementById('out');
-  button.disabled = true; out.textContent = 'Destroying and recreating copies…';
+  const button = document.getElementById('rebuild');
+  button.disabled = true; say('Destroying and recreating copies…');
   try {
     const response = await fetch('/api/fleet/platforms/rebuild', {method:'POST', credentials:'same-origin'});
-    out.textContent = JSON.stringify(await response.json(), null, 2);
-    await load();
-  } catch (e) { out.textContent = String(e); }
+    say(JSON.stringify(await response.json(), null, 2));
+    await loadSelected();
+  } catch (e) { say(String(e)); }
   button.disabled = false;
 };
 document.getElementById('create').onclick = async () => {
   const name = document.getElementById('new_name').value.trim();
   const planet = document.getElementById('new_planet').value;
-  const out = document.getElementById('out');
-  if (!name) { out.textContent = 'Enter a platform name.'; return; }
+  if (!name) { say('Enter a platform name.'); return; }
   const button = document.getElementById('create');
   button.disabled = true;
   try {
@@ -869,14 +1059,15 @@ document.getElementById('create').onclick = async () => {
       headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({name, planet})
     });
-    out.textContent = response.ok
-      ? 'Requested ' + name + ' at ' + planet + '.'
-      : await response.text();
-    await load();
-  } catch (e) { out.textContent = String(e); }
+    say(response.ok ? 'Requested '+name+' at '+planet+'.' : await response.text());
+    await loadSelected();
+  } catch (e) { say(String(e)); }
   button.disabled = false;
 };
-load(); setInterval(load, 5000);
+render();
+loadMeta();
+loadSelected();
+setInterval(() => { loadMeta(); loadSelected(); }, 5000);
 </script>`
 
 // callMod invokes one of the mod's calls through the node and returns the JSON the mod
@@ -1036,6 +1227,21 @@ func diffItems(space, copy []platformItem) []platformItem {
 		return out[i].Quality < out[j].Quality
 	})
 	return out
+}
+
+func auditDifference(totals, space map[string]int64) map[string]int64 {
+	diff := map[string]int64{}
+	for key, count := range totals {
+		if delta := count - space[key]; delta != 0 {
+			diff[key] = delta
+		}
+	}
+	for key, count := range space {
+		if _, seen := totals[key]; !seen && count != 0 {
+			diff[key] = -count
+		}
+	}
+	return diff
 }
 
 func sameRequests(a, b []platformRequest) bool {
@@ -1358,65 +1564,6 @@ type storedPlatforms struct {
 	Instances map[string]map[string]*platformCopy `json:"instances"`
 	Audits    map[string]map[string]int64         `json:"audits"`
 	AuditDiff map[string]map[string]int64         `json:"audit_diff"`
+	AuditAt   map[string]time.Time                `json:"audit_at"`
 	Updated   map[string]time.Time                `json:"updated"`
-}
-
-func (s *platformStore) load() {
-	raw, err := os.ReadFile(statePath("platforms.json"))
-	if err != nil {
-		return
-	}
-	var stored storedPlatforms
-	if err := json.Unmarshal(raw, &stored); err != nil {
-		log.Printf("platforms: the store on disk is unreadable: %v", err)
-		return
-	}
-	if stored.Instances != nil {
-		s.instances = stored.Instances
-	}
-	if stored.Audits != nil {
-		s.audits = stored.Audits
-	}
-	if stored.AuditDiff != nil {
-		s.auditDiff = stored.AuditDiff
-	}
-	if stored.Updated != nil {
-		s.updated = stored.Updated
-	}
-}
-
-func (s *platformStore) save() {
-	// Marshal under the lock: the maps are mutated by the UDP reader, and handing them
-	// to encoding/json after unlocking is a concurrent map read/write waiting to panic.
-	s.mu.Lock()
-	if !s.dirty {
-		s.mu.Unlock()
-		return
-	}
-	raw, err := json.Marshal(storedPlatforms{
-		Instances: s.instances,
-		Audits:    s.audits,
-		AuditDiff: s.auditDiff,
-		Updated:   s.updated,
-	})
-	s.dirty = false
-	s.mu.Unlock()
-
-	if err != nil {
-		return
-	}
-	if err := os.WriteFile(statePath("platforms.json"), raw, 0o644); err != nil {
-		log.Printf("platforms: could not write the store: %v", err)
-	}
-}
-
-func startPlatformStore() {
-	platformState.load()
-	safeGo("the platform store saver", func() {
-		ticker := time.NewTicker(5 * time.Second)
-		defer ticker.Stop()
-		for range ticker.C {
-			safeDo("saving the platform store", platformState.save)
-		}
-	})
 }
