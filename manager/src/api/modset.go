@@ -67,8 +67,8 @@ const (
 	// rather than floating: every server has to run the same build of the mod that
 	// routes between them, or routing behaves differently depending on which planet a
 	// player is standing on.
-	connectorVersion = "0.36.43"
-	connectorRelease = "https://github.com/NovaProtocol/server-connector-mod/releases/download/v0.36.43/server-connector-mod_0.36.43.zip"
+	connectorVersion = "0.36.44"
+	connectorRelease = "https://github.com/NovaProtocol/server-connector-mod/releases/download/v0.36.44/server-connector-mod_0.36.44.zip"
 )
 
 const converterMod = "server-connector-converter"
@@ -351,7 +351,7 @@ const managerInternalURL = "http://127.0.0.1/internal/mods"
 
 // localModArchive is the manager's own copy of a mod, and only the exact
 // version. Falling back to whichever single build happened to be on disk is how
-// a 0.36.43 archive was handed out under the name of the 0.36.43 pin: the node
+// a 0.36.44 archive was handed out under the name of the 0.36.44 pin: the node
 // fetched it, Factorio read the older info.json, and the fleet kept running the
 // old build. If the exact file is absent the node is given the set's URL, which
 // for the connector is its GitHub release.
