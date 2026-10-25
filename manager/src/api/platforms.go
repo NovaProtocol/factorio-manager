@@ -168,6 +168,34 @@ func platformKey(name string, index uint32) string {
 	return fmt.Sprintf("%s#%d", name, index)
 }
 
+func mergePlatformMeta(copy *platformCopy, entry platformMeta) {
+	old := copy.Meta
+	if entry.Bays == nil {
+		entry.Bays = old.Bays
+	}
+	if entry.Layout == "" {
+		entry.Layout = old.Layout
+	}
+	if entry.Asteroids == nil {
+		entry.Asteroids = old.Asteroids
+	}
+	if entry.Other == nil {
+		entry.Other = old.Other
+	}
+	if entry.RequestHash == 0 {
+		entry.RequestHash = old.RequestHash
+	}
+	if entry.Requests != nil {
+		copy.Requests = entry.Requests
+	} else if entry.RequestHash == 5381 {
+		// The empty-request hash: the hub really has no requests. Without this a
+		// stale list survived every meta refresh.
+		copy.Requests = nil
+	}
+	copy.Meta = entry
+	copy.Updated = time.Now().UTC()
+}
+
 func (s *platformStore) ingestMeta(instance string, entries []platformMeta) {
 	if instance == "" {
 		return
@@ -183,39 +211,58 @@ func (s *platformStore) ingestMeta(instance string, entries []platformMeta) {
 		copy := s.copies(instance)[key]
 		if copy == nil {
 			copy = &platformCopy{}
-		} else {
-			// The cheap meta is sent ten times a second and carries only identity and
-			// position. The full one is sent once a second and carries the bay count,
-			// layout and copy checks. A cheap push must not erase what the full one said.
-			old := copy.Meta
-			if entry.Bays == nil {
-				entry.Bays = old.Bays
-			}
-			if entry.Layout == "" {
-				entry.Layout = old.Layout
-			}
-			if entry.Asteroids == nil {
-				entry.Asteroids = old.Asteroids
-			}
-			if entry.Other == nil {
-				entry.Other = old.Other
-			}
-			if entry.RequestHash == 0 {
-				entry.RequestHash = old.RequestHash
-			}
-			if entry.Requests != nil {
-				copy.Requests = entry.Requests
-			} else if entry.RequestHash == 5381 {
-				// The empty-request hash: the hub really has no requests. Without this a
-				// stale list survived every meta refresh.
-				copy.Requests = nil
-			}
 		}
-		copy.Meta = entry
-		copy.Updated = time.Now().UTC()
+		mergePlatformMeta(copy, entry)
 		next[key] = copy
 	}
 	s.instances[instance] = next
+	s.updated[instance] = time.Now().UTC()
+	s.dirty = true
+}
+
+// ingestMetaPartial merges only the platforms the mod sent. A change-driven push must not
+// prune every platform it did not mention; the periodic full meta is what does that.
+func (s *platformStore) ingestMetaPartial(instance string, entries []platformMeta) {
+	if instance == "" {
+		return
+	}
+	copies := s.copies(instance)
+	for _, entry := range entries {
+		key := platformKey(entry.Name, entry.Index)
+		copy := copies[key]
+		if copy == nil {
+			copy = &platformCopy{}
+		}
+		mergePlatformMeta(copy, entry)
+		copies[key] = copy
+	}
+	s.updated[instance] = time.Now().UTC()
+	s.dirty = true
+}
+
+// ingestPositions carries the continuous position stream into the same store the meta
+// uses. The meta no longer carries distance; this is where the manager gets it.
+func (s *platformStore) ingestPositions(instance string, entries []platformMeta) {
+	if instance == "" {
+		return
+	}
+	copies := s.copies(instance)
+	for _, entry := range entries {
+		key := platformKey(entry.Name, entry.Index)
+		copy := copies[key]
+		if copy == nil {
+			copy = &platformCopy{}
+			copies[key] = copy
+		}
+		copy.Meta.Index = entry.Index
+		copy.Meta.Name = entry.Name
+		copy.Meta.State = entry.State
+		copy.Meta.Location = entry.Location
+		copy.Meta.Connection = entry.Connection
+		copy.Meta.Distance = entry.Distance
+		copy.Meta.Paused = entry.Paused
+		copy.Updated = time.Now().UTC()
+	}
 	s.updated[instance] = time.Now().UTC()
 	s.dirty = true
 }
@@ -370,13 +417,30 @@ func handlePlatformUDP(raw []byte) {
 	case "platform_meta":
 		var payload struct {
 			Platforms platformMetaList `json:"platforms"`
+			Partial   bool             `json:"partial"`
 		}
 		if err := json.Unmarshal(raw, &payload); err != nil {
 			return
 		}
 		platformState.mu.Lock()
 		platformState.touchEpoch(instance, head.Epoch, head.Seq)
-		platformState.ingestMeta(instance, []platformMeta(payload.Platforms))
+		if payload.Partial {
+			platformState.ingestMetaPartial(instance, []platformMeta(payload.Platforms))
+		} else {
+			platformState.ingestMeta(instance, []platformMeta(payload.Platforms))
+		}
+		platformState.mu.Unlock()
+
+	case "platform_positions":
+		var payload struct {
+			Platforms platformMetaList `json:"platforms"`
+		}
+		if err := json.Unmarshal(raw, &payload); err != nil {
+			return
+		}
+		platformState.mu.Lock()
+		platformState.touchEpoch(instance, head.Epoch, head.Seq)
+		platformState.ingestPositions(instance, []platformMeta(payload.Platforms))
 		platformState.mu.Unlock()
 
 	case "platform_hub_dump":
