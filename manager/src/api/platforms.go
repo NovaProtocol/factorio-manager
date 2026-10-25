@@ -631,6 +631,33 @@ func PlatformsSyncStatusHandler(w http.ResponseWriter, r *http.Request) {
 // PlatformsPage is the platform board. The interface's React bundle predates this
 // feature, so the page is self-contained: it reads the same authenticated API and issues
 // the same resync call a future page would.
+// PlatformsCreateHandler creates a real platform on the space server from any planet's
+// request. The user does not need to be on the launch planet: the space server is the
+// authority, and the launch planet only gets the normal mirror copy.
+func PlatformsCreateHandler(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Name   string `json:"name"`
+		Planet string `json:"planet"`
+	}
+	if err := decodeBody(r, &body); err != nil {
+		fail(w, http.StatusBadRequest, "bad create request: %v", err)
+		return
+	}
+	if strings.TrimSpace(body.Name) == "" {
+		fail(w, http.StatusBadRequest, "a platform needs a name")
+		return
+	}
+	if strings.TrimSpace(body.Planet) == "" {
+		body.Planet = "nauvis"
+	}
+	if _, known := spaceInstance(); !known {
+		fail(w, http.StatusConflict, "no space server in the fleet")
+		return
+	}
+	createFleetPlatform("manager", body.Name, body.Planet)
+	WriteResponse(w, map[string]any{"name": body.Name, "planet": body.Planet, "status": "requested"})
+}
+
 func PlatformsPage(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html;charset=UTF-8")
 	w.Header().Set("Cache-Control", "no-cache")
@@ -657,6 +684,17 @@ pre{background:#1c2127;padding:10px;border-radius:4px;overflow:auto;font-size:12
 <h1>Platform logistics</h1>
 <p class="muted">Cargo, requests and drift, as the manager last received them from each server.</p>
 <button id="resync">Resync copies from space</button>
+<div style="margin:16px 0 8px">
+  <input id="new_name" placeholder="New platform name" style="padding:7px 9px;border-radius:4px;border:1px solid #2a3038;background:#1c2127;color:#d8dee6">
+  <select id="new_planet" style="padding:7px 9px;border-radius:4px;border:1px solid #2a3038;background:#1c2127;color:#d8dee6">
+    <option value="nauvis">nauvis</option>
+    <option value="vulcanus">vulcanus</option>
+    <option value="fulgora">fulgora</option>
+    <option value="gleba">gleba</option>
+    <option value="aquilo">aquilo</option>
+  </select>
+  <button id="create" style="background:#2c6e49;color:#fff;border:0;border-radius:4px;padding:8px 14px;cursor:pointer">Create platform</button>
+</div>
 <pre id="out"></pre>
 <div id="app">Loading…</div>
 <script>
@@ -689,6 +727,26 @@ document.getElementById('resync').onclick = async () => {
   try {
     const response = await fetch('/api/fleet/platforms/resync', {method:'POST', credentials:'same-origin'});
     out.textContent = JSON.stringify(await response.json(), null, 2);
+    await load();
+  } catch (e) { out.textContent = String(e); }
+  button.disabled = false;
+};
+document.getElementById('create').onclick = async () => {
+  const name = document.getElementById('new_name').value.trim();
+  const planet = document.getElementById('new_planet').value;
+  const out = document.getElementById('out');
+  if (!name) { out.textContent = 'Enter a platform name.'; return; }
+  const button = document.getElementById('create');
+  button.disabled = true;
+  try {
+    const response = await fetch('/api/fleet/platforms/create', {
+      method: 'POST', credentials: 'same-origin',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({name, planet})
+    });
+    out.textContent = response.ok
+      ? 'Requested ' + name + ' at ' + planet + '.'
+      : await response.text();
     await load();
   } catch (e) { out.textContent = String(e); }
   button.disabled = false;

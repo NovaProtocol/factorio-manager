@@ -222,6 +222,7 @@ var fleetRoutes = Routes{
 	{"FleetPlatformsAudit", "GET", "/fleet/platforms/audit", PlatformsAuditHandler, false},
 	{"FleetPlatformsSync", "GET", "/fleet/platforms/sync-status", PlatformsSyncStatusHandler, false},
 	{"FleetPlatformsResync", "POST", "/fleet/platforms/resync", RequireAdmin(PlatformsResyncHandler), false},
+	{"FleetPlatformsCreate", "POST", "/fleet/platforms/create", RequireAdmin(PlatformsCreateHandler), false},
 	{"FleetEvents", "GET", "/fleet/events", FleetEventsHandler, false},
 	{"FleetPlatformPositions", "GET", "/fleet/platform-positions", PlatformPositionsHandler, false},
 	{"FleetResearchUDP", "GET", "/fleet/research-udp", ResearchUpdateHandler, false},
