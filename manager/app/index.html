@@ -17,5 +17,20 @@
         <div id="modal-root"></div>
         <!-- Main application -->
         <script src="./bundle.js"></script>
-    </body>
+    <script>
+(function () {
+  function addGame() {
+    var nav = document.querySelector('nav');
+    if (!nav || document.getElementById('game-nav')) return;
+    var link = document.createElement('a');
+    link.id = 'game-nav';
+    link.href = '/game';
+    link.textContent = 'Game';
+    link.style.cssText = 'color:#9fb3c8;text-decoration:none;margin-left:16px';
+    nav.appendChild(link);
+  }
+  setInterval(addGame, 1000);
+})();
+</script>
+</body>
 </html>
