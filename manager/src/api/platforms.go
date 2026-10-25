@@ -778,52 +778,36 @@ func PlatformsCreateHandler(w http.ResponseWriter, r *http.Request) {
 func PlatformsPage(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html;charset=UTF-8")
 	w.Header().Set("Cache-Control", "no-cache")
-	_, _ = w.Write([]byte(platformsPageHTML))
+	_, _ = w.Write([]byte(fleetPage("Platforms", "platforms", platformsContent)))
 }
 
-const platformsPageHTML = `<!doctype html>
-<html lang="en">
-<head><meta charset="utf-8"><title>Platforms</title>
-<style>
-body{font:14px/1.4 system-ui,sans-serif;background:#16191d;color:#d8dee6;margin:0;padding:24px}
-h1{font-size:18px;font-weight:600;margin:0 0 16px}
-.tabs a{color:#9fb3c8;text-decoration:none;margin-right:18px;padding:6px 0}
-.tabs a:hover{color:#fff}
-.ico{width:16px;height:16px;vertical-align:middle;margin-right:4px}
-h2{font-size:15px;margin:24px 0 8px;color:#9fb3c8}
-table{border-collapse:collapse;width:100%;margin-bottom:8px}
-th,td{text-align:left;padding:6px 10px;border-bottom:1px solid #2a3038}
-th{color:#8fa3b8;font-weight:500;font-size:12px;text-transform:uppercase;letter-spacing:.04em}
-tr:hover td{background:#1c2127}
-.bad{color:#e06c75}.ok{color:#98c379}.muted{color:#6b7a8c}
-#resync,#check{background:#2c6e49;color:#fff;border:0;border-radius:4px;padding:8px 14px;cursor:pointer;margin-right:6px}
-#rebuild{background:#8a3b3b;color:#fff;border:0;border-radius:4px;padding:8px 14px;cursor:pointer}
-#resync:disabled,#check:disabled,#rebuild:disabled{opacity:.5;cursor:default}
-pre{background:#1c2127;padding:10px;border-radius:4px;overflow:auto;font-size:12px}
-</style></head>
-<body>
-<div class="tabs"><a href="/game">Game</a><a href="/platforms">Platforms</a><a href="/planets">Planets</a></div>
-<h1>Platform logistics</h1>
-<p class="muted">Cargo, requests and drift, as the manager last received them from each server.</p>
-<button id="resync">Resync copies from space</button>
-<button id="check">Check copies</button>
-<button id="rebuild">Force rebuild copies</button>
-<div style="margin:16px 0 8px">
-  <input id="new_name" placeholder="New platform name" style="padding:7px 9px;border-radius:4px;border:1px solid #2a3038;background:#1c2127;color:#d8dee6">
-  <select id="new_planet" style="padding:7px 9px;border-radius:4px;border:1px solid #2a3038;background:#1c2127;color:#d8dee6">
-    <option value="nauvis">nauvis</option>
-    <option value="vulcanus">vulcanus</option>
-    <option value="fulgora">fulgora</option>
-    <option value="gleba">gleba</option>
-    <option value="aquilo">aquilo</option>
-  </select>
-  <button id="create" style="background:#2c6e49;color:#fff;border:0;border-radius:4px;padding:8px 14px;cursor:pointer">Create platform</button>
+const platformsContent = `<div class="accentuated rounded-sm bg-gray-dark shadow-xl pb-4 mb-6">
+  <div class="px-4 py-2 text-xl text-dirty-white font-bold">Platform logistics</div>
+  <div class="text-white rounded-sm bg-gray-medium shadow-inner mx-4 px-6 pt-4 pb-6">
+    <p class="mb-4 text-sm text-gray-light">Cargo, requests and drift, as the manager last received them from each server.</p>
+    <div class="flex flex-wrap gap-3 mb-4">
+      <button id="resync" class="bg-gray-light hover:glow-orange hover:bg-orange py-2 px-4 inline-block accentuated text-black font-bold">Resync copies from space</button>
+      <button id="check" class="bg-gray-light hover:glow-orange hover:bg-orange py-2 px-4 inline-block accentuated text-black font-bold">Check copies</button>
+      <button id="rebuild" class="bg-red hover:glow-red hover:bg-red-light py-2 px-4 inline-block accentuated text-black font-bold">Force rebuild copies</button>
+    </div>
+    <div class="flex flex-wrap gap-3 mb-4">
+      <input id="new_name" placeholder="New platform name" class="shadow appearance-none border py-2 px-3 text-black w-48">
+      <select id="new_planet" class="shadow appearance-none border py-2 px-3 text-black w-48">
+        <option value="nauvis">nauvis</option>
+        <option value="vulcanus">vulcanus</option>
+        <option value="fulgora">fulgora</option>
+        <option value="gleba">gleba</option>
+        <option value="aquilo">aquilo</option>
+      </select>
+      <button id="create" class="bg-green hover:glow-green hover:bg-green-light py-2 px-4 inline-block accentuated text-black font-bold">Create platform</button>
+    </div>
+    <pre id="out" class="bg-black text-gray-light p-3 text-sm overflow-x-auto mt-4"></pre>
+    <div id="app" class="text-gray-light mt-4">Loading…</div>
+  </div>
 </div>
-<pre id="out"></pre>
-<div id="app">Loading…</div>
 <script>
 const fmt = n => (n||0).toLocaleString();
-const icon = item => '<img class="ico" src="https://wiki.factorio.com/images/thumb/'+encodeURIComponent(item)+'.png/32px-'+encodeURIComponent(item)+'.png" onerror="this.style.display=\'none\'">';
+const icon = item => '<img class="w-4 h-4 inline align-middle mr-1" src="https://wiki.factorio.com/images/thumb/'+encodeURIComponent(item)+'.png/32px-'+encodeURIComponent(item)+'.png" onerror="this.style.display=\'none\'">';
 async function load() {
   const app = document.getElementById('app');
   try {
@@ -833,15 +817,12 @@ async function load() {
     if (!views.length) { app.textContent = 'No platform data yet. The mod pushes every 10 s once a server is up.'; return; }
     app.innerHTML = views.map(view => {
       const rows = (view.platforms||[]).map(p => {
-        const cargo = (p.cargo||[]).map(c => icon(c.item) + escapeHTML(c.item) + (c.quality && c.quality !== 'normal' ? ' ['+escapeHTML(c.quality)+']' : '') + ' × ' + fmt(c.count)).join(', ') || '<span class="muted">empty</span>';
-        const reqs = (p.requests||[]).map(c => icon(c.item) + ' ' + escapeHTML(c.item) + ' × ' + fmt(c.count)).join(', ') || '<span class="muted">none</span>';
-        return '<tr><td>'+(p.index||'')+'</td><td>'+escapeHTML(p.name||'')+'</td><td>'+escapeHTML(p.state||'')+'</td><td>'+escapeHTML(p.location||'')+'</td><td>'+fmt(p.distance)+'</td><td>'+cargo+'</td><td>'+reqs+'</td></tr>';
+        const cargo = (p.cargo||[]).map(c => icon(c.item) + escapeHTML(c.item) + (c.quality && c.quality !== 'normal' ? ' ['+escapeHTML(c.quality)+']' : '') + ' × ' + fmt(c.count)).join(', ') || '<span class="text-gray-light">empty</span>';
+        const reqs = (p.requests||[]).map(c => icon(c.item) + ' ' + escapeHTML(c.item) + ' × ' + fmt(c.count)).join(', ') || '<span class="text-gray-light">none</span>';
+        return '<tr><td class="pr-4 py-1">'+(p.index||'')+'</td><td class="pr-4 py-1">'+escapeHTML(p.name||'')+'</td><td class="pr-4 py-1">'+escapeHTML(p.state||'')+'</td><td class="pr-4 py-1">'+escapeHTML(p.location||'')+'</td><td class="pr-4 py-1">'+fmt(p.distance)+'</td><td class="pr-4 py-1">'+cargo+'</td><td class="pr-4 py-1">'+reqs+'</td></tr>';
       }).join('');
       const diff = Object.entries(view.audit_diff||{}).map(([k,v]) => k+' '+ (v>0?'+':'')+v).join(', ');
-      return '<h2>'+escapeHTML(view.instance)+' <span class="'+(view.stale?'bad':'ok')+'">'+(view.stale?'stale':'live')+'</span></h2>'
-        + '<div class="muted">last update '+escapeHTML(view.updated||'')+'</div>'
-        + (diff ? '<p class="bad">audit drift: '+escapeHTML(diff)+'</p>' : '')
-        + '<table><thead><tr><th>#</th><th>Name</th><th>State</th><th>Location</th><th>Distance</th><th>Cargo</th><th>Requests</th></tr></thead><tbody>'+rows+'</tbody></table>';
+      return '<div class="accentuated rounded-sm bg-gray-dark shadow-xl pb-4 mb-6"><div class="px-4 py-2 text-xl text-dirty-white font-bold">'+escapeHTML(view.instance)+' <span class="text-sm '+(view.stale?'text-red':'text-green')+'">'+(view.stale?'stale':'live')+'</span></div><div class="text-white rounded-sm bg-gray-medium shadow-inner mx-4 px-6 pt-4 pb-6"><div class="text-sm text-gray-light mb-2">last update '+escapeHTML(view.updated||'')+'</div>'+(diff ? '<p class="text-red mb-2">audit drift: '+escapeHTML(diff)+'</p>' : '')+'<div class="overflow-x-auto"><table class="w-full text-left"><thead><tr class="text-gray-light"><th class="pr-4">#</th><th class="pr-4">Name</th><th class="pr-4">State</th><th class="pr-4">Location</th><th class="pr-4">Distance</th><th class="pr-4">Cargo</th><th class="pr-4">Requests</th></tr></thead><tbody>'+rows+'</tbody></table></div></div></div>';
     }).join('');
   } catch (e) { app.textContent = 'Could not read the platform store: ' + e; }
 }
@@ -896,8 +877,7 @@ document.getElementById('create').onclick = async () => {
   button.disabled = false;
 };
 load(); setInterval(load, 5000);
-</script>
-</body></html>`
+</script>`
 
 // callMod invokes one of the mod's calls through the node and returns the JSON the mod
 // printed. The node wraps it as {"output":"..."} because RCON is text.
