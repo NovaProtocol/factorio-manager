@@ -109,7 +109,7 @@ re-applies the configured credentials.
 | `NODE_MASTER` | no | — | The node master's URL (`http://127.0.0.1:8080`). The manager starts it in this process; hosted instances' API ports are taken from it, and an instance it knows is adopted on a restart |
 | `COOKIE_SECURE` | no | `true` | Behind plain HTTP set `false`, or the browser discards the `Secure` cookie and login never sticks |
 | `POLL_SECONDS` | no | `5` | How often every node is polled |
-| `FSM_STATE_DIR` | no | `/opt/fsm-data` | Where the manager keeps its own state: its accounts, the mod set, the packs, the dial addresses, what each server opens on a load, the settings reference, and the selected Factorio builds |
+| `FSM_STATE_DIR` | no | `/opt/fsm-data` | Where the manager keeps its own state: its accounts, the platform snapshots (in the same SQLite database), the mod set, the packs, the dial addresses, what each server opens on a load, the settings reference, and the selected Factorio builds |
 
 `SERVERS_JSON` is where each instance's **api** (the node's address on the stack network)
 and **address** (the one a *client* dials, e.g. `192.168.18.63:34200`) are stated. With a
