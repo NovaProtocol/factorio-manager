@@ -868,25 +868,11 @@ const platformsContent = `<style>
 const INITIAL = __INITIAL__;
 const fmt = n => (n === null || n === undefined) ? '—' : Number(n).toLocaleString();
 const escapeHTML = s => String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const iconBase = 'https://raw.githubusercontent.com/deniszholob/icons-factorio/main/factorio-icons/';
-const iconAliases = {'stone-wall':'wall'};
-const iconSources = item => {
-  const name = iconAliases[item] || item;
-  return [iconBase+'base/icons/'+encodeURIComponent(name)+'.png', iconBase+'space-age/icons/'+encodeURIComponent(name)+'.png'];
-};
-const iconURL = item => iconSources(item)[0];
+const iconURL = item => '/api/fleet/platforms/icon?item='+encodeURIComponent(item);
 const qualityClass = quality => quality && quality !== 'normal' ? ' quality-'+encodeURIComponent(quality) : '';
 const qualityTag = quality => quality && quality !== 'normal' ? '<span class="fac-quality quality-'+escapeHTML(quality)+'">'+escapeHTML(quality.slice(0,3).toUpperCase())+'</span>' : '';
 
 function iconFailed(img) {
-  const item = img.dataset.item || '';
-  const next = Number(img.dataset.try || 0) + 1;
-  const sources = iconSources(item);
-  if (next < sources.length) {
-    img.dataset.try = String(next);
-    img.src = sources[next];
-    return;
-  }
   img.style.display = 'none';
   const fallback = img.nextElementSibling;
   if (fallback) fallback.style.display = 'block';
@@ -898,7 +884,7 @@ function slot(item, signed) {
   const sign = signed && count !== 0 ? (count > 0 ? 'fac-drift-positive' : 'fac-drift-negative') : '';
   const shown = signed ? (count > 0 ? '+' : '') + fmt(count) : fmt(count);
   return '<div class="fac-slot'+qualityClass(item.quality)+' '+sign+'" title="'+label+'">'
-    + '<img src="'+iconURL(item.item)+'" data-item="'+escapeHTML(item.item)+'" data-try="0" alt="" loading="lazy" onerror="iconFailed(this)">'
+    + '<img src="'+iconURL(item.item)+'" alt="" loading="lazy" onerror="iconFailed(this)">'
     + '<span class="fac-fallback">'+escapeHTML(String(item.item||'?').slice(0,3).toUpperCase())+'</span>'
     + qualityTag(item.quality)
     + '<span class="fac-count">'+shown+'</span></div>';

@@ -227,6 +227,7 @@ var fleetRoutes = Routes{
 	// The manager's own copy: every server's meta/cargo/requests, the audit drift, the
 	// freshness, and the resync that sends a planet only its difference.
 	{"FleetPlatformsDetail", "GET", "/fleet/platforms/detail", PlatformsDetailHandler, false},
+	{"FleetPlatformIcon", "GET", "/fleet/platforms/icon", PlatformIconHandler, false},
 	{"FleetPlatformsAudit", "GET", "/fleet/platforms/audit", PlatformsAuditHandler, false},
 	{"FleetPlatformsSync", "GET", "/fleet/platforms/sync-status", PlatformsSyncStatusHandler, false},
 	{"FleetPlatformsResync", "POST", "/fleet/platforms/resync", RequireAdmin(PlatformsResyncHandler), false},
