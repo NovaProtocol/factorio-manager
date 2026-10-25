@@ -15,9 +15,10 @@ import (
 )
 
 const (
-	platformIconTTL       = 24 * time.Hour
-	platformIconMaxBytes  = 1 << 20
-	platformIconUserAgent = "factorio-fleet-manager icon-cache"
+	platformIconTTL           = 24 * time.Hour
+	platformIconMaxBytes      = 1 << 20
+	platformIconUserAgent     = "factorio-fleet-manager icon-cache"
+	platformIconMissingSuffix = "missing.v2"
 )
 
 var (
@@ -38,7 +39,7 @@ func platformIconLock(item string) *sync.Mutex {
 
 func platformIconPaths(item string) (string, string) {
 	dir := statePath("icons")
-	return filepath.Join(dir, item+".png"), filepath.Join(dir, item+".missing")
+	return filepath.Join(dir, item+".png"), filepath.Join(dir, item+"."+platformIconMissingSuffix)
 }
 
 func cachedPlatformIcon(path string) ([]byte, time.Time, bool) {
@@ -53,14 +54,64 @@ func cachedPlatformIcon(path string) ([]byte, time.Time, bool) {
 	return data, info.ModTime(), true
 }
 
-func fetchPlatformIcon(item string) ([]byte, bool, error) {
-	name := item
-	if name == "stone-wall" {
-		name = "wall"
+var platformWikiIconAliases = map[string]string{
+	"fluoroketone-cold-barrel": "Fluoroketone_(cold)_barrel",
+	"fluoroketone-hot-barrel":  "Fluoroketone_(hot)_barrel",
+}
+
+func platformIconCandidates(item string) []string {
+	candidates := []string{item}
+	for _, alternate := range []string{
+		strings.ReplaceAll(item, "_", "-"),
+		strings.ReplaceAll(item, "-", "_"),
+	} {
+		seen := false
+		for _, candidate := range candidates {
+			if candidate == alternate {
+				seen = true
+				break
+			}
+		}
+		if !seen {
+			candidates = append(candidates, alternate)
+		}
 	}
+	return candidates
+}
+
+func platformWikiIconName(item string) string {
+	normalized := strings.ReplaceAll(item, "_", "-")
+	if alias, known := platformWikiIconAliases[normalized]; known {
+		return alias
+	}
+	parts := strings.Split(normalized, "-")
+	for index, part := range parts {
+		parts[index] = strings.ToLower(part)
+	}
+	if parts[0] != "" {
+		parts[0] = strings.ToUpper(parts[0][:1]) + parts[0][1:]
+	}
+	return strings.Join(parts, "_")
+}
+
+func fetchPlatformIcon(item string) ([]byte, bool, error) {
 	var lastErr error
-	for _, source := range []string{"base", "space-age"} {
-		url := "https://raw.githubusercontent.com/deniszholob/icons-factorio/main/factorio-icons/" + source + "/icons/" + name + ".png"
+	sources := []string{}
+	for _, candidate := range platformIconCandidates(item) {
+		name := candidate
+		if name == "stone-wall" || name == "stone_wall" {
+			name = "wall"
+		}
+		sources = append(sources,
+			"https://raw.githubusercontent.com/deniszholob/icons-factorio/main/factorio-icons/base/icons/"+name+".png",
+			"https://raw.githubusercontent.com/deniszholob/icons-factorio/main/factorio-icons/space-age/icons/"+name+".png",
+		)
+	}
+	for _, candidate := range platformIconCandidates(item) {
+		wiki := platformWikiIconName(candidate)
+		sources = append(sources, "https://wiki.factorio.com/images/thumb/"+wiki+".png/32px-"+wiki+".png")
+	}
+	for _, url := range sources {
 		req, err := http.NewRequest(http.MethodGet, url, nil)
 		if err != nil {
 			lastErr = err
@@ -147,7 +198,7 @@ func PlatformIconHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	if _, modified, ok := cachedPlatformIcon(missingPath); ok && time.Since(modified) < platformIconTTL {
 		w.Header().Set("X-Platform-Icon-Cache", "missing")
-		w.Header().Set("Cache-Control", "public, max-age=3600")
+		w.Header().Set("Cache-Control", "no-store")
 		http.NotFound(w, r)
 		return
 	}
@@ -163,7 +214,7 @@ func PlatformIconHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	if _, modified, ok := cachedPlatformIcon(missingPath); ok && time.Since(modified) < platformIconTTL {
 		w.Header().Set("X-Platform-Icon-Cache", "missing")
-		w.Header().Set("Cache-Control", "public, max-age=3600")
+		w.Header().Set("Cache-Control", "no-store")
 		http.NotFound(w, r)
 		return
 	}
@@ -202,6 +253,6 @@ func PlatformIconHandler(w http.ResponseWriter, r *http.Request) {
 		log.Printf("platform icons: could not record missing %s: %v", item, err)
 	}
 	w.Header().Set("X-Platform-Icon-Cache", "missing")
-	w.Header().Set("Cache-Control", "public, max-age=3600")
+	w.Header().Set("Cache-Control", "no-store")
 	http.NotFound(w, r)
 }
