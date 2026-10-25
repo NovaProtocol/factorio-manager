@@ -125,6 +125,14 @@ func NewRouter() *mux.Router {
 		Methods("GET").
 		Name("Platforms").
 		HandlerFunc(PlatformsPage)
+	mainRouter.Path("/planets").
+		Methods("GET").
+		Name("Planets").
+		HandlerFunc(PlanetsPage)
+	mainRouter.Path("/game").
+		Methods("GET").
+		Name("Game").
+		HandlerFunc(GamePage)
 
 	// catch all route
 	mainRouter.PathPrefix("/").
@@ -223,6 +231,8 @@ var fleetRoutes = Routes{
 	{"FleetPlatformsSync", "GET", "/fleet/platforms/sync-status", PlatformsSyncStatusHandler, false},
 	{"FleetPlatformsResync", "POST", "/fleet/platforms/resync", RequireAdmin(PlatformsResyncHandler), false},
 	{"FleetPlatformsCreate", "POST", "/fleet/platforms/create", RequireAdmin(PlatformsCreateHandler), false},
+	{"FleetPlatformsCheck", "GET", "/fleet/platforms/check", PlatformsCheckHandler, false},
+	{"FleetPlatformsRebuild", "POST", "/fleet/platforms/rebuild", RequireAdmin(PlatformsRebuildHandler), false},
 	{"FleetEvents", "GET", "/fleet/events", FleetEventsHandler, false},
 	{"FleetPlatformPositions", "GET", "/fleet/platform-positions", PlatformPositionsHandler, false},
 	{"FleetResearchUDP", "GET", "/fleet/research-udp", ResearchUpdateHandler, false},

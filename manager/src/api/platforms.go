@@ -431,6 +431,29 @@ func handlePlatformUDP(raw []byte) {
 			createFleetPlatform(instance, payload.Name, payload.Location)
 		})
 
+	case "platform_launch_request":
+		// A player used the in-game new-platform button on a planet that is not the
+		// starter-hub production planet. The local request was removed; schedule it on the
+		// production planet, where the silo actually has a starter pack to launch.
+		var payload struct {
+			Instance string `json:"instance"`
+			Surface  string `json:"surface"`
+		}
+		if err := json.Unmarshal(raw, &payload); err != nil {
+			return
+		}
+		// Recreate the request on the production planet's own silo; do not create the
+		// platform directly. Nauvis's factory launches it, and the native-platform event
+		// then creates the real platform on the space server.
+		target, known := registry.Get("nauvis")
+		if !known {
+			log.Printf("platforms: launch request from %s but no nauvis server", payload.Surface)
+			return
+		}
+		if _, err := callMod(target, "queue_launch_request", map[string]any{}); err != nil {
+			log.Printf("platforms: nauvis refused the launch request from %s: %v", payload.Surface, err)
+		}
+
 	case "platform_layout":
 		// A building was placed or removed on the real platform. Take the layout from the
 		// event so the push does not wait for the next full meta, then read the new list
@@ -631,6 +654,100 @@ func PlatformsSyncStatusHandler(w http.ResponseWriter, r *http.Request) {
 // PlatformsPage is the platform board. The interface's React bundle predates this
 // feature, so the page is self-contained: it reads the same authenticated API and issues
 // the same resync call a future page would.
+// PlatformsCheckHandler compares every planet copy's live cargo, requests and bay count
+// with the space server's current platform data.
+func PlatformsCheckHandler(w http.ResponseWriter, r *http.Request) {
+	space, known := spaceInstance()
+	if !known {
+		fail(w, http.StatusConflict, "no space server in the fleet")
+		return
+	}
+	platformState.mu.RLock()
+	realGroups := map[string][]platformCopy{}
+	for _, copy := range platformState.instances[space.ID] {
+		realGroups[copy.Meta.Name] = append(realGroups[copy.Meta.Name], *copy)
+	}
+	platformState.mu.RUnlock()
+	for name := range realGroups {
+		group := realGroups[name]
+		sort.Slice(group, func(i, j int) bool { return group[i].Meta.Index < group[j].Meta.Index })
+	}
+
+	out := []map[string]any{}
+	for _, node := range registry.Hosted() {
+		if node.ID == space.ID {
+			continue
+		}
+		raw, err := callMod(node, "platform_check")
+		if err != nil {
+			out = append(out, map[string]any{"instance": node.ID, "error": err.Error()})
+			continue
+		}
+		var copies []struct {
+			Name     string            `json:"name"`
+			Index    uint32            `json:"index"`
+			Bays     *int              `json:"bays"`
+			Cargo    []platformItem    `json:"cargo"`
+			Requests []platformRequest `json:"requests"`
+		}
+		if err := json.Unmarshal(raw, &copies); err != nil {
+			out = append(out, map[string]any{"instance": node.ID, "error": "unreadable platform_check: " + err.Error()})
+			continue
+		}
+		byName := map[string][]int{}
+		for i := range copies {
+			byName[copies[i].Name] = append(byName[copies[i].Name], i)
+		}
+		for name := range byName {
+			sort.Slice(byName[name], func(i, j int) bool { return copies[byName[name][i]].Index < copies[byName[name][j]].Index })
+		}
+		issues := []string{}
+		for name, reals := range realGroups {
+			have := byName[name]
+			for i, real := range reals {
+				if i >= len(have) {
+					issues = append(issues, name+": missing copy")
+					continue
+				}
+				copy := copies[have[i]]
+				if len(diffItems(real.Cargo, copy.Cargo)) > 0 {
+					issues = append(issues, name+": cargo mismatch")
+				}
+				if !sameRequests(real.Requests, copy.Requests) {
+					issues = append(issues, name+": request mismatch")
+				}
+				if real.Meta.Bays != nil && copy.Bays != nil && *real.Meta.Bays != *copy.Bays {
+					issues = append(issues, name+": bay mismatch")
+				}
+			}
+		}
+		out = append(out, map[string]any{"instance": node.ID, "issues": issues})
+	}
+	WriteResponse(w, out)
+}
+
+// PlatformsRebuildHandler destroys every planet's copies and asks the normal mirror to
+// recreate them from the space server.
+func PlatformsRebuildHandler(w http.ResponseWriter, r *http.Request) {
+	space, known := spaceInstance()
+	if !known {
+		fail(w, http.StatusConflict, "no space server in the fleet")
+		return
+	}
+	failed := map[string]string{}
+	for _, node := range registry.Hosted() {
+		if node.ID == space.ID {
+			continue
+		}
+		if _, err := callMod(node, "rebuild_platforms", map[string]any{}); err != nil {
+			failed[node.ID] = err.Error()
+		}
+	}
+	time.Sleep(3 * time.Second)
+	go pushPlatforms()
+	WriteResponse(w, map[string]any{"queued": true, "failed": failed})
+}
+
 // PlatformsCreateHandler creates a real platform on the space server from any planet's
 // request. The user does not need to be on the launch planet: the space server is the
 // authority, and the launch planet only gets the normal mirror copy.
@@ -670,20 +787,27 @@ const platformsPageHTML = `<!doctype html>
 <style>
 body{font:14px/1.4 system-ui,sans-serif;background:#16191d;color:#d8dee6;margin:0;padding:24px}
 h1{font-size:18px;font-weight:600;margin:0 0 16px}
+.tabs a{color:#9fb3c8;text-decoration:none;margin-right:18px;padding:6px 0}
+.tabs a:hover{color:#fff}
+.ico{width:16px;height:16px;vertical-align:middle;margin-right:4px}
 h2{font-size:15px;margin:24px 0 8px;color:#9fb3c8}
 table{border-collapse:collapse;width:100%;margin-bottom:8px}
 th,td{text-align:left;padding:6px 10px;border-bottom:1px solid #2a3038}
 th{color:#8fa3b8;font-weight:500;font-size:12px;text-transform:uppercase;letter-spacing:.04em}
 tr:hover td{background:#1c2127}
 .bad{color:#e06c75}.ok{color:#98c379}.muted{color:#6b7a8c}
-#resync{background:#2c6e49;color:#fff;border:0;border-radius:4px;padding:8px 14px;cursor:pointer}
-#resync:disabled{opacity:.5;cursor:default}
+#resync,#check{background:#2c6e49;color:#fff;border:0;border-radius:4px;padding:8px 14px;cursor:pointer;margin-right:6px}
+#rebuild{background:#8a3b3b;color:#fff;border:0;border-radius:4px;padding:8px 14px;cursor:pointer}
+#resync:disabled,#check:disabled,#rebuild:disabled{opacity:.5;cursor:default}
 pre{background:#1c2127;padding:10px;border-radius:4px;overflow:auto;font-size:12px}
 </style></head>
 <body>
+<div class="tabs"><a href="/game">Game</a><a href="/platforms">Platforms</a><a href="/planets">Planets</a></div>
 <h1>Platform logistics</h1>
 <p class="muted">Cargo, requests and drift, as the manager last received them from each server.</p>
 <button id="resync">Resync copies from space</button>
+<button id="check">Check copies</button>
+<button id="rebuild">Force rebuild copies</button>
 <div style="margin:16px 0 8px">
   <input id="new_name" placeholder="New platform name" style="padding:7px 9px;border-radius:4px;border:1px solid #2a3038;background:#1c2127;color:#d8dee6">
   <select id="new_planet" style="padding:7px 9px;border-radius:4px;border:1px solid #2a3038;background:#1c2127;color:#d8dee6">
@@ -699,6 +823,7 @@ pre{background:#1c2127;padding:10px;border-radius:4px;overflow:auto;font-size:12
 <div id="app">Loading…</div>
 <script>
 const fmt = n => (n||0).toLocaleString();
+const icon = item => '<img class="ico" src="https://wiki.factorio.com/images/thumb/'+encodeURIComponent(item)+'.png/32px-'+encodeURIComponent(item)+'.png" onerror="this.style.display=\'none\'">';
 async function load() {
   const app = document.getElementById('app');
   try {
@@ -708,8 +833,8 @@ async function load() {
     if (!views.length) { app.textContent = 'No platform data yet. The mod pushes every 10 s once a server is up.'; return; }
     app.innerHTML = views.map(view => {
       const rows = (view.platforms||[]).map(p => {
-        const cargo = (p.cargo||[]).map(c => c.item + (c.quality && c.quality !== 'normal' ? ' ['+c.quality+']' : '') + ' × ' + fmt(c.count)).join(', ') || '<span class="muted">empty</span>';
-        const reqs = (p.requests||[]).map(c => c.item + ' × ' + fmt(c.count)).join(', ') || '<span class="muted">none</span>';
+        const cargo = (p.cargo||[]).map(c => icon(c.item) + escapeHTML(c.item) + (c.quality && c.quality !== 'normal' ? ' ['+escapeHTML(c.quality)+']' : '') + ' × ' + fmt(c.count)).join(', ') || '<span class="muted">empty</span>';
+        const reqs = (p.requests||[]).map(c => icon(c.item) + ' ' + escapeHTML(c.item) + ' × ' + fmt(c.count)).join(', ') || '<span class="muted">none</span>';
         return '<tr><td>'+(p.index||'')+'</td><td>'+escapeHTML(p.name||'')+'</td><td>'+escapeHTML(p.state||'')+'</td><td>'+escapeHTML(p.location||'')+'</td><td>'+fmt(p.distance)+'</td><td>'+cargo+'</td><td>'+reqs+'</td></tr>';
       }).join('');
       const diff = Object.entries(view.audit_diff||{}).map(([k,v]) => k+' '+ (v>0?'+':'')+v).join(', ');
@@ -726,6 +851,25 @@ document.getElementById('resync').onclick = async () => {
   button.disabled = true; out.textContent = 'Pulling dumps and applying differences…';
   try {
     const response = await fetch('/api/fleet/platforms/resync', {method:'POST', credentials:'same-origin'});
+    out.textContent = JSON.stringify(await response.json(), null, 2);
+    await load();
+  } catch (e) { out.textContent = String(e); }
+  button.disabled = false;
+};
+document.getElementById('check').onclick = async () => {
+  const button = document.getElementById('check'); const out = document.getElementById('out');
+  button.disabled = true; out.textContent = 'Checking live platform contents…';
+  try {
+    const response = await fetch('/api/fleet/platforms/check', {credentials:'same-origin'});
+    out.textContent = JSON.stringify(await response.json(), null, 2);
+  } catch (e) { out.textContent = String(e); }
+  button.disabled = false;
+};
+document.getElementById('rebuild').onclick = async () => {
+  const button = document.getElementById('rebuild'); const out = document.getElementById('out');
+  button.disabled = true; out.textContent = 'Destroying and recreating copies…';
+  try {
+    const response = await fetch('/api/fleet/platforms/rebuild', {method:'POST', credentials:'same-origin'});
     out.textContent = JSON.stringify(await response.json(), null, 2);
     await load();
   } catch (e) { out.textContent = String(e); }
