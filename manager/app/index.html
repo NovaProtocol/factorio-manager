@@ -13,25 +13,9 @@
         <link rel="stylesheet" type="text/css" href="./style.css">
     </head>
     <body class="bg-black">
-<a id="game-launcher" href="/game" style="position:fixed;right:14px;bottom:14px;z-index:99999;background:#2c6e49;color:#fff;text-decoration:none;border-radius:6px;padding:10px 16px;font:600 14px system-ui,sans-serif;box-shadow:0 4px 14px rgba(0,0,0,.4)">Game</a>
         <div id="app"></div>
         <div id="modal-root"></div>
         <!-- Main application -->
         <script src="./bundle.js"></script>
-    <script>
-(function () {
-  function addGame() {
-    var nav = document.querySelector('nav');
-    if (!nav || document.getElementById('game-nav')) return;
-    var link = document.createElement('a');
-    link.id = 'game-nav';
-    link.href = '/game';
-    link.textContent = 'Game';
-    link.style.cssText = 'color:#9fb3c8;text-decoration:none;margin-left:16px';
-    nav.appendChild(link);
-  }
-  setInterval(addGame, 1000);
-})();
-</script>
 </body>
 </html>
