@@ -407,10 +407,9 @@ func handlePlatformUDP(raw []byte) {
 		requestAutoResync(instance)
 
 	case "platform_create":
-		// A planet kept a native platform it found in its own save and asked the fleet to
-		// adopt it: a player launched a starter pack there. The space server is where real
-		// platforms live, so create it there; the next push turns the planet's platform
-		// into its protected copy.
+		// A planet removed a native platform it should not own. The space server is where
+		// real platforms live, so create it there under the same name; the next mirror push
+		// turns the planet's platform into a protected copy.
 		var payload struct {
 			Name     string `json:"name"`
 			Location string `json:"location"`
@@ -421,29 +420,6 @@ func handlePlatformUDP(raw []byte) {
 		safeGo("platform create", func() {
 			createFleetPlatform(instance, payload.Name, payload.Location)
 		})
-
-	case "platform_launch_request":
-		// A player used the in-game new-platform button on a planet that is not the
-		// starter-hub production planet. The local request was removed; schedule it on the
-		// production planet, where the silo actually has a starter pack to launch.
-		var payload struct {
-			Instance string `json:"instance"`
-			Surface  string `json:"surface"`
-		}
-		if err := json.Unmarshal(raw, &payload); err != nil {
-			return
-		}
-		// Recreate the request on the production planet's own silo; do not create the
-		// platform directly. Nauvis's factory launches it, and the native-platform event
-		// then creates the real platform on the space server.
-		target, known := registry.Get("nauvis")
-		if !known {
-			log.Printf("platforms: launch request from %s but no nauvis server", payload.Surface)
-			return
-		}
-		if _, err := callMod(target, "queue_launch_request", map[string]any{}); err != nil {
-			log.Printf("platforms: nauvis refused the launch request from %s: %v", payload.Surface, err)
-		}
 
 	case "platform_layout":
 		// A building was placed or removed on the real platform. Take the layout from the
@@ -516,7 +492,24 @@ func createFleetPlatform(source, name, location string) {
 	}
 
 	log.Printf("platforms: space created %s for %s: %v", name, source, result)
+
+	// The space server now has the platform, but the node's platform cache and the planet's
+	// native-platform deletion both take a moment to settle. Push once immediately for the
+	// common case, then again after the game has advanced a few ticks so the created platform
+	// is really in the list and the deleted native one is gone.
+	platformsMu.Lock()
+	platformsLast = ""
+	platformsLastPush = time.Time{}
+	platformsMu.Unlock()
 	go pushPlatforms()
+	go func() {
+		time.Sleep(3 * time.Second)
+		platformsMu.Lock()
+		platformsLast = ""
+		platformsLastPush = time.Time{}
+		platformsMu.Unlock()
+		pushPlatforms()
+	}()
 }
 
 func (s *platformStore) touchEpoch(instance, epoch string, seq uint64) {
