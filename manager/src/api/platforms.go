@@ -760,7 +760,9 @@ func PlatformsCheckHandler(w http.ResponseWriter, r *http.Request) {
 
 	out := []map[string]any{}
 	for _, node := range registry.Hosted() {
-		if node.ID == space.ID {
+		// Only a planet holds copies. A custom or editor instance holds none, and its empty
+		// answer is a JSON object rather than an array, which this handler cannot read.
+		if node.ID == space.ID || node.Kind != "planet" {
 			continue
 		}
 		raw, err := callMod(node, "platform_check")
@@ -821,7 +823,9 @@ func PlatformsRebuildHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	failed := map[string]string{}
 	for _, node := range registry.Hosted() {
-		if node.ID == space.ID {
+		// A planet holds copies; a custom or editor instance has none to rebuild, and the
+		// mirror would refuse it as "not a planet" anyway.
+		if node.ID == space.ID || node.Kind != "planet" {
 			continue
 		}
 		if _, err := callMod(node, "rebuild_platforms", map[string]any{}); err != nil {
