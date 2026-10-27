@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/OpenFactorioServerManager/factorio-server-manager/nodes"
@@ -139,7 +140,51 @@ func copyIndexFor(instance, name string, ordinal int) (uint32, bool) {
 var (
 	cargoSyncMu sync.Mutex
 	cargoSyncAt = map[string]time.Time{}
+
+	// Round-robin position for the background sweep.
+	cargoSweepNext int64
 )
+
+// startCargoSweep walks one platform every ten seconds. The hub-dump trigger only fires when
+// the real cargo changes; a platform the player has not touched never converges, and a copy
+// created with a starter pack keeps those items for ever. This closes that gap.
+func startCargoSweep() {
+	safeGo("cargo sweep", func() {
+		ticker := time.NewTicker(10 * time.Second)
+		defer ticker.Stop()
+		for range ticker.C {
+			syncNextPlatformCargo()
+		}
+	})
+}
+
+func syncNextPlatformCargo() {
+	space, known := spaceInstance()
+	if !known {
+		return
+	}
+	type ref struct {
+		name  string
+		index uint32
+	}
+	platformState.mu.RLock()
+	all := make([]ref, 0, 32)
+	for _, copy := range platformState.instances[space.ID] {
+		all = append(all, ref{name: copy.Meta.Name, index: copy.Meta.Index})
+	}
+	platformState.mu.RUnlock()
+	if len(all) == 0 {
+		return
+	}
+	sort.Slice(all, func(i, j int) bool { return all[i].index < all[j].index })
+	next := int(atomic.AddInt64(&cargoSweepNext, 1)-1) % len(all)
+	entry := all[next]
+	ordinal, bays := ordinalAndBays(space.ID, entry.name, entry.index)
+	if ordinal == 0 {
+		return
+	}
+	syncPlatformCargo(space, entry.name, entry.index, ordinal, bays)
+}
 
 // queueCargoSync makes at most one sync per platform per ten seconds. A busy hub changes
 // weight constantly (pods, building), and every change must not turn into six RCON calls.
