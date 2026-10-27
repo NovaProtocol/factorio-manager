@@ -6,6 +6,8 @@ import (
 	"log"
 	"sort"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/OpenFactorioServerManager/factorio-server-manager/nodes"
 )
@@ -132,6 +134,56 @@ func copyIndexFor(instance, name string, ordinal int) (uint32, bool) {
 		return 0, false
 	}
 	return group[ordinal-1].Meta.Index, true
+}
+
+var (
+	cargoSyncMu sync.Mutex
+	cargoSyncAt = map[string]time.Time{}
+)
+
+// queueCargoSync makes at most one sync per platform per ten seconds. A busy hub changes
+// weight constantly (pods, building), and every change must not turn into six RCON calls.
+func queueCargoSync(name string, index uint32) {
+	key := fmt.Sprintf("%s|%d", name, index)
+	cargoSyncMu.Lock()
+	if time.Since(cargoSyncAt[key]) < 10*time.Second {
+		cargoSyncMu.Unlock()
+		return
+	}
+	cargoSyncAt[key] = time.Now()
+	cargoSyncMu.Unlock()
+
+	safeGo("cargo sync", func() {
+		space, known := spaceInstance()
+		if !known {
+			return
+		}
+		ordinal, bays := ordinalAndBays(space.ID, name, index)
+		if ordinal == 0 {
+			return
+		}
+		syncPlatformCargo(space, name, index, ordinal, bays)
+	})
+}
+
+// ordinalAndBays finds the real platform's position among platforms of the same name and
+// the bay count the manager has for it.
+func ordinalAndBays(instance, name string, index uint32) (int, *int) {
+	platformState.mu.RLock()
+	defer platformState.mu.RUnlock()
+	group := make([]*platformCopy, 0, 4)
+	for _, copy := range platformState.instances[instance] {
+		if copy.Meta.Name == name {
+			group = append(group, copy)
+		}
+	}
+	sort.Slice(group, func(i, j int) bool { return group[i].Meta.Index < group[j].Meta.Index })
+	for i, copy := range group {
+		if copy.Meta.Index == index {
+			return i + 1, copy.Meta.Bays
+		}
+	}
+	return 0, nil
 }
 
 // syncPlatformCargo makes every copy's hub hold exactly what the real one holds.
