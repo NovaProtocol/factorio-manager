@@ -1,9 +1,13 @@
 package api
 
 import (
+	"encoding/json"
+	"fmt"
 	"log"
 	"sort"
 	"strings"
+
+	"github.com/OpenFactorioServerManager/factorio-server-manager/nodes"
 )
 
 // Applying a real hub's logistic request list to every planet copy.
@@ -73,5 +77,97 @@ func applyRequestsToCopies(source, name string, index uint32, requests []platfor
 			continue
 		}
 		log.Printf("[%s]: requests for %s: %s", node.ID, name, strings.TrimSpace(string(answer)))
+	}
+
+	// The same event is the natural moment to make the copy's cargo match the real hub:
+	// the platform is about to launch for these requests, and a landing pad can only be
+	// served from what the copy actually holds. The full resync does this too, but it
+	// reads every platform on every server and took over ten minutes here.
+	syncPlatformCargo(space, name, index, ordinal, bays)
+}
+
+// dumpPlatform reads one platform's full hub, one page at a time.
+func dumpPlatform(node nodes.Node, index uint32) (platformDump, error) {
+	var all platformDump
+	cursor := 0
+	for pages := 0; pages < 2000; pages++ {
+		raw, err := callMod(node, "platform_hub_dump", map[string]any{
+			"index": index, "cursor": cursor, "limit": 200,
+		})
+		if err != nil {
+			return all, err
+		}
+		var page platformDump
+		if err := json.NewDecoder(strings.NewReader(string(raw))).Decode(&page); err != nil {
+			return all, err
+		}
+		if !page.OK && page.Error != "" {
+			return all, fmt.Errorf("%s", page.Error)
+		}
+		all.Instance = page.Instance
+		all.Platform = page.Platform
+		all.Cargo = append(all.Cargo, page.Cargo...)
+		all.Requests = page.Requests
+		if page.Done || page.Next <= cursor {
+			break
+		}
+		cursor = page.Next
+	}
+	return all, nil
+}
+
+// copyIndexFor finds the copy's local index by the same name/ordinal pairing the copy
+// builder uses.
+func copyIndexFor(instance, name string, ordinal int) (uint32, bool) {
+	platformState.mu.RLock()
+	group := make([]*platformCopy, 0, 4)
+	for _, copy := range platformState.instances[instance] {
+		if copy.Meta.Name == name {
+			group = append(group, copy)
+		}
+	}
+	platformState.mu.RUnlock()
+	sort.Slice(group, func(i, j int) bool { return group[i].Meta.Index < group[j].Meta.Index })
+	if ordinal < 1 || ordinal > len(group) {
+		return 0, false
+	}
+	return group[ordinal-1].Meta.Index, true
+}
+
+// syncPlatformCargo makes every copy's hub hold exactly what the real one holds.
+func syncPlatformCargo(space nodes.Node, name string, index uint32, ordinal int, bays *int) {
+	real, err := dumpPlatform(space, index)
+	if err != nil {
+		log.Printf("[space]: cargo read for %s failed: %v", name, err)
+		return
+	}
+
+	for _, node := range registry.Hosted() {
+		if node.ID == space.ID {
+			continue
+		}
+		copyIndex, ok := copyIndexFor(node.ID, name, ordinal)
+		if !ok {
+			continue
+		}
+		copyDump, err := dumpPlatform(node, copyIndex)
+		if err != nil {
+			log.Printf("[%s]: cargo read for the copy of %s failed: %v", node.ID, name, err)
+			continue
+		}
+		ops := diffItems([]platformItem(real.Cargo), []platformItem(copyDump.Cargo))
+		if len(ops) == 0 {
+			continue
+		}
+		payload := map[string]any{"platform": name, "ordinal": ordinal, "ops": ops}
+		if bays != nil {
+			payload["bays"] = *bays
+		}
+		answer, err := callMod(node, "apply_cargo_delta", payload)
+		if err != nil {
+			log.Printf("[%s]: cargo for %s failed: %v", node.ID, name, err)
+			continue
+		}
+		log.Printf("[%s]: cargo for %s: %s", node.ID, name, strings.TrimSpace(string(answer)))
 	}
 }
