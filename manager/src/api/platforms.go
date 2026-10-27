@@ -485,6 +485,32 @@ func handlePlatformUDP(raw []byte) {
 			createFleetPlatform(instance, payload.Name, payload.Location)
 		})
 
+	case "platform_request_moved":
+		// A pending request was named on the wrong planet server: that server deleted it and
+		// asks us to recreate it on the server that owns the planet, then to ack the move.
+		var payload struct {
+			ID          string `json:"id"`
+			Name        string `json:"name"`
+			Planet      string `json:"planet"`
+			StarterPack string `json:"starter_pack"`
+			Quality     string `json:"quality"`
+		}
+		if err := json.Unmarshal(raw, &payload); err != nil {
+			return
+		}
+		if payload.ID == "" || payload.Name == "" || payload.Planet == "" {
+			log.Printf("[%s]: platform_request_moved is missing a field: %s", instance, string(raw))
+			return
+		}
+		queueRequestMove(requestMove{
+			ID:          payload.ID,
+			Name:        payload.Name,
+			Planet:      payload.Planet,
+			StarterPack: payload.StarterPack,
+			Quality:     payload.Quality,
+			Origin:      instance,
+		})
+
 	case "platform_layout":
 		// A building was placed or removed on the real platform. Take the layout from the
 		// event so the push does not wait for the next full meta, then read the new list
