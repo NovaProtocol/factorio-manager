@@ -460,15 +460,26 @@ func handlePlatformUDP(raw []byte) {
 		handlePlatformPod(raw, instance)
 
 	case "platform_requests":
-		// A hub's logistic filters changed. The request hash in the periodic meta is
-		// enough to notice it eventually; this is the event that makes it immediate.
+		// A hub's logistic filters changed. The mod sends the new list with the event, so
+		// the copies are repaired directly. The old path answered with a full fleet resync,
+		// which reads every instance and can take minutes: a station's requests sat on the
+		// real hub while every planet copy stayed empty.
 		var payload struct {
-			Name string `json:"name"`
+			Name     string            `json:"name"`
+			Index    uint32            `json:"index"`
+			Requests []platformRequest `json:"requests"`
+			Bays     *int              `json:"bays"`
 		}
 		if err := json.Unmarshal(raw, &payload); err != nil || payload.Name == "" {
 			return
 		}
-		requestAutoResync(instance)
+		if payload.Requests != nil {
+			safeGo("platform requests", func() {
+				applyRequestsToCopies(instance, payload.Name, payload.Index, payload.Requests, payload.Bays)
+			})
+		} else {
+			requestAutoResync(instance)
+		}
 
 	case "platform_create":
 		// A planet removed a native platform it should not own. The space server is where
