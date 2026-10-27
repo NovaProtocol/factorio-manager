@@ -58,6 +58,14 @@ func StartLuaUDP() {
 
 	log.Printf("lua udp: listening on %s for server-side events", addr)
 
+	// The store that turns the platform pushes into a durable picture, so the interface
+	// still shows the fleet after a manager restart.
+	startPlatformStore()
+
+	// Copies converge even when the real platform is standing still: one platform every ten
+	// seconds, round-robin. The hub-dump trigger only covers platforms whose cargo changes.
+	startCargoSweep()
+
 	// The platform stream is continuous (10 Hz metadata from every server, positions at
 	// 2 Hz, hub pages), so a reader that does the work inline falls behind and the kernel
 	// drops datagrams: the manager's socket had 1284 drops, which is why a hub edit's
