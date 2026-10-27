@@ -58,19 +58,44 @@ func StartLuaUDP() {
 
 	log.Printf("lua udp: listening on %s for server-side events", addr)
 
-	// The store that turns the platform pushes into a durable picture, so the interface
-	// still shows the fleet after a manager restart.
-	startPlatformStore()
+	// The platform stream is continuous (10 Hz metadata from every server, positions at
+	// 2 Hz, hub pages), so a reader that does the work inline falls behind and the kernel
+	// drops datagrams: the manager's socket had 1284 drops, which is why a hub edit's
+	// platform_requests event never arrived and the copies were never updated.
+	//
+	// Make the receive buffer large and let the reader do nothing but copy and enqueue.
+	// One worker keeps the order; the queue absorbs the bursts.
+	if err := conn.SetReadBuffer(8 << 20); err != nil {
+		log.Printf("lua udp: could not grow the receive buffer: %v", err)
+	}
+
+	queue := make(chan []byte, 8192)
+	safeGo("lua udp worker", func() {
+		for raw := range queue {
+			handleLuaUDP(raw)
+		}
+	})
 
 	safeGo("lua udp reader", func() {
 		buf := make([]byte, 64*1024)
+		lastDrop := time.Time{}
 		for {
 			n, _, err := conn.ReadFromUDP(buf)
 			if err != nil {
 				log.Printf("lua udp: read failed: %v", err)
+				close(queue)
 				return
 			}
-			handleLuaUDP(buf[:n])
+			raw := make([]byte, n)
+			copy(raw, buf[:n])
+			select {
+			case queue <- raw:
+			default:
+				if time.Since(lastDrop) > time.Minute {
+					lastDrop = time.Now()
+					log.Printf("lua udp: queue full, dropped a datagram (worker behind)")
+				}
+			}
 		}
 	})
 }
