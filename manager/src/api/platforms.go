@@ -456,6 +456,13 @@ func handlePlatformUDP(raw []byte) {
 		platformState.ingestDump(dump)
 		platformState.mu.Unlock()
 
+		// A real hub's cargo changed. The copies need the same cargo, or a landing pad
+		// cannot be served from them. The full resync did this, but it reads every
+		// platform on every server and took over ten minutes; this is one platform.
+		if dump.Done && dump.Instance == "space" {
+			queueCargoSync(dump.Platform.Name, dump.Platform.Index)
+		}
+
 	case "platform_pod":
 		handlePlatformPod(raw, instance)
 
