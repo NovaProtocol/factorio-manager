@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -39,6 +40,11 @@ type rconConn struct {
 	port int
 	pass string
 
+	// One command at a time. The socket carries one response per command, so two callers
+	// interleaving writes get each other's answers -- the game resets the connection, which
+	// is the "housekeeping could not read research: EOF" that appeared once the cargo sweep
+	// and housekeeping ran together.
+	mu   sync.Mutex
 	conn net.Conn
 }
 
@@ -53,6 +59,9 @@ func (r *rconConn) close() {
 // A failed command is retried once on a fresh connection, because the usual cause
 // is the game having restarted underneath a socket that was left open.
 func (r *rconConn) send(command string) (string, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
 	out, err := r.attempt(command)
 	if err == nil {
 		return out, nil
