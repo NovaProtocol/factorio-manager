@@ -269,6 +269,10 @@ func FleetStartHandler(w http.ResponseWriter, r *http.Request) {
 	pushFleetMods()
 
 	fleetOperation()
+	// Seven servers boot one after another and the last is not running for tens of seconds.
+	// The fixed 90-second window lapsed mid-start once and the watchdog killed the fleet
+	// while vulcanus was still opening -- then restarted only vulcanus. Cover the boot.
+	holdWatchdogFor(10 * time.Minute)
 
 	// The space server is the source of truth for platforms, cargo and requests. Start it
 	// first and wait for its platform meta to arrive, then open the planets: a planet that
@@ -623,6 +627,10 @@ func LoadFleetSaveHandler(w http.ResponseWriter, r *http.Request) {
 	// its world in memory and writes it back when it stops, so a saving stop would put the
 	// world being replaced straight back over the one being loaded.
 	fleetOperation()
+	// A load kills, waits, restores and starts; that is minutes, not the 90-second window.
+	// The watchdog killed the fleet halfway through this once, while one server was still
+	// opening.
+	holdWatchdogFor(10 * time.Minute)
 	for _, node := range registry.Hosted() {
 		if health, err := registry.Health(node); err != nil || !health.Running {
 			continue
