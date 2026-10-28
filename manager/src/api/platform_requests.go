@@ -151,11 +151,19 @@ var (
 // the real cargo changes; a platform the player has not touched never converges, and a copy
 // created with a starter pack keeps those items for ever. This closes that gap.
 func startCargoSweep() {
+	log.Printf("cargo sweep: starting, one platform every 10s")
 	safeGo("cargo sweep", func() {
 		ticker := time.NewTicker(10 * time.Second)
 		defer ticker.Stop()
 		for range ticker.C {
-			syncNextPlatformCargo()
+			func() {
+				defer func() {
+					if bad := recover(); bad != nil {
+						log.Printf("cargo sweep: panic: %v", bad)
+					}
+				}()
+				syncNextPlatformCargo()
+			}()
 		}
 	})
 }
@@ -198,6 +206,8 @@ func syncNextPlatformCargo() {
 		return
 	}
 	entry := all[int(atomic.AddInt64(&cargoSweepNext, 1)-1)%len(all)]
+	log.Printf("cargo sweep: %d platform(s), next %s ordinal %d index %d",
+		len(all), entry.name, entry.ordinal, entry.index)
 	syncPlatformCargo(space, entry.name, entry.index, entry.ordinal, entry.bays)
 }
 
