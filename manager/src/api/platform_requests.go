@@ -63,7 +63,10 @@ func applyRequestsToCopies(source, name string, index uint32, requests []platfor
 	}
 
 	for _, node := range registry.Hosted() {
-		if node.ID == space.ID {
+		// Only a planet holds copies. A custom instance is its own world and has no
+		// platform with this name; calling it produced a "no such platform" failure on
+		// every edit.
+		if node.ID == space.ID || node.Kind != "planet" {
 			continue
 		}
 		payload := map[string]any{
@@ -240,7 +243,7 @@ func syncPlatformCargo(space nodes.Node, name string, index uint32, ordinal int,
 	}
 
 	for _, node := range registry.Hosted() {
-		if node.ID == space.ID {
+		if node.ID == space.ID || node.Kind != "planet" {
 			continue
 		}
 		copyIndex, ok := copyIndexFor(node.ID, name, ordinal)
