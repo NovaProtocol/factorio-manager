@@ -33,7 +33,10 @@ type connectorState struct {
 	Weight   *float64            `json:"weight"`
 	Cargo    platformItemList    `json:"cargo"`
 	HasCargo bool                `json:"has_cargo"`
-	Bays     *int                `json:"bays"`
+	// HasRequests separates "the lists are empty" from "this message does not carry them".
+	// Without it a cleared request is never written to the counterpart.
+	HasRequests bool            `json:"has_requests"`
+	Bays        *int            `json:"bays"`
 	Layout   string              `json:"layout"`
 	Incoming platformRequestList `json:"incoming"`
 	Outgoing platformRequestList `json:"outgoing"`
@@ -188,9 +191,10 @@ func applyConnector(target nodes.Node, state connectorState) {
 		"incoming":  state.Incoming,
 		"outgoing":  state.Outgoing,
 		"pad":       state.Pad,
-		"cargo":     state.Cargo,
-		"has_cargo": state.HasCargo,
-		"bays":      state.Bays,
+		"cargo":        state.Cargo,
+		"has_cargo":    state.HasCargo,
+		"has_requests": state.HasRequests,
+		"bays":         state.Bays,
 		"layout":    state.Layout,
 	}
 	raw, err := callMod(target, "connector_apply", payload)
