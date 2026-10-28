@@ -326,61 +326,69 @@ func syncPlatformCargo(space nodes.Node, name string, index uint32, ordinal int,
 		return
 	}
 
-	// The same read carries the real hub's filter list, so the sweep keeps requests in
-	// step as well as cargo. Without this a copy from an older save kept 63 filters while
-	// the real hub had 70 until someone edited it again.
-	if real.Requests != nil {
-		for _, node := range registry.Hosted() {
-			if node.ID == space.ID || node.Kind != "planet" {
-				continue
-			}
-			payload := map[string]any{
-				"platform": name,
-				"ordinal":  ordinal,
-				"requests": real.Requests,
-			}
-			if bays != nil {
-				payload["bays"] = *bays
-			}
-			answer, err := callMod(node, "apply_requests", payload)
-			if err != nil {
-				log.Printf("[%s]: requests for %s failed: %v", node.ID, name, err)
-			} else if refusal := modRefusal(answer); refusal != "" {
-				log.Printf("[%s]: requests for %s refused: %s", node.ID, name, refusal)
-			}
-		}
-	}
-
+	// Each planet is a different server with its own RCON connection, so they sync in
+	// parallel. Sequentially a platform took ~38 seconds and a full cycle eleven minutes;
+	// the verification caught copies mid-cycle.
+	var wg sync.WaitGroup
 	for _, node := range registry.Hosted() {
 		if node.ID == space.ID || node.Kind != "planet" {
 			continue
 		}
-		copyIndex, ok := copyIndexFor(node, name, ordinal)
-		if !ok {
-			continue
-		}
-		copyDump, err := dumpPlatform(node, copyIndex)
-		if err != nil {
-			log.Printf("[%s]: cargo read for the copy of %s failed: %v", node.ID, name, err)
-			continue
-		}
-		ops := diffItems([]platformItem(real.Cargo), []platformItem(copyDump.Cargo))
-		if len(ops) == 0 {
-			continue
-		}
-		payload := map[string]any{"platform": name, "ordinal": ordinal, "ops": ops}
-		if bays != nil {
-			payload["bays"] = *bays
-		}
-		answer, err := callMod(node, "apply_cargo_delta", payload)
-		if err != nil {
-			log.Printf("[%s]: cargo for %s failed: %v", node.ID, name, err)
-			continue
-		}
-		if refusal := modRefusal(answer); refusal != "" {
-			log.Printf("[%s]: cargo for %s refused: %s", node.ID, name, refusal)
-			continue
-		}
-		log.Printf("[%s]: cargo for %s: %s", node.ID, name, strings.TrimSpace(string(answer)))
+		wg.Add(1)
+		go func(node nodes.Node) {
+			defer wg.Done()
+			defer func() {
+				if bad := recover(); bad != nil {
+					log.Printf("[%s]: cargo sync for %s panicked: %v", node.ID, name, bad)
+				}
+			}()
+
+			copyIndex, ok := copyIndexFor(node, name, ordinal)
+			if !ok {
+				return
+			}
+
+			if real.Requests != nil {
+				payload := map[string]any{
+					"platform": name,
+					"ordinal":  ordinal,
+					"requests": real.Requests,
+				}
+				if bays != nil {
+					payload["bays"] = *bays
+				}
+				answer, err := callMod(node, "apply_requests", payload)
+				if err != nil {
+					log.Printf("[%s]: requests for %s failed: %v", node.ID, name, err)
+				} else if refusal := modRefusal(answer); refusal != "" {
+					log.Printf("[%s]: requests for %s refused: %s", node.ID, name, refusal)
+				}
+			}
+
+			copyDump, err := dumpPlatform(node, copyIndex)
+			if err != nil {
+				log.Printf("[%s]: cargo read for the copy of %s failed: %v", node.ID, name, err)
+				return
+			}
+			ops := diffItems([]platformItem(real.Cargo), []platformItem(copyDump.Cargo))
+			if len(ops) == 0 {
+				return
+			}
+			payload := map[string]any{"platform": name, "ordinal": ordinal, "ops": ops}
+			if bays != nil {
+				payload["bays"] = *bays
+			}
+			answer, err := callMod(node, "apply_cargo_delta", payload)
+			if err != nil {
+				log.Printf("[%s]: cargo for %s failed: %v", node.ID, name, err)
+				return
+			}
+			if refusal := modRefusal(answer); refusal != "" {
+				log.Printf("[%s]: cargo for %s refused: %s", node.ID, name, refusal)
+				return
+			}
+			log.Printf("[%s]: cargo for %s: %s", node.ID, name, strings.TrimSpace(string(answer)))
+		}(node)
 	}
+	wg.Wait()
 }
