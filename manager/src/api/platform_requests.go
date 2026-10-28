@@ -178,8 +178,80 @@ func startCargoSweep() {
 				// sweep stopped after z_long_haul_1 and every later platform stayed stale.
 				log.Printf("cargo sweep: %s did not finish in 90s; moving on", ref.name)
 			}
+			checkPlatformWeights()
 		}
 	})
+}
+
+var (
+	weightCheckMu  sync.Mutex
+	weightLoggedAt = map[string]time.Time{}
+)
+
+// checkPlatformWeights compares the scalar every server reports in its periodic meta: the
+// space server is the truth, each copy reports its own. A mismatch is logged once a minute
+// per platform and planet; the item sync is what repairs it.
+func checkPlatformWeights() {
+	space, known := spaceInstance()
+	if !known {
+		return
+	}
+	type entry struct {
+		meta *platformMeta
+	}
+	platformState.mu.RLock()
+	reals := groupStore(platformState.instances[space.ID])
+	copies := map[string]map[string][]*platformCopy{}
+	for _, node := range registry.Hosted() {
+		if node.ID == space.ID || node.Kind != "planet" {
+			continue
+		}
+		copies[node.ID] = groupStore(platformState.instances[node.ID])
+	}
+	platformState.mu.RUnlock()
+
+	weightCheckMu.Lock()
+	defer weightCheckMu.Unlock()
+	now := time.Now()
+	for name, realsForName := range reals {
+		for ordinal, real := range realsForName {
+			if real.Meta.Weight == nil {
+				continue
+			}
+			for instance, groups := range copies {
+				group := groups[name]
+				if ordinal >= len(group) {
+					continue
+				}
+				copy := group[ordinal]
+				if copy.Meta.Weight == nil || *copy.Meta.Weight == *real.Meta.Weight {
+					continue
+				}
+				key := instance + "|" + name + "|" + fmt.Sprint(real.Meta.Index)
+				if now.Sub(weightLoggedAt[key]) < time.Minute {
+					continue
+				}
+				weightLoggedAt[key] = now
+				log.Printf("[%s]: weight mismatch %s: real=%.1f copy=%.1f", instance, name,
+					*real.Meta.Weight, *copy.Meta.Weight)
+			}
+		}
+	}
+}
+
+// groupStore groups a store's platforms by name, ordered by index, the same pairing the
+// copy builder uses.
+func groupStore(copies map[string]*platformCopy) map[string][]*platformCopy {
+	out := map[string][]*platformCopy{}
+	for _, copy := range copies {
+		out[copy.Meta.Name] = append(out[copy.Meta.Name], copy)
+	}
+	for name := range out {
+		sort.Slice(out[name], func(i, j int) bool {
+			return out[name][i].Meta.Index < out[name][j].Meta.Index
+		})
+	}
+	return out
 }
 
 type platformRef struct {
