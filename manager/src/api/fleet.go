@@ -77,6 +77,16 @@ type fleetWorld struct {
 	Name     string   `json:"name"`
 	Kind     string   `json:"kind"`
 	Surfaces []string `json:"surfaces,omitempty"`
+	// The file the game itself wrote for this world, and the tick it held when it did.
+	// The entry is the id so a load has a stable target; this says what it actually is.
+	Save string `json:"save,omitempty"`
+	Tick uint64 `json:"tick,omitempty"`
+}
+
+// fleetSaveMeta is what the game told us about the save it wrote.
+type fleetSaveMeta struct {
+	file string
+	tick uint64
 }
 
 func settingsSnapshot() (json.RawMessage, []byte) {
@@ -447,10 +457,31 @@ func takeFleetSave(name string) error {
 	// Every server writes its save before anything is copied, so the archive is one
 	// moment of the world rather than six moments an interval apart.
 	saved := map[string]bool{}
+	named := map[string]fleetSaveMeta{}
 	for _, node := range servers {
 		if !isRunning(node.ID) {
 			continue
 		}
+
+		// Ask the server for a save with a name we chose. The game writes that file itself,
+		// so the archive can record exactly which file belongs to which world instead of
+		// taking whatever the current save happens to be called.
+		saveName := fmt.Sprintf("%s_%s", node.ID, time.Now().UTC().Format("20060102_150405"))
+		answer, err := callMod(node, "save", map[string]any{"name": saveName})
+		if err == nil {
+			var reply struct {
+				OK   bool   `json:"ok"`
+				Name string `json:"name"`
+				Tick uint64 `json:"tick"`
+			}
+			if json.NewDecoder(strings.NewReader(string(answer))).Decode(&reply) == nil && reply.OK {
+				named[node.ID] = fleetSaveMeta{file: reply.Name + ".zip", tick: reply.Tick}
+				saved[node.ID] = true
+				continue
+			}
+		}
+
+		// Older mod builds have no save call. Fall back to the console save.
 		if err := registry.Post(node, "/save", map[string]string{}, nil, nodes.WriteTimeout); err != nil {
 			log.Printf("fleet save: %s did not write its save: %v", node.ID, err)
 			continue
@@ -483,13 +514,20 @@ func takeFleetSave(name string) error {
 	facts.Speeds = storedSpeedsFor(servers)
 
 	for _, node := range servers {
-		entry, err := newestSave(node)
-		if err != nil {
-			log.Printf("fleet save: %s has no save to take: %v", node.ID, err)
-			continue
+		saveFile := ""
+		if meta, ok := named[node.ID]; ok {
+			saveFile = meta.file
+		}
+		if saveFile == "" {
+			entry, err := newestSave(node)
+			if err != nil {
+				log.Printf("fleet save: %s has no save to take: %v", node.ID, err)
+				continue
+			}
+			saveFile = entry.Name
 		}
 
-		response, err := registry.Stream(node, "/saves/"+entry.Name, nodes.WriteTimeout)
+		response, err := registry.Stream(node, "/saves/"+saveFile, nodes.WriteTimeout)
 		if err != nil {
 			log.Printf("fleet save: %s unreachable: %v", node.ID, err)
 			continue
@@ -512,11 +550,17 @@ func takeFleetSave(name string) error {
 		if health, err := registry.Health(node); err == nil {
 			facts.Versions[node.ID] = health.Version
 		}
-		log.Printf("fleet save: %s (%d bytes, save %s, wrote its own: %v)", node.ID, copied, entry.Name, saved[node.ID])
+		log.Printf("fleet save: %s (%d bytes, save %s, wrote its own: %v)", node.ID, copied, saveFile, saved[node.ID])
 	}
 
 	// What the archive is, now that the entries are known.
 	facts.Worlds = worldsFor(servers, written)
+	for i := range facts.Worlds {
+		if meta, ok := named[facts.Worlds[i].ID]; ok {
+			facts.Worlds[i].Save = meta.file
+			facts.Worlds[i].Tick = meta.tick
+		}
+	}
 
 	entry, err := archive.Create("fleet.json")
 	if err != nil {
