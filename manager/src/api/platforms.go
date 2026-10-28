@@ -31,6 +31,7 @@ type platformMeta struct {
 	Paused      bool                `json:"paused,omitempty"`
 	Hub         uint32              `json:"hub,omitempty"`
 	Bays        *int                `json:"bays,omitempty"`
+	Weight      *float64            `json:"weight,omitempty"`
 	Asteroids   *int                `json:"asteroids,omitempty"`
 	Other       *int                `json:"other,omitempty"`
 	Layout      string              `json:"layout,omitempty"`
