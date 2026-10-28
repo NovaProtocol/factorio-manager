@@ -201,24 +201,33 @@ func syncNextPlatformCargo() {
 	syncPlatformCargo(space, entry.name, entry.index, entry.ordinal, entry.bays)
 }
 
-// livePlatforms asks a server what platforms it holds right now.
-func livePlatforms(node nodes.Node) ([]platformMeta, error) {
+// livePlatform is the shape of the `platforms` call. It is not platformMeta: that one's
+// `hub` is the meta stream's unit number (uint32), while this call reports a boolean. Using
+// platformMeta here failed every decode with "cannot unmarshal bool into Go struct field
+// .platforms.hub of type uint32", which kept the sweep dead.
+type livePlatform struct {
+	Index uint32 `json:"index"`
+	Name  string `json:"name"`
+	Bays  *int   `json:"bays"`
+}
+
+func livePlatforms(node nodes.Node) ([]livePlatform, error) {
 	raw, err := callMod(node, "platforms")
 	if err != nil {
 		return nil, err
 	}
 	var answer struct {
-		Platforms platformMetaList `json:"platforms"`
+		Platforms []livePlatform `json:"platforms"`
 	}
 	if err := json.NewDecoder(strings.NewReader(string(raw))).Decode(&answer); err != nil {
 		return nil, err
 	}
-	return []platformMeta(answer.Platforms), nil
+	return answer.Platforms, nil
 }
 
 // groupPlatforms keeps the name+ordinal order the copy builder pairs on.
-func groupPlatforms(list []platformMeta) map[string][]platformMeta {
-	out := map[string][]platformMeta{}
+func groupPlatforms(list []livePlatform) map[string][]livePlatform {
+	out := map[string][]livePlatform{}
 	for _, p := range list {
 		out[p.Name] = append(out[p.Name], p)
 	}
