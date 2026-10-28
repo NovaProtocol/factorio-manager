@@ -50,6 +50,13 @@ type platformRequest struct {
 	Quality  string `json:"quality"`
 	Count    int64  `json:"count"`
 	MaxCount int64  `json:"max_count,omitempty"`
+
+	// The filter's source. In 2.1 a request names where it comes from: a planet, a platform
+	// or both. The connector mirror forces it per group, so an edit that sets "all" is
+	// rewritten rather than honoured.
+	RequestFrom          string `json:"request_from,omitempty"`
+	ImportFrom           string `json:"import_from,omitempty"`
+	MinimumDeliveryCount *int   `json:"minimum_delivery_count,omitempty"`
 }
 
 // Factorio's JSON encoder writes an empty table as {}, not []. Every list that can be
@@ -416,6 +423,11 @@ func handlePlatformUDP(raw []byte) {
 	}
 
 	switch head.Kind {
+	case "connector_state", "connector_pod", "connector_deleted":
+		// The connector mirror: one platform per planet, both sides writable, applied to
+		// the counterpart and verified by the hub weight.
+		handleConnectorUDP(head.Kind, raw)
+
 	case "platform_meta":
 		var payload struct {
 			Platforms platformMetaList `json:"platforms"`
@@ -1378,6 +1390,9 @@ func PlatformsResyncHandler(w http.ResponseWriter, r *http.Request) {
 // the space server: the real platforms are the source. A manual endpoint and the
 // audit-driven repair share this, so a UDP mismatch is fixed by the same code.
 func resyncFleet(reason string) (map[string]any, error) {
+	// Retired. The fleet-wide picture is replaced by reconcileConnectors, which reads and
+	// applies one planet at a time and verifies the two hub weights.
+	return nil, fmt.Errorf("the fleet-wide platform resync is retired; use the connector reconcile")
 	if registry == nil {
 		return nil, fmt.Errorf("no fleet registry")
 	}

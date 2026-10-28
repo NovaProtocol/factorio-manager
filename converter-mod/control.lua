@@ -52,7 +52,16 @@ local function report_progress(job)
         job.total - job.entities, job.chunks)
 end
 
+local build_connectors
+
 local function finish(job, why)
+    if not job.platforms_done then
+        job.platforms_done = true
+        local ok, err = pcall(build_connectors, job.keep)
+        if not ok then
+            say("connector build failed: %s", tostring(err))
+        end
+    end
     job.done = true
     job.phase = "done"
     say("%s: %d/%d entities (%0.1f%%), %d chunks, %d ticks",
@@ -67,6 +76,171 @@ local function kept(keep, name)
         end
     end
     return false
+end
+
+--------------------------------------------------------------------------------
+-- connector platforms
+--------------------------------------------------------------------------------
+
+-- The converted save starts with the connector already in it, so the first boot has a
+-- platform and its two request groups instead of relying on the next manager push. The
+-- names are the same strings the public mod looks for: "Space Platforms" on a planet, and
+-- "[planet=<id>] <Planet> Hub" in space.
+local function capitalize(name)
+    return name:sub(1, 1):upper() .. name:sub(2)
+end
+
+local function space_icon()
+    return "[space-location=solar-system-edge]"
+end
+
+local function connector_name(planet)
+    return string.format("[planet=%s] %s Hub", planet, capitalize(planet))
+end
+
+local function groups_for(planet)
+    return string.format("%s Space to [planet=%s] %s", space_icon(), planet, capitalize(planet)),
+        string.format("[planet=%s] %s to %s Space", planet, capitalize(planet), space_icon())
+end
+
+local function force()
+    return game.forces.player or game.forces[1]
+end
+
+-- Which logistic point holds a hub's requests. The member index names are not the same on
+-- every build, so the named guess is tried first and the rest of the table after it.
+local function hub_point(hub)
+    if not hub or not hub.valid then
+        return nil
+    end
+    for _, name in ipairs({"space_platform_hub_main", "hub_main", "logistic_container"}) do
+        local value = defines.logistic_member_index and defines.logistic_member_index[name]
+        if value ~= nil then
+            local ok, point = pcall(function() return hub.get_logistic_point(value) end)
+            if ok and point then
+                return point
+            end
+        end
+    end
+    for _, value in pairs(defines.logistic_member_index or {}) do
+        local ok, point = pcall(function() return hub.get_logistic_point(value) end)
+        if ok and point then
+            return point
+        end
+    end
+    return nil
+end
+
+local function ensure_group(point, name)
+    if not point then
+        return nil
+    end
+    for _, section in pairs(point.sections or {}) do
+        if section.is_manual and section.group == name then
+            return section
+        end
+    end
+    local ok, created = pcall(function() return point.add_section(name) end)
+    if not ok or not created then
+        ok, created = pcall(function() return point.add_section() end)
+    end
+    if ok and created then
+        pcall(function() created.group = name end)
+        say("created the request group %s", name)
+    end
+    return created
+end
+
+local function protect(platform)
+    local function one(entity)
+        if entity and entity.valid then
+            pcall(function()
+                entity.destructible = false
+                entity.minable_flag = true
+                entity.operable = true
+            end)
+        end
+    end
+    one(platform.hub)
+    local surface = platform.surface
+    if surface then
+        local ok, bays = pcall(function()
+            return surface.find_entities_filtered{name = "cargo-bay"}
+        end)
+        for _, bay in ipairs((ok and bays) or {}) do
+            one(bay)
+        end
+    end
+end
+
+local function create_connector(name, planet)
+    local f = force()
+    for _, platform in pairs(f.platforms or {}) do
+        if platform.valid and platform.name == name then
+            return platform
+        end
+    end
+
+    local ok, platform = pcall(function()
+        return f.create_space_platform{
+            planet = planet,
+            name = name,
+            starter_pack = "space-platform-starter-pack",
+        }
+    end)
+    if not ok or not platform then
+        say("could not create connector %s at %s: %s", name, planet, tostring(platform))
+        return nil
+    end
+
+    local applied, hub = pcall(function() return platform.apply_starter_pack(true) end)
+    if not applied or not hub then
+        say("connector %s has no hub; removing it", name)
+        pcall(function() platform.destroy(1) end)
+        return nil
+    end
+
+    pcall(function() platform.destroy_asteroid_chunks{} end)
+    protect(platform)
+    say("created connector %s at %s", name, planet)
+    return platform
+end
+
+build_connectors = function(keep)
+    if not keep or #keep == 0 then
+        local names = {}
+        for planet in pairs(game.planets or {}) do
+            names[#names + 1] = planet
+        end
+        table.sort(names)
+        for _, planet in ipairs(names) do
+            local platform = create_connector(connector_name(planet), planet)
+            if platform then
+                local point = hub_point(platform.hub)
+                local incoming, outgoing = groups_for(planet)
+                ensure_group(point, incoming)
+                ensure_group(point, outgoing)
+            end
+        end
+        return
+    end
+
+    local planet = nil
+    for _, name in ipairs(keep) do
+        if game.planets and game.planets[name] then
+            planet = name
+            break
+        end
+    end
+    if not planet then
+        return
+    end
+    local platform = create_connector("Space Platforms", planet)
+    if platform then
+        local point = hub_point(platform.hub)
+        ensure_group(point, "Incoming (Space to Planet)")
+        ensure_group(point, "Outgoing (Planet to Space)")
+    end
 end
 
 -- What this job has to do, decided once from the surfaces that exist right now.
@@ -388,6 +562,17 @@ local function audit(keep)
             chunks = chunks,
             keep = kept(keep, name),
             platform = surface.platform ~= nil,
+            -- The connector is the one platform that is meant to survive, and its name is
+            -- the contract the public mod looks for.
+            connector = (function()
+                local platform = surface.platform
+                if not platform then
+                    return false
+                end
+                local platform_name = platform.name or ""
+                return platform_name == "Space Platforms"
+                    or string.match(platform_name, "^%[planet=[^%]]+%] .+ Hub$") ~= nil
+            end)(),
         }
     end
 

@@ -222,9 +222,9 @@ func runPoll() {
 	// is missing from it.
 	watchdog(states)
 
-	// And the platform list, from the one server that really has them, pushed on only when
-	// it changes.
-	pushPlatforms()
+	// The platform list is no longer pushed on this pass. The connector mirror is
+	// event-driven; a whole-list push is what destroyed a platform created between the read
+	// and the apply. See connector.go.
 
 	pushTopology()
 	mergeResearch(states)

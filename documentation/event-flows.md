@@ -100,77 +100,74 @@ cancelling the order is the backstop for an order placed before the flags were r
 
 ---
 
-## 3. Space platform events and the copy round trip
+## 3. Connector platform events
 
-### A building placed or removed on a real platform
-
-```mermaid
-flowchart TD
-    B["on_space_platform_built_entity"] --> A["announce_platform_layout"]
-    M["on_space_platform_mined_entity"] --> A
-    A --> A1{"instance == space?"}
-    A1 -- no --> A2["return"]
-    A1 -- yes --> A3["platform = event.platform<br/>or entity.surface.platform"]
-    A3 --> A4["outbound.push('platform_layout')<br/>name, index, bays, layout, layout_hash"]
-    A4 --> A5["manager: update the stored layout<br/>and pushPlatforms()"]
-    A5 --> A6["every hosted node:<br/>POST /platforms/mirror"]
-    A6 --> A7["node: RCON server-connector-mod-call<br/>calls mirror_platforms(entries)"]
-    A7 --> A8{"known, empty, planet?"}
-    A8 -- no --> A9["skip: no identity / somebody connected /<br/>space / custom instance"]
-    A8 -- yes --> A10["group by name<br/>prune copies beyond the wanted count"]
-    A10 --> A11{"copy exists<br/>and has a hub?"}
-    A11 -- yes --> A12["keep: set position/paused,<br/>place bays at real offsets,<br/>remove other entities,<br/>destroy asteroids, protect"]
-    A11 -- no --> A13["destroy a broken copy, then<br/>create_space_platform + apply_starter_pack,<br/>bays, strip others, protect"]
-    A12 --> A14["log copy count, layout mismatches,<br/>other entities, asteroids, unprotected"]
-    A13 --> A14
-```
-
-The copy is applied at the planet's next empty window. A build while somebody is on that
-planet is remembered by the manager and retried; it is not applied live, because that would
-desync the connected client.
-
-### A real platform changes state
+One connector per planet, on both sides. A build or mine changes the bay layout; a slot change
+is a request edit; a pod is a cargo delta; a hub going away is a deletion.
 
 ```mermaid
 flowchart TD
-    S["on_space_platform_changed_state"] --> S1{"platform valid?"}
-    S1 -- no --> S2["return"]
-    S1 -- yes --> S3["outbound.push('platform')<br/>state, location, connection, distance"]
-    S3 --> S4["manager platform store"]
+    B["on_space_platform_built_entity"] --> B1{"connector platform?"}
+    B1 -- no --> B2["return; ensure_all handles a native duplicate"]
+    B1 -- yes --> B3{"hub or cargo bay?"}
+    B3 -- yes --> B4["mark dirty; push connector_state (bays, layout, weight)"]
+    B3 -- no --> B5["queue a mine; refund the item next tick"]
+
+    M["on_space_platform_mined_entity"] --> M1{"hub?"}
+    M1 -- yes --> M2["push connector_deleted"]
+    M1 -- no --> M3["mark dirty; push connector_state"]
+
+    S["on_entity_logistic_slot_changed"] --> S1{"pad or connector hub?"}
+    S1 -- no --> S2["silo log or ignore"]
+    S1 -- yes --> S3["re-assert Incoming/Outgoing sources"]
+    S3 --> S4["enforce the pad: only Incoming"]
+    S4 --> S5["push connector_state (no cargo, plus weight)"]
 ```
+
+The push is one `connector_state` per connector per tick: several slot events in one GUI action
+are coalesced by `connector.tick`, and the mod's own filter writes are ignored through a write
+counter so enforcement cannot re-enter itself.
+
+### Deleting a connector
+
+`on_space_platform_mined_entity`, `on_pre_player_mined_item`, `on_entity_died` and a
+`scheduled_for_deletion` state change are all bound. The first one that sees the hub pushes
+`connector_deleted`; a five-second dedupe keeps one deletion from being reported four times.
+The manager deletes the counterpart and both sides are rebuilt hub-only.
 
 ---
 
 ## 4. Timed work: `on_nth_tick`
 
-The cadence is deliberate: the cheap facts are frequent, the full walks and cargo reads are
-slow. The space server was at 17 UPS when the full bay/entity walks ran at 10 Hz.
+The connector removed every platform timer. What remains is work that is not a platform
+mirror. The connector queue runs every tick, but it does nothing unless an edit, a build, a
+refund or a connector retry is waiting; it is a dispatch, not a poll of the game.
 
 ```mermaid
 flowchart TD
-    T30["on_nth_tick(30) — 2 Hz"] --> P1["tick_positions<br/>space only -> 'platform_positions'"]
-    T30 --> P2["tick_meta<br/>all servers -> cheap 'platform_meta'"]
+    T1["on_nth_tick(1) — dispatch"] --> C1{"anything queued?"}
+    C1 -- no --> C2["return"]
+    C1 -- yes --> C3["connector.tick<br/>push coalesced state, refund strays, retry creates"]
 
-    T60["on_nth_tick(60) — 1 s"] --> K{"state.known()?"}
-    K -- no --> K1["return"]
-    K -- yes --> S1["sweep_asteroids<br/>planet kind only: destroy asteroid chunks"]
-    K -- yes --> S2["map.tick<br/>refresh the server buttons"]
-    K -- yes --> S3["tick_research<br/>only when progress moved -> 'research'"]
-    K -- yes --> F{"game.tick % 300 == 0?"}
-    F -- yes --> F1["tick_meta_full<br/>bays, layout, request hash<br/>asteroids/other on planets only"]
+    T60["on_nth_tick(60) — 1 s"] --> A1["asteroid sweep (planet)"]
+    T60 --> A2["surface check"]
+    T60 --> A3["map refresh"]
+    T60 --> A4["research, only when it moved"]
 
-    T1800["on_nth_tick(1800) — 30 s"] --> H1["tick_hub<br/>dump changed hubs -> 'platform_hub_dump'"]
-    T18000["on_nth_tick(18000) — 5 min"] --> A1["tick_audit<br/>item totals to platform_audit"]
+    T3600["on_nth_tick(3600) — 1 min"] --> K1["foreign chunk sweep"]
+    T600["on_nth_tick(600) — 10 min"] --> P1["pod queue re-send"]
 ```
 
 | cadence | path | data | cost control |
 |---|---|---|---|
-| 2 Hz | positions + cheap meta | identity, position, state, hub | no inventory, no entity walks |
-| 1 s | research | technology, progress, delta, queue | only when it moved |
-| 1 s | asteroid sweep | planet copies | `destroy_asteroid_chunks` per planet platform |
-| 5 s | full meta | bays, layout, request hash, copy checks | no space "other" walk; event carries new layouts |
-| 30 s | hub dump | cargo and requests, paged | only when the hub hash changed |
-| 5 min | audit | raw totals, paged | safety net, not a live feed |
+| 1 tick | connector queue | coalesced state, refunded strays, create retries | empty in the common case |
+| 1 s | asteroid sweep, surface check | planet copies only | cheap no-op |
+| 1 s | map, research | server buttons; research only when it moved | |
+| 1 min | foreign chunks | surfaces this server does not own | |
+| 10 min | pod queue | re-send pod events for 60 s | durable queue |
+
+The one sweep that is not a tick handler is the manager's startup reconcile: pause the fleet,
+read both sides of every connector, apply the canonical state, verify the weights, resume.
 
 Every scheduled call is wrapped in `guard`; a failure is a log line, not a server exit.
 
@@ -221,14 +218,17 @@ The calls that change a world check `state.empty()` themselves:
 
 | call | gate | effect |
 |---|---|---|
-| `set_instance` | nobody connected if the id changes | store identity; `convert.ensure_surfaces()` |
-| `set_topology` | surface changes deferred if connected | store destinations; `pending_surfaces` picks surfaces up on leave |
+| `set_instance` | nobody connected if the id changes | store identity; `convert.ensure_surfaces()`; `connector.ensure_all()` |
+| `set_topology` | surface changes deferred if connected | store destinations; `pending_surfaces` picks surfaces up on leave; `connector.ensure_all()` |
 | `set_body_location` | no world change | store the body fact; the join rule applies it |
-| `mirror_platforms` | empty, planet only | create/repair/prune copies |
-| `apply_cargo_delta` | inventory write; copy must have the ship's bay count | insert/remove only what actually moved |
-| `apply_requests` | empty | replace the copy's request filters |
+| `connector_ensure` | known identity | make the connector(s) if missing; enforce the groups and the pad |
+| `connector_state` | none | read one connector: groups, pads, cargo, bays, layout, weight, clock |
+| `connector_apply` | none | write the canonical state (groups, pad, cargo, bays); return the weight |
+| `connector_delete` | manager only | remove the connector so both sides can be rebuilt |
+| `mirror_platforms` | retired | returns `skipped`; the whole-list mirror is gone |
+| `apply_cargo_delta`, `apply_requests` | inventory writes | the older per-item helper path; `connector_apply` is the mirror's |
 | `create_surfaces`, `delete_surface`, `settle` | empty (or refused) | custom surface work |
-| `set_paused`, `set_speed` | none | `game.tick_paused`, `game.speed` |
+| `set_paused`, `set_speed` | none | `game.tick_paused`, `game.speed`; `set_paused` is the startup reconcile |
 
 ---
 
@@ -236,22 +236,23 @@ The calls that change a world check `state.empty()` themselves:
 
 | event | handler | gate | result |
 |---|---|---|---|
-| `on_init` | boot | — | storage, crash site, surfaces, speed; no copies |
+| `on_init` | boot | — | storage, crash site, surfaces, speed; connector ensured if known |
 | `on_configuration_changed` | boot | — | schema + the same boot work |
 | `on_player_joined_game` | join | known identity | body moved to this server's surface; map refreshed |
 | `on_player_left_game` | leave | empty | deferred surfaces created |
 | `on_gui_click` | map button | target has an address | record connect; `connect_to_server` |
-| `on_marked_for_deconstruction` | copy protection | non-space platform | cancel order; re-protect hub/bays |
-| `on_space_platform_built_entity` | layout push | space only | UDP layout; manager pushes copies |
-| `on_space_platform_mined_entity` | layout push | space only | UDP layout; manager pushes copies |
-| `on_space_platform_changed_state` | state push | valid platform | UDP state/location/distance |
-| `on_nth_tick(30)` | positions + cheap meta | known | 2 Hz UDP |
-| `on_nth_tick(60)` | sweep, map, research, full meta | known | 1 s work; full meta every 5 s |
-| `on_nth_tick(1800)` | hub dump | known | 30 s cargo pages |
-| `on_nth_tick(18000)` | audit | known | 5 min totals |
+| `on_space_platform_built_entity` | connector guard | connector platform | hub/bay: push state; anything else: mine and refund |
+| `on_space_platform_mined_entity` | connector guard | connector platform | hub: push deleted; bay: push state |
+| `on_entity_logistic_slot_changed` | request edit | pad or connector hub | enforce sources and the pad; push state |
+| `on_space_platform_changed_state` | connector state | connector platform | push state; a scheduled deletion pushes deleted |
+| `on_pre_player_mined_item`, `on_entity_died` | connector deletion | hub | push deleted (deduped) |
+| `on_nth_tick(1)` | connector dispatch | known | coalesced pushes, refunds, create retries |
+| `on_nth_tick(60)` | sweep, surface, map, research | known | 1 s work |
+| `on_nth_tick(3600)` | foreign chunks | known | 1 min |
+| `on_nth_tick(600)` | pod queue | known | re-send for 60 s |
 | `on_research_*` | research | — | record + UDP event |
 
-The map/console diagnostics: `server-connector-mod-platforms` reports each platform's bay
-count, layout hash, asteroid count, other-entity count and protection; `-streams on|off`
-is the per-server platform-stream baseline switch; `-status` reports this server's identity
-and players.
+The map/console diagnostics: `server-connector-connector` reports the connector, its two
+groups, the pad, the weight and the last events; `-platforms` reports each platform's bay
+count, layout hash, asteroid count and other-entity count; `-status` reports this server's
+identity and players.

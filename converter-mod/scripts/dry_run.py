@@ -27,7 +27,7 @@ import time
 from pathlib import Path
 
 FACTORIO_CACHE = Path("/config/local-test/factorio-multiprocess/cache/factorio-2.1.22.tar.xz")
-REAL_SAVE = Path("/projects/FactorioMultiServer/temp/_autosave85.zip")
+REAL_SAVE = Path("/projects/FactorioMultiServer/temp/_autosave26.zip")
 PUBLIC_SRC = Path("/projects/FactorioMultiServer/server-connector-mod")
 PRIVATE_SRC = Path("/projects/FactorioMultiServer/converter-mod")
 
@@ -108,10 +108,12 @@ def install_mods(with_converter):
     if mods.exists():
         shutil.rmtree(mods)
     mods.mkdir(parents=True)
-    shutil.copy2(WORK / "public.zip", mods / "server-connector-mod_0.24.1.zip")
+    public = json.loads((PUBLIC_SRC / "info.json").read_text())
+    shutil.copy2(WORK / "public.zip", mods / f"{public['name']}_{public['version']}.zip")
     enabled = list(BASE_MODS) + [PUBLIC_MOD]
     if with_converter:
-        shutil.copy2(WORK / "private.zip", mods / "server-connector-converter_0.1.0.zip")
+        private = json.loads((PRIVATE_SRC / "info.json").read_text())
+        shutil.copy2(WORK / "private.zip", mods / f"{private['name']}_{private['version']}.zip")
         enabled.append(CONVERTER)
     (mods / "mod-list.json").write_text(
         json.dumps({"mods": [{"name": name, "enabled": True} for name in enabled]}, indent=2))
@@ -286,6 +288,9 @@ def convert(name, source, keep):
     log("  done: %d/%d entities, %d chunks, %d ticks (%.0fs wall)" % (
         status.get("entities", 0), status.get("total", 0), status.get("chunks", 0),
         status.get("elapsed_ticks", 0), time.time() - started))
+
+    audit = rcon.call("audit", keep)
+    log("  audit: %s" % json.dumps(audit)[:2500])
 
     save_and_quit(rcon, logpath, process)
 

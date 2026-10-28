@@ -325,13 +325,10 @@ func FleetStartHandler(w http.ResponseWriter, r *http.Request) {
 			pushTopology()
 			pushFleetMods()
 			normaliseSettings()
-			// A boot is the one forced full copy: layout/bays to every copy, then cargo and
-			// requests. After this the streams are event-driven; there is no periodic
-			// building push.
-			pushPlatforms()
-			if _, err := resyncFleet("fleet start"); err != nil {
-				log.Printf("start: the opening platform sync failed: %v", err)
-			}
+			// The one sweep: every server is up, so pause the fleet, read each connector on
+			// both sides, apply the canonical state and compare the weights, then resume.
+			// After this the mirror is event-driven; there is no periodic platform push.
+			reconcileConnectors()
 			// A start is a new session. Take the save now so the game's "time since last
 			// saved" begins at zero instead of at the last shutdown.
 			if _, err := saveWorld(""); err != nil {
@@ -1094,6 +1091,10 @@ var (
 // Only a change is sent. The list is the same on almost every poll, and an RCON round trip
 // per server per poll to say "still nothing" is a cost with no answer to it.
 func pushPlatforms() {
+	// Retired. The connector mirror is per platform and event-driven. A whole-list push that
+	// omits a platform created between the read and the apply is exactly the bug this
+	// replaced, and one authoritative list is no longer the model.
+	return
 	// Never during a conversion. The fleet is stopped and the manager is rebuilding the
 	// worlds, so a mirror pushed now would land on servers that are about to be replaced --
 	// and a copy taken while a surface is being taken apart is a copy of something that is
