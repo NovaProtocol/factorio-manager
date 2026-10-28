@@ -123,21 +123,20 @@ func dumpPlatform(node nodes.Node, index uint32) (platformDump, error) {
 }
 
 // copyIndexFor finds the copy's local index by the same name/ordinal pairing the copy
-// builder uses.
-func copyIndexFor(instance, name string, ordinal int) (uint32, bool) {
-	platformState.mu.RLock()
-	group := make([]*platformCopy, 0, 4)
-	for _, copy := range platformState.instances[instance] {
-		if copy.Meta.Name == name {
-			group = append(group, copy)
-		}
-	}
-	platformState.mu.RUnlock()
-	sort.Slice(group, func(i, j int) bool { return group[i].Meta.Index < group[j].Meta.Index })
-	if ordinal < 1 || ordinal > len(group) {
+// builder uses, live from that server. The store can lag or hold an empty name; reading the
+// server is the only way to know what it actually has.
+func copyIndexFor(node nodes.Node, name string, ordinal int) (uint32, bool) {
+	list, err := livePlatforms(node)
+	if err != nil {
+		log.Printf("[%s]: cargo sweep could not list platforms: %v", node.ID, err)
 		return 0, false
 	}
-	return group[ordinal-1].Meta.Index, true
+	group := groupPlatforms(list)[name]
+	if ordinal < 1 || ordinal > len(group) {
+		log.Printf("[%s]: no copy of %s at ordinal %d", node.ID, name, ordinal)
+		return 0, false
+	}
+	return group[ordinal-1].Index, true
 }
 
 var (
@@ -166,27 +165,67 @@ func syncNextPlatformCargo() {
 	if !known {
 		return
 	}
+
+	// Live from the space server, not the manager's store. A store entry can carry an
+	// empty name or a stale index, and ordinalAndBays then returned 0 and the platform was
+	// skipped without a word -- eleven of eighteen never synced.
+	real, err := livePlatforms(space)
+	if err != nil {
+		log.Printf("[space]: cargo sweep could not list platforms: %v", err)
+		return
+	}
+	groups := groupPlatforms(real)
+	names := make([]string, 0, len(groups))
+	for name := range groups {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+
+	// Flatten name/ordinal pairs into one round-robin list.
 	type ref struct {
-		name  string
-		index uint32
+		name    string
+		ordinal int
+		index   uint32
+		bays    *int
 	}
-	platformState.mu.RLock()
-	all := make([]ref, 0, 32)
-	for _, copy := range platformState.instances[space.ID] {
-		all = append(all, ref{name: copy.Meta.Name, index: copy.Meta.Index})
+	all := make([]ref, 0, len(real))
+	for _, name := range names {
+		for ordinal, p := range groups[name] {
+			all = append(all, ref{name: name, ordinal: ordinal + 1, index: p.Index, bays: p.Bays})
+		}
 	}
-	platformState.mu.RUnlock()
 	if len(all) == 0 {
 		return
 	}
-	sort.Slice(all, func(i, j int) bool { return all[i].index < all[j].index })
-	next := int(atomic.AddInt64(&cargoSweepNext, 1)-1) % len(all)
-	entry := all[next]
-	ordinal, bays := ordinalAndBays(space.ID, entry.name, entry.index)
-	if ordinal == 0 {
-		return
+	entry := all[int(atomic.AddInt64(&cargoSweepNext, 1)-1)%len(all)]
+	syncPlatformCargo(space, entry.name, entry.index, entry.ordinal, entry.bays)
+}
+
+// livePlatforms asks a server what platforms it holds right now.
+func livePlatforms(node nodes.Node) ([]platformMeta, error) {
+	raw, err := callMod(node, "platforms")
+	if err != nil {
+		return nil, err
 	}
-	syncPlatformCargo(space, entry.name, entry.index, ordinal, bays)
+	var answer struct {
+		Platforms platformMetaList `json:"platforms"`
+	}
+	if err := json.NewDecoder(strings.NewReader(string(raw))).Decode(&answer); err != nil {
+		return nil, err
+	}
+	return []platformMeta(answer.Platforms), nil
+}
+
+// groupPlatforms keeps the name+ordinal order the copy builder pairs on.
+func groupPlatforms(list []platformMeta) map[string][]platformMeta {
+	out := map[string][]platformMeta{}
+	for _, p := range list {
+		out[p.Name] = append(out[p.Name], p)
+	}
+	for name := range out {
+		sort.Slice(out[name], func(i, j int) bool { return out[name][i].Index < out[name][j].Index })
+	}
+	return out
 }
 
 // queueCargoSync makes at most one sync per platform per ten seconds. A busy hub changes
@@ -268,7 +307,7 @@ func syncPlatformCargo(space nodes.Node, name string, index uint32, ordinal int,
 		if node.ID == space.ID || node.Kind != "planet" {
 			continue
 		}
-		copyIndex, ok := copyIndexFor(node.ID, name, ordinal)
+		copyIndex, ok := copyIndexFor(node, name, ordinal)
 		if !ok {
 			continue
 		}
