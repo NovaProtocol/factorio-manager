@@ -830,6 +830,14 @@ func LoadFleetSaveHandler(w http.ResponseWriter, r *http.Request) {
 			// The archive's saves were taken paused. Without this the loaded world runs no
 			// ticks and every player sees a frozen map at 60 UPS.
 			unpauseFleet()
+			// A load is a fleet start in everything but name. The connector reconcile, the
+			// topology and the settings all have to run here too; the start route did this
+			// and the load route did not, so a loaded world was left without the one sweep
+			// that puts the two sides of every connector back together.
+			pushTopology()
+			pushFleetMods()
+			normaliseSettings()
+			reconcileConnectors()
 			if _, err := saveWorld(""); err != nil {
 				log.Printf("load: the opening save failed: %v", err)
 			}
