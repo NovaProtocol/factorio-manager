@@ -62,9 +62,9 @@ func StartLuaUDP() {
 	// still shows the fleet after a manager restart.
 	startPlatformStore()
 
-	// Copies converge even when the real platform is standing still: one platform every ten
-	// seconds, round-robin. The hub-dump trigger only covers platforms whose cargo changes.
-	startCargoSweep()
+	// The old round-robin cargo sweep is retired: connector cargo is a delta carried by pod
+	// events, and the startup reconcile closes the rest. startCargoSweep stays compiled for
+	// the record but is not started.
 
 	// The platform stream is continuous (10 Hz metadata from every server, positions at
 	// 2 Hz, hub pages), so a reader that does the work inline falls behind and the kernel

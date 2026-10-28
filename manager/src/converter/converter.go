@@ -520,9 +520,14 @@ func verify(rcon *rconConn, cfg Config) error {
 		entities := number(surface["entities"])
 		chunks := number(surface["chunks"])
 		platform, _ := surface["platform"].(bool)
+		connector, _ := surface["connector"].(bool)
 		keep, _ := surface["keep"].(bool)
 
 		switch {
+		case connector:
+			// The connector is the one platform that belongs in the converted save. It is
+			// created by the converter at the end, and by the mod's boot if it is missing.
+			cfg.Progress("audit: %s (connector) %.0f entities, %.0f chunks", name, entities, chunks)
 		case platform && !keep:
 			// A planet that is taken out is created again empty, so an empty planet is
 			// correct. A platform is not: nothing puts one back, so a platform that is
