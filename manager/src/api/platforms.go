@@ -1262,6 +1262,12 @@ func pullInstance(node nodes.Node, reason string) error {
 
 // spaceInstance names the server the real platforms live on.
 func spaceInstance() (nodes.Node, bool) {
+	// The UDP listener starts before the registry is built. A nil registry here panicked
+	// the cargo sweep on its first tick, killing the round-robin goroutine; only platforms
+	// whose cargo changed (the hub-dump trigger) ever synced after that.
+	if registry == nil {
+		return nodes.Node{}, false
+	}
 	if node, known := registry.Get("space"); known {
 		return node, true
 	}

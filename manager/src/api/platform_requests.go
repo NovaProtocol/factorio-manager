@@ -242,6 +242,28 @@ func syncPlatformCargo(space nodes.Node, name string, index uint32, ordinal int,
 		return
 	}
 
+	// The same read carries the real hub's filter list, so the sweep keeps requests in
+	// step as well as cargo. Without this a copy from an older save kept 63 filters while
+	// the real hub had 70 until someone edited it again.
+	if real.Requests != nil {
+		for _, node := range registry.Hosted() {
+			if node.ID == space.ID || node.Kind != "planet" {
+				continue
+			}
+			payload := map[string]any{
+				"platform": name,
+				"ordinal":  ordinal,
+				"requests": real.Requests,
+			}
+			if bays != nil {
+				payload["bays"] = *bays
+			}
+			if _, err := callMod(node, "apply_requests", payload); err != nil {
+				log.Printf("[%s]: requests for %s failed: %v", node.ID, name, err)
+			}
+		}
+	}
+
 	for _, node := range registry.Hosted() {
 		if node.ID == space.ID || node.Kind != "planet" {
 			continue
