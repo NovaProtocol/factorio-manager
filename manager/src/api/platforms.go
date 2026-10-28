@@ -94,6 +94,7 @@ type platformDump struct {
 	Total       int                 `json:"total"`
 	Done        bool                `json:"done"`
 	Hash        uint32              `json:"hash"`
+	Weight      *float64            `json:"weight,omitempty"`
 	Cargo       platformItemList    `json:"cargo"`
 	Requests    platformRequestList `json:"requests"`
 	RequestHash uint32              `json:"request_hash"`

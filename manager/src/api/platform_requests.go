@@ -423,6 +423,12 @@ func syncPlatformCargo(space nodes.Node, name string, index uint32, ordinal int,
 				log.Printf("[%s]: cargo read for the copy of %s failed: %v", node.ID, name, err)
 				return
 			}
+			// Weight first: it is the scalar both hubs report. Equal weight and equal items
+			// means nothing to do; a weight difference with no item difference is logged
+			// because it means the two inventories differ in a way the item keys missed.
+			if real.Weight != nil && copyDump.Weight != nil && *real.Weight != *copyDump.Weight {
+				log.Printf("[%s]: weight for %s real=%.3f copy=%.3f", node.ID, name, *real.Weight, *copyDump.Weight)
+			}
 			ops := diffItems([]platformItem(real.Cargo), []platformItem(copyDump.Cargo))
 			if len(ops) == 0 {
 				return
