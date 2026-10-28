@@ -2,3 +2,6 @@ scratch/
 *.tmp
 *.bak
 *.swp
+
+# Python bytecode from the converter helpers
+__pycache__/
