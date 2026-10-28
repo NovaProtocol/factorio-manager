@@ -156,16 +156,69 @@ func startCargoSweep() {
 		ticker := time.NewTicker(10 * time.Second)
 		defer ticker.Stop()
 		for range ticker.C {
-			func() {
+			ref, ok := nextPlatformRef()
+			if !ok {
+				continue
+			}
+			log.Printf("cargo sweep: next %s ordinal %d index %d", ref.name, ref.ordinal, ref.index)
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
 				defer func() {
 					if bad := recover(); bad != nil {
-						log.Printf("cargo sweep: panic: %v", bad)
+						log.Printf("cargo sweep: panic on %s: %v", ref.name, bad)
 					}
 				}()
-				syncNextPlatformCargo()
+				syncPlatformCargo(ref.space, ref.name, ref.index, ref.ordinal, ref.bays)
 			}()
+			select {
+			case <-done:
+			case <-time.After(90 * time.Second):
+				// One wedged node call must not stop the cycle for ever; this was why the
+				// sweep stopped after z_long_haul_1 and every later platform stayed stale.
+				log.Printf("cargo sweep: %s did not finish in 90s; moving on", ref.name)
+			}
 		}
 	})
+}
+
+type platformRef struct {
+	space   nodes.Node
+	name    string
+	ordinal int
+	index   uint32
+	bays    *int
+}
+
+func nextPlatformRef() (platformRef, bool) {
+	space, known := spaceInstance()
+	if !known {
+		return platformRef{}, false
+	}
+	real, err := livePlatforms(space)
+	if err != nil {
+		log.Printf("[space]: cargo sweep could not list platforms: %v", err)
+		return platformRef{}, false
+	}
+	groups := groupPlatforms(real)
+	names := make([]string, 0, len(groups))
+	for name := range groups {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+
+	all := make([]platformRef, 0, len(real))
+	for _, name := range names {
+		for ordinal, p := range groups[name] {
+			all = append(all, platformRef{
+				space: space, name: name, ordinal: ordinal + 1, index: p.Index, bays: p.Bays,
+			})
+		}
+	}
+	if len(all) == 0 {
+		return platformRef{}, false
+	}
+	return all[int(atomic.AddInt64(&cargoSweepNext, 1)-1)%len(all)], true
 }
 
 func syncNextPlatformCargo() {
