@@ -59,6 +59,9 @@ func (r *rconConn) send(command string) (string, error) {
 	}
 
 	r.close()
+	// The game resets a socket it has just refused; a retry on the same tick hits the same
+	// reset. Give it a moment, then try once more on a fresh connection.
+	time.Sleep(200 * time.Millisecond)
 	return r.attempt(command)
 }
 
