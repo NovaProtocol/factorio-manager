@@ -528,6 +528,17 @@ func takeFleetSave(name string) error {
 		}
 
 		response, err := registry.Stream(node, "/saves/"+saveFile, nodes.WriteTimeout)
+		if err != nil && named[node.ID].file != "" {
+			// game.server_save returns before a big world has finished writing (nauvis is
+			// 127 MB and runs at 30 UPS); the first read was "no such file". Wait for it.
+			for attempt := 0; attempt < 120; attempt++ {
+				time.Sleep(time.Second)
+				response, err = registry.Stream(node, "/saves/"+saveFile, nodes.WriteTimeout)
+				if err == nil {
+					break
+				}
+			}
+		}
 		if err != nil {
 			log.Printf("fleet save: %s unreachable: %v", node.ID, err)
 			continue
