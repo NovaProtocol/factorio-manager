@@ -282,6 +282,32 @@ func ordinalAndBays(instance, name string, index uint32) (int, *int) {
 	return 0, nil
 }
 
+// modRefusal describes why a mod call did nothing. The mod answers {ok=false, skipped=...}
+// or {ok=false, error=...}; callMod only reports transport errors, so a refusal used to look
+// exactly like success.
+func modRefusal(answer json.RawMessage) string {
+	var reply struct {
+		// A successful apply_requests / apply_cargo_delta answers {instance, platform, ...}
+		// with no `ok` at all; only a refusal sets it to false.
+		OK      *bool  `json:"ok"`
+		Skipped string `json:"skipped"`
+		Error   string `json:"error"`
+	}
+	if err := json.NewDecoder(strings.NewReader(string(answer))).Decode(&reply); err != nil {
+		return ""
+	}
+	if reply.Skipped != "" {
+		return reply.Skipped
+	}
+	if reply.Error != "" {
+		return reply.Error
+	}
+	if reply.OK != nil && !*reply.OK {
+		return "not ok (no reason given)"
+	}
+	return ""
+}
+
 // syncPlatformCargo makes every copy's hub hold exactly what the real one holds.
 func syncPlatformCargo(space nodes.Node, name string, index uint32, ordinal int, bays *int) {
 	real, err := dumpPlatform(space, index)
@@ -306,8 +332,11 @@ func syncPlatformCargo(space nodes.Node, name string, index uint32, ordinal int,
 			if bays != nil {
 				payload["bays"] = *bays
 			}
-			if _, err := callMod(node, "apply_requests", payload); err != nil {
+			answer, err := callMod(node, "apply_requests", payload)
+			if err != nil {
 				log.Printf("[%s]: requests for %s failed: %v", node.ID, name, err)
+			} else if refusal := modRefusal(answer); refusal != "" {
+				log.Printf("[%s]: requests for %s refused: %s", node.ID, name, refusal)
 			}
 		}
 	}
@@ -336,6 +365,10 @@ func syncPlatformCargo(space nodes.Node, name string, index uint32, ordinal int,
 		answer, err := callMod(node, "apply_cargo_delta", payload)
 		if err != nil {
 			log.Printf("[%s]: cargo for %s failed: %v", node.ID, name, err)
+			continue
+		}
+		if refusal := modRefusal(answer); refusal != "" {
+			log.Printf("[%s]: cargo for %s refused: %s", node.ID, name, refusal)
 			continue
 		}
 		log.Printf("[%s]: cargo for %s: %s", node.ID, name, strings.TrimSpace(string(answer)))
