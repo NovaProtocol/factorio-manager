@@ -284,9 +284,14 @@ func FleetStartHandler(w http.ResponseWriter, r *http.Request) {
 	// while vulcanus was still opening -- then restarted only vulcanus. Cover the boot.
 	holdWatchdogFor(10 * time.Minute)
 
-	// The space server is the source of truth for platforms, cargo and requests. Start it
-	// first and wait for its platform meta to arrive, then open the planets: a planet that
-	// boots before space has nothing to pull and its copy is wrong until the next push.
+	// Every instance that is about to boot must report connector_ready before the startup
+	// pre-sync runs. The expected set is taken now, while the nodes are still stopped.
+	beginConnectorStartup(registry.Hosted())
+
+	// The space server is the source of truth for the real fleet platforms. Start it first
+	// and wait for its platform meta to arrive, then open the planets: a planet that boots
+	// before space has nothing to pull and its copy is wrong until the next push. The
+	// connector is the exception: its source is the planet hub, applied by the pre-sync.
 	results := map[string]string{}
 	space, hasSpace := spaceInstance()
 	if hasSpace {
@@ -315,18 +320,23 @@ func FleetStartHandler(w http.ResponseWriter, r *http.Request) {
 	// would be a panic, and a panic outside an HTTP handler takes the whole manager down.
 	if list := registry.Hosted(); len(list) > 0 {
 		safeGo("the fleet start follow-up", func() {
+			defer endConnectorStartup()
 			for _, node := range list {
 				waitForRunning(node, 10)
 			}
 			// The saves a start opens were taken with the fleet paused, so the pause is in
 			// them. Clear it before anything else: a paused world shows 60 UPS and plays
-			// nothing, and the speed control cannot tell the difference.
+			// nothing, and the speed control cannot tell the difference. The mod's first
+			// tick, which sends connector_ready, only runs once the world is unpaused.
 			unpauseFleet()
 			pushTopology()
 			pushFleetMods()
 			normaliseSettings()
+			// Wait for every instance to report that its mod is loaded before the one
+			// sweep. The timeout still runs the sweep, because RCON is the repair.
+			awaitConnectorStartup(120 * time.Second)
 			// The one sweep: every server is up, so pause the fleet, read each connector on
-			// both sides, apply the canonical state and compare the weights, then resume.
+			// both sides, apply the planet hub's state to the space side, then resume.
 			// After this the mirror is event-driven; there is no periodic platform push.
 			reconcileConnectors()
 			// A start is a new session. Take the save now so the game's "time since last
@@ -373,6 +383,7 @@ func startFleetOne(node nodes.Node, extra map[string]string) string {
 
 func FleetStopHandler(w http.ResponseWriter, r *http.Request) {
 	fleetOperation()
+	endConnectorStartup()
 	WriteResponse(w, fleetAction("/stop", map[string]string{}, nodes.LifecycleTimeout, true))
 }
 
@@ -399,6 +410,7 @@ func waitForPlatformStore(instance string, attempts int) {
 
 func FleetKillHandler(w http.ResponseWriter, r *http.Request) {
 	fleetOperation()
+	endConnectorStartup()
 	WriteResponse(w, fleetAction("/kill", map[string]string{}, nodes.WriteTimeout, true))
 }
 
@@ -794,6 +806,15 @@ func LoadFleetSaveHandler(w http.ResponseWriter, r *http.Request) {
 		// control does, with no archive involved.
 		noteSessionStart()
 
+		// The started instances are the ones that must report ready before the pre-sync.
+		startNodes := make([]nodes.Node, 0, len(restored))
+		for _, id := range restored {
+			if node, known := registry.Get(id); known {
+				startNodes = append(startNodes, node)
+			}
+		}
+		beginConnectorStartup(startNodes)
+
 		for _, id := range restored {
 			node, known := registry.Get(id)
 			if !known {
@@ -827,8 +848,10 @@ func LoadFleetSaveHandler(w http.ResponseWriter, r *http.Request) {
 
 	if len(restored) > 0 {
 		safeGo("the load follow-up", func() {
+			defer endConnectorStartup()
 			// The archive's saves were taken paused. Without this the loaded world runs no
-			// ticks and every player sees a frozen map at 60 UPS.
+			// ticks and every player sees a frozen map at 60 UPS. The mod's first tick,
+			// which sends connector_ready, only runs once the world is unpaused.
 			unpauseFleet()
 			// A load is a fleet start in everything but name. The connector reconcile, the
 			// topology and the settings all have to run here too; the start route did this
@@ -837,6 +860,7 @@ func LoadFleetSaveHandler(w http.ResponseWriter, r *http.Request) {
 			pushTopology()
 			pushFleetMods()
 			normaliseSettings()
+			awaitConnectorStartup(120 * time.Second)
 			reconcileConnectors()
 			if _, err := saveWorld(""); err != nil {
 				log.Printf("load: the opening save failed: %v", err)
@@ -1103,131 +1127,6 @@ func pushPlatforms() {
 	// omits a platform created between the read and the apply is exactly the bug this
 	// replaced, and one authoritative list is no longer the model.
 	return
-	// Never during a conversion. The fleet is stopped and the manager is rebuilding the
-	// worlds, so a mirror pushed now would land on servers that are about to be replaced --
-	// and a copy taken while a surface is being taken apart is a copy of something that is
-	// halfway gone. It runs again as soon as the conversion ends.
-	if conversion.isRunning() {
-		return
-	}
-
-	space, known := registry.Get("space")
-	if !known {
-		return
-	}
-
-	raw, err := readAll(space, "/platforms")
-	if err != nil {
-		return
-	}
-
-	var reply struct {
-		Platforms json.RawMessage `json:"platforms"`
-	}
-	if err := json.Unmarshal(raw, &reply); err != nil {
-		log.Printf("platforms: the space server's answer is unreadable: %v", err)
-		return
-	}
-
-	// What is pushed is what the fleet should have, which is not quite what the space server
-	// has: a platform scheduled for deletion is on its way out, and a copy of something that
-	// is leaving is a copy everybody should lose now rather than in a tick or two. The
-	// decision is made here because it is a decision, and this is the thing that decides.
-	var entries []struct {
-		Name       string   `json:"name"`
-		Index      uint32   `json:"index"`
-		Location   string   `json:"location"`
-		Connection string   `json:"connection"`
-		Distance   *float64 `json:"distance"`
-		Paused     bool     `json:"paused"`
-		Bays       int      `json:"bays"`
-		DeletingIn uint32   `json:"deleting_in"`
-	}
-	if err := json.Unmarshal(reply.Platforms, &entries); err != nil {
-		// An empty list leaves Lua as an object rather than an array.
-		entries = nil
-	}
-
-	// The layout rides the 10 Hz UDP meta, not the RCON list: a full set of bay offsets
-	// made the list's reply too large to decode. Look it up by the same name and index the
-	// meta store uses.
-	platformState.mu.RLock()
-	layouts := make(map[string]string)
-	for key, copy := range platformState.instances[space.ID] {
-		layouts[key] = copy.Meta.Layout
-	}
-	platformState.mu.RUnlock()
-
-	// Where each platform is, is part of what is pushed: a copy that stands still while the
-	// real platform flies is a copy that says the wrong thing. All of it goes into the list,
-	// so a change to any of it is what makes the fleet be told again.
-	keeping := make([]map[string]any, 0, len(entries))
-	for _, entry := range entries {
-		if entry.DeletingIn > 0 || entry.Name == "" {
-			continue
-		}
-		keeping = append(keeping, map[string]any{
-			"name":       entry.Name,
-			"location":   entry.Location,
-			"connection": entry.Connection,
-			"distance":   entry.Distance,
-			"paused":     entry.Paused,
-			"bays":       entry.Bays,
-			"layout":     layouts[platformKey(entry.Name, entry.Index)],
-		})
-	}
-
-	encoded, err := json.Marshal(keeping)
-	if err != nil {
-		log.Printf("platforms: could not build the list: %v", err)
-		return
-	}
-	list := string(encoded)
-
-	// The list is pushed on change, and also periodically even when it has not
-	// changed. A starter-pack platform is created on a planet, not on the space
-	// server, so the space list can stay identical while a planet is holding a
-	// native platform that needs adopting. Without the periodic pass the planet
-	// mirror was never called again and the adoption waited forever.
-	platformsMu.RLock()
-	unchanged := platformsLast == list
-	lastPush := platformsLastPush
-	platformsMu.RUnlock()
-
-	if unchanged && time.Since(lastPush) < 30*time.Second {
-		return
-	}
-
-	platformsMu.Lock()
-	platformsLastPush = time.Now()
-	platformsMu.Unlock()
-
-	delivered := 0
-	refused := 0
-
-	for _, node := range registry.Hosted() {
-		if !isReachable(node.ID) {
-			continue
-		}
-		if err := registry.Post(node, "/platforms/mirror", map[string]any{
-			"platforms": json.RawMessage(list),
-		}, nil, nodes.WriteTimeout); err != nil {
-			refused++
-			log.Printf("platforms: %s did not take the list: %v", node.ID, err)
-			continue
-		}
-		delivered++
-		log.Printf("platforms: %s has the list", node.ID)
-	}
-
-	// Only a list every server took is remembered as delivered. A push that was refused --
-	// by a node that had just been replaced, as it happened -- counted as done and was never
-	// tried again, and the fleet went on without the platforms it had been told about.
-	if refused == 0 && delivered > 0 {
-		platformsMu.Lock()
-		platformsLast = list
-		platformsMu.Unlock()
-	}
 }
 
 // saveConflict is one thing in an archive that the current settings do not have. A custom
