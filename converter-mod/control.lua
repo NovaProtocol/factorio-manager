@@ -207,7 +207,25 @@ local function create_connector(name, planet)
 end
 
 build_connectors = function(keep)
-    if not keep or #keep == 0 then
+    local keep_platforms = false
+    local planets_in_keep = {}
+    for _, entry in ipairs(keep or {}) do
+        if entry == "__platforms__" then
+            keep_platforms = true
+        elseif game.planets and game.planets[entry] then
+            planets_in_keep[#planets_in_keep + 1] = entry
+        end
+    end
+
+    -- The base save keeps the planets and the platforms; it is an intermediate and must not
+    -- gain a connector of its own.
+    if keep_platforms and #planets_in_keep > 0 then
+        return
+    end
+
+    -- The space save (older managers send an empty list) gets one connector per planet and
+    -- keeps the real platforms it already holds.
+    if #planets_in_keep == 0 then
         local names = {}
         for planet in pairs(game.planets or {}) do
             names[#names + 1] = planet
@@ -225,16 +243,7 @@ build_connectors = function(keep)
         return
     end
 
-    local planet = nil
-    for _, name in ipairs(keep) do
-        if game.planets and game.planets[name] then
-            planet = name
-            break
-        end
-    end
-    if not planet then
-        return
-    end
+    local planet = planets_in_keep[1]
     local platform = create_connector("Space Platforms", planet)
     if platform then
         local point = hub_point(platform.hub)
@@ -266,7 +275,15 @@ local function plan(keep)
     }
 
     for name, surface in pairs(game.surfaces) do
-        if not kept(job.keep, name) then
+        -- "__platforms__" means "keep the real space platforms": the base save and the
+        -- space save. A planet save does not carry it, so only the connector survives there.
+        local keep_platforms = false
+        for _, entry in ipairs(job.keep) do
+            if entry == "__platforms__" then
+                keep_platforms = true
+            end
+        end
+        if not kept(job.keep, name) and not (keep_platforms and surface.platform) then
             if surface.deletable then
                 local planet = game.planets and game.planets[name]
                 if planet then
@@ -538,6 +555,13 @@ end
 -- fleet's platforms, and nothing else. A surface that was meant to go and is still there --
 -- with entities or with chunks -- is named, with its counts, rather than assumed away.
 local function audit(keep)
+    local keep_platforms = false
+    for _, entry in ipairs(keep or {}) do
+        if entry == "__platforms__" then
+            keep_platforms = true
+        end
+    end
+
     local out = {}
     for name, surface in pairs(game.surfaces) do
         local entities = -1
@@ -560,7 +584,7 @@ local function audit(keep)
             name = name,
             entities = entities,
             chunks = chunks,
-            keep = kept(keep, name),
+            keep = kept(keep, name) or (keep_platforms and surface.platform ~= nil),
             platform = surface.platform ~= nil,
             -- The connector is the one platform that is meant to survive, and its name is
             -- the contract the public mod looks for.
