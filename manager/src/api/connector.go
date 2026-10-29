@@ -98,6 +98,9 @@ var (
 	connectorPodMu   sync.Mutex
 	connectorPodDone = map[string]time.Time{}
 
+	connectorBayMu    sync.Mutex
+	connectorBayClock = map[string]uint64{}
+
 	connectorLocks sync.Map // planet -> *sync.Mutex
 )
 
@@ -155,7 +158,76 @@ func handleConnectorUDP(kind string, raw []byte) {
 			return
 		}
 		handleConnectorDeleted(event.Planet, event.Role, event.Reason)
+
+	case "connector_bay":
+		var event struct {
+			Planet string `json:"planet"`
+			Role   string `json:"role"`
+			Action string `json:"action"`
+			Offset string `json:"offset"`
+			Clock  uint64 `json:"clock"`
+		}
+		if err := json.Unmarshal(raw, &event); err != nil {
+			return
+		}
+		handleConnectorBay(event.Planet, event.Role, event.Action, event.Offset, event.Clock)
 	}
+}
+
+// handleConnectorBay mirrors one bay build or remove to the counterpart. It is a single
+// entity at a known offset, not a full layout comparison; the whole shape is only sent on
+// boot/reconcile. The clock keeps a build/remove pair in order when UDP reorders them.
+func handleConnectorBay(planet, role, action, offset string, clock uint64) {
+	if planet == "" || (action != "build" && action != "remove") || offset == "" {
+		return
+	}
+	if role != "planet" && role != "space" {
+		return
+	}
+	target, known := connectorTarget(role, planet)
+	if !known {
+		log.Printf("connector: %s %s bay %s has no counterpart", planet, role, action)
+		return
+	}
+
+	safeGo("connector bay", func() {
+		lock := connectorLock(planet)
+		lock.Lock()
+		defer lock.Unlock()
+
+		connectorBayMu.Lock()
+		if clock < connectorBayClock[planet] {
+			connectorBayMu.Unlock()
+			return
+		}
+		connectorBayClock[planet] = clock
+		connectorBayMu.Unlock()
+
+		fn := "connector_build_bay"
+		if action == "remove" {
+			fn = "connector_remove_bay"
+		}
+		raw, err := callMod(target, fn, map[string]any{
+			"planet": planet,
+			"offset": offset,
+		})
+		if err != nil {
+			log.Printf("connector: %s %s bay %s at %s failed: %v", planet, target.ID, action, offset, err)
+			return
+		}
+		var reply struct {
+			OK      bool   `json:"ok"`
+			Created bool   `json:"created"`
+			Existed bool   `json:"existed"`
+			Removed int    `json:"removed"`
+			Error   string `json:"error"`
+		}
+		if err := json.NewDecoder(bytes.NewReader(raw)).Decode(&reply); err != nil || !reply.OK {
+			log.Printf("connector: %s %s bay %s at %s refused: %s %v", planet, target.ID, action, offset, reply.Error, err)
+			return
+		}
+		log.Printf("connector: %s %s bay %s at %s ok", planet, target.ID, action, offset)
+	})
 }
 
 func handleConnectorState(state connectorState) {
