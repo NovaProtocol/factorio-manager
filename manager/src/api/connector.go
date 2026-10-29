@@ -52,6 +52,41 @@ type connectorRecord struct {
 	Updated time.Time
 }
 
+// connectorApplyReply is what the mod returns for a state apply or a pod delta. The
+// shortfalls are the audit trail: a remove that moved less than it wanted is the signature
+// of the same item being consumed on both sides before the mirror caught up.
+type connectorApplyReply struct {
+	OK         bool                 `json:"ok"`
+	Applied    int                  `json:"applied"`
+	Weight     *float64             `json:"weight"`
+	Clock      uint64               `json:"clock"`
+	Error      string               `json:"error"`
+	GroupsOK   *bool                `json:"groups_ok"`
+	PadOK      *bool                `json:"pad_ok"`
+	Shortfalls []connectorShortfall `json:"shortfalls"`
+}
+
+type connectorShortfall struct {
+	Item      string `json:"item"`
+	Quality   string `json:"quality"`
+	Operation string `json:"operation"`
+	Wanted    int64  `json:"wanted"`
+	Moved     int64  `json:"moved"`
+}
+
+func logConnectorReply(reply connectorApplyReply, planet, target string) {
+	for _, short := range reply.Shortfalls {
+		log.Printf("connector: %s %s cargo shortfall: %s %s/%s wanted %d moved %d",
+			planet, target, short.Operation, short.Item, short.Quality, short.Wanted, short.Moved)
+	}
+	if reply.GroupsOK != nil && !*reply.GroupsOK {
+		log.Printf("connector: %s %s request groups were not written", planet, target)
+	}
+	if reply.PadOK != nil && !*reply.PadOK {
+		log.Printf("connector: %s %s pad requests were not written", planet, target)
+	}
+}
+
 var (
 	connectorMu     sync.Mutex
 	connectorStates = map[string]*connectorRecord{}
@@ -203,13 +238,7 @@ func applyConnector(target nodes.Node, state connectorState) {
 		return
 	}
 
-	var reply struct {
-		OK      bool     `json:"ok"`
-		Applied int      `json:"applied"`
-		Weight  *float64 `json:"weight"`
-		Clock   uint64   `json:"clock"`
-		Error   string   `json:"error"`
-	}
+	var reply connectorApplyReply
 	if err := json.NewDecoder(bytes.NewReader(raw)).Decode(&reply); err != nil {
 		log.Printf("[%s]: connector apply reply is unreadable: %v", target.ID, err)
 		return
@@ -218,6 +247,7 @@ func applyConnector(target nodes.Node, state connectorState) {
 		log.Printf("[%s]: connector apply refused %s: %s", target.ID, state.Planet, reply.Error)
 		return
 	}
+	logConnectorReply(reply, state.Planet, target.ID)
 
 	if state.Weight != nil && reply.Weight != nil {
 		if math.Abs(*state.Weight-*reply.Weight) > connectorWeightTolerance {
@@ -291,15 +321,12 @@ func handleConnectorPod(id, planet, role, direction string, cargo []platformItem
 			return
 		}
 
-		var reply struct {
-			OK     bool     `json:"ok"`
-			Weight *float64 `json:"weight"`
-			Error  string   `json:"error"`
-		}
+		var reply connectorApplyReply
 		if err := json.NewDecoder(bytes.NewReader(raw)).Decode(&reply); err != nil || !reply.OK {
 			log.Printf("connector: %s pod apply refused: %s %v", planet, reply.Error, err)
 			return
 		}
+		logConnectorReply(reply, planet, target.ID)
 		if weight != nil && reply.Weight != nil && math.Abs(*weight-*reply.Weight) > connectorWeightTolerance {
 			log.Printf("connector: %s weight %.3f != %.3f after a pod; resyncing",
 				planet, *weight, *reply.Weight)
