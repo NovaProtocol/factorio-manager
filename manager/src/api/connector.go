@@ -6,6 +6,7 @@ import (
 	"log"
 	"math"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -29,7 +30,9 @@ type connectorState struct {
 	Role     string           `json:"role"`
 	Name     string           `json:"name"`
 	Exists   bool             `json:"exists"`
+	Hub      bool             `json:"hub"`
 	Clock    uint64           `json:"clock"`
+	BaySeq   uint64           `json:"bay_seq"`
 	Weight   *float64         `json:"weight"`
 	Cargo    platformItemList `json:"cargo"`
 	HasCargo bool             `json:"has_cargo"`
@@ -101,12 +104,173 @@ var (
 	connectorBayMu    sync.Mutex
 	connectorBayClock = map[string]uint64{}
 
+	connectorBaySeqMu sync.Mutex
+	connectorBaySeq   = map[string]uint64{}
+
 	connectorLocks sync.Map // planet -> *sync.Mutex
 )
 
 func connectorLock(planet string) *sync.Mutex {
 	value, _ := connectorLocks.LoadOrStore(planet, &sync.Mutex{})
 	return value.(*sync.Mutex)
+}
+
+// The startup pre-sync barrier.
+//
+// Every server sends connector_ready from its first tick. The fleet start/load marks the
+// expected instances before starting them; the manager waits for that set, then pauses the
+// fleet and runs the one sweep. Boot connector_state pushes are recorded but not applied
+// while the barrier is up, so a half-loaded side cannot write over its counterpart before
+// the planet's hub has been read.
+type connectorStartupState struct {
+	mu       sync.Mutex
+	active   bool
+	expected map[string]bool
+	ready    map[string]bool
+	wake     chan struct{}
+}
+
+var connectorStartup = &connectorStartupState{
+	expected: map[string]bool{},
+	ready:    map[string]bool{},
+}
+
+func beginConnectorStartup(list []nodes.Node) {
+	s := connectorStartup
+	s.mu.Lock()
+	s.active = true
+	s.expected = map[string]bool{}
+	s.ready = map[string]bool{}
+	s.wake = make(chan struct{}, 1)
+	for _, node := range list {
+		s.expected[node.ID] = true
+	}
+	total := len(s.expected)
+	s.mu.Unlock()
+	log.Printf("connector: startup pre-sync waiting for %d instance(s)", total)
+}
+
+func connectorStartupActive() bool {
+	s := connectorStartup
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.active
+}
+
+func (s *connectorStartupState) allReadyLocked() bool {
+	for id := range s.expected {
+		if !s.ready[id] {
+			return false
+		}
+	}
+	return true
+}
+
+func handleConnectorReady(instance, role, version string) {
+	if instance == "" {
+		return
+	}
+	s := connectorStartup
+	s.mu.Lock()
+	if !s.active {
+		s.mu.Unlock()
+		return
+	}
+	s.ready[instance] = true
+	wake := s.wake
+	all := s.allReadyLocked()
+	total := len(s.expected)
+	s.mu.Unlock()
+
+	if version != connectorVersion {
+		log.Printf("connector: %s ready on %s but the manager expects %s", instance, version, connectorVersion)
+	}
+	log.Printf("connector: %s ready (%s)", instance, version)
+	select {
+	case wake <- struct{}{}:
+	default:
+	}
+	if all {
+		log.Printf("connector: startup pre-sync: all %d instance(s) ready", total)
+	}
+}
+
+func awaitConnectorStartup(timeout time.Duration) {
+	s := connectorStartup
+	s.mu.Lock()
+	if !s.active {
+		s.mu.Unlock()
+		return
+	}
+	wake := s.wake
+	s.mu.Unlock()
+
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+
+	for {
+		s.mu.Lock()
+		if !s.active {
+			s.mu.Unlock()
+			return
+		}
+		all := s.allReadyLocked()
+		missing := []string{}
+		for id := range s.expected {
+			if !s.ready[id] {
+				missing = append(missing, id)
+			}
+		}
+		total := len(s.expected)
+		s.mu.Unlock()
+
+		if all {
+			log.Printf("connector: startup pre-sync: all %d instance(s) ready", total)
+			return
+		}
+		select {
+		case <-wake:
+		case <-timer.C:
+			sort.Strings(missing)
+			log.Printf("connector: startup pre-sync timed out; missing %s", strings.Join(missing, ", "))
+			return
+		}
+	}
+}
+
+func endConnectorStartup() {
+	s := connectorStartup
+	s.mu.Lock()
+	was := s.active
+	s.active = false
+	wake := s.wake
+	s.mu.Unlock()
+	if was {
+		log.Printf("connector: startup pre-sync finished; event mirroring resumed")
+	}
+	if wake != nil {
+		select {
+		case wake <- struct{}{}:
+		default:
+		}
+	}
+}
+
+func noteConnectorBaySeq(planet, role string, seq uint64) bool {
+	key := planet + "|" + role
+	connectorBaySeqMu.Lock()
+	defer connectorBaySeqMu.Unlock()
+	last := connectorBaySeq[key]
+	jumped := last > 0 && seq > last+1
+	connectorBaySeq[key] = seq
+	return jumped
+}
+
+func setConnectorBaySeq(planet, role string, seq uint64) {
+	key := planet + "|" + role
+	connectorBaySeqMu.Lock()
+	connectorBaySeq[key] = seq
+	connectorBaySeqMu.Unlock()
 }
 
 const connectorWeightTolerance = 0.01
@@ -166,22 +330,38 @@ func handleConnectorUDP(kind string, raw []byte) {
 			Action string `json:"action"`
 			Offset string `json:"offset"`
 			Clock  uint64 `json:"clock"`
+			Seq    uint64 `json:"seq"`
 		}
 		if err := json.Unmarshal(raw, &event); err != nil {
 			return
 		}
-		handleConnectorBay(event.Planet, event.Role, event.Action, event.Offset, event.Clock)
+		handleConnectorBay(event.Planet, event.Role, event.Action, event.Offset, event.Clock, event.Seq)
+
+	case "connector_ready":
+		var event struct {
+			Instance string `json:"instance"`
+			Role     string `json:"role"`
+			Version  string `json:"version"`
+		}
+		if err := json.Unmarshal(raw, &event); err != nil {
+			return
+		}
+		handleConnectorReady(event.Instance, event.Role, event.Version)
 	}
 }
 
 // handleConnectorBay mirrors one bay build or remove to the counterpart. It is a single
 // entity at a known offset, not a full layout comparison; the whole shape is only sent on
 // boot/reconcile. The clock keeps a build/remove pair in order when UDP reorders them.
-func handleConnectorBay(planet, role, action, offset string, clock uint64) {
+func handleConnectorBay(planet, role, action, offset string, clock, seq uint64) {
 	if planet == "" || (action != "build" && action != "remove") || offset == "" {
 		return
 	}
 	if role != "planet" && role != "space" {
+		return
+	}
+	if connectorStartupActive() {
+		log.Printf("connector: %s %s bay %s during the startup pre-sync; dropped", planet, role, action)
 		return
 	}
 	target, known := connectorTarget(role, planet)
@@ -202,6 +382,11 @@ func handleConnectorBay(planet, role, action, offset string, clock uint64) {
 		}
 		connectorBayClock[planet] = clock
 		connectorBayMu.Unlock()
+
+		if noteConnectorBaySeq(planet, role, seq) {
+			log.Printf("connector: %s %s bay seq jumped to %d; reconciling", planet, role, seq)
+			safeGo("connector bay resync", func() { reconcileConnector(planet, false) })
+		}
 
 		fn := "connector_build_bay"
 		if action == "remove" {
@@ -232,6 +417,23 @@ func handleConnectorBay(planet, role, action, offset string, clock uint64) {
 
 func handleConnectorState(state connectorState) {
 	if state.Planet == "" || (state.Role != "planet" && state.Role != "space") {
+		return
+	}
+	// The boot push is data for the pre-sync, not an edit to apply. Record it and let the
+	// sweep decide; otherwise a half-loaded space side can erase the planet's requests
+	// before the planet's hub has even been read.
+	if connectorStartupActive() {
+		if state.Exists {
+			connectorMu.Lock()
+			connectorStates[state.Planet] = &connectorRecord{
+				Planet:  state.Planet,
+				Clock:   state.Clock,
+				Role:    state.Role,
+				State:   state,
+				Updated: time.Now().UTC(),
+			}
+			connectorMu.Unlock()
+		}
 		return
 	}
 	// A missing platform is not an empty platform. Applying an empty state to the
@@ -284,13 +486,13 @@ func handleConnectorState(state connectorState) {
 		if record == nil || record.Clock != stored.Clock || record.Role != stored.Role {
 			return // a newer edit won while this one was queued
 		}
-		applyConnector(target, stored)
+		applyConnector(target, stored, false)
 	})
 }
 
 // applyConnector writes the canonical state to one side and compares the weight that comes
 // back. The apply is the receipt: a mismatch means the two hubs do not hold the same cargo.
-func applyConnector(target nodes.Node, state connectorState) {
+func applyConnector(target nodes.Node, state connectorState, preferPlanet bool) {
 	payload := map[string]any{
 		"planet":       state.Planet,
 		"role":         state.Role,
@@ -326,7 +528,7 @@ func applyConnector(target nodes.Node, state connectorState) {
 			log.Printf("connector: %s %s weight %.3f != %.3f after apply; resyncing",
 				state.Planet, target.ID, *state.Weight, *reply.Weight)
 			// Off this goroutine: the resync takes the planet lock, and this apply holds it.
-			safeGo("connector resync", func() { resyncConnector(state.Planet) })
+			safeGo("connector resync", func() { reconcileConnector(state.Planet, preferPlanet) })
 		}
 	}
 }
@@ -335,6 +537,10 @@ func applyConnector(target nodes.Node, state connectorState) {
 // directions: add for a delivery, remove for a launch.
 func handleConnectorPod(id, planet, role, direction string, cargo []platformItem, weight *float64) {
 	if id == "" || planet == "" || (direction != "add" && direction != "remove") || len(cargo) == 0 {
+		return
+	}
+	if connectorStartupActive() {
+		log.Printf("connector: %s %s pod during the startup pre-sync; dropped", planet, role)
 		return
 	}
 
@@ -413,6 +619,10 @@ func handleConnectorDeleted(planet, role, reason string) {
 	if planet == "" || (role != "planet" && role != "space") {
 		return
 	}
+	if connectorStartupActive() {
+		log.Printf("connector: %s %s deletion during the startup pre-sync; dropped", planet, role)
+		return
+	}
 
 	connectorApplyMu.Lock()
 	if last, seen := connectorDeleteAt[planet]; seen && time.Since(last) < 15*time.Second {
@@ -450,9 +660,18 @@ func ensureConnector(planet string) {
 	}
 }
 
-// resyncConnector reads both sides of one planet, picks the canonical state, applies it to
-// both and verifies the two weights. This is the only repair path, and it is per planet.
+// resyncConnector is the live repair: the clock decides, with the planet breaking ties.
 func resyncConnector(planet string) {
+	reconcileConnector(planet, false)
+}
+
+// reconcileConnector reads both sides of one planet and applies one canonical state.
+//
+// preferPlanet is the startup pre-sync: the planet's hub is the source of truth, so its
+// state is used even when the space side has a higher clock. If the planet has no hub, the
+// space side is left alone and logged rather than overwritten with an empty planet.
+// Otherwise the live policy applies: higher clock wins, equal clock is the planet's.
+func reconcileConnector(planet string, preferPlanet bool) {
 	if registry == nil {
 		return
 	}
@@ -477,44 +696,90 @@ func resyncConnector(planet string) {
 	// Make sure the connector exists before reading it. The mod's set_topology call does
 	// this at boot, but the reconcile must not depend on that call landing first.
 	ensureConnector(planet)
+	// A hubless connector is rebuilt through the mod's retry queue; give that a moment so
+	// the space side is a real hub when the planet's state is applied.
+	waitForConnectorHub(space, planet, 10*time.Second)
 
 	left := pullConnector(planetNode, planet)
 	right := pullConnector(space, planet)
 
-	var canonical *connectorState
-	switch {
-	case left != nil && right != nil:
-		switch {
-		case left.Clock > right.Clock:
-			canonical = left
-		case right.Clock > left.Clock:
-			canonical = right
-		default:
-			// Equal clocks: the planet side is the tie-breaker.
-			canonical = left
-		}
-	case left != nil:
-		canonical = left
-	case right != nil:
-		canonical = right
-	}
+	canonical := chooseConnector(left, right, preferPlanet)
 	if canonical == nil {
 		ensureConnector(planet)
 		return
 	}
+	if preferPlanet && (left == nil || !left.Hub) {
+		log.Printf("connector: %s planet hub is missing; not overwriting the space side", planet)
+	}
 
-	applyConnector(space, *canonical)
-	applyConnector(planetNode, *canonical)
+	applyConnector(space, *canonical, preferPlanet)
+	applyConnector(planetNode, *canonical, preferPlanet)
+
+	// The sequence read by this sweep is the baseline; a boot push is not a lost packet.
+	if left != nil {
+		setConnectorBaySeq(planet, "planet", left.BaySeq)
+	}
+	if right != nil {
+		setConnectorBaySeq(planet, "space", right.BaySeq)
+	} else if canonical != nil {
+		setConnectorBaySeq(planet, "space", canonical.BaySeq)
+	}
 
 	after := pullConnector(planetNode, planet)
 	other := pullConnector(space, planet)
 	if after != nil && other != nil && after.Weight != nil && other.Weight != nil {
 		if math.Abs(*after.Weight-*other.Weight) > connectorWeightTolerance {
-			log.Printf("connector: %s still differs after resync (%.3f vs %.3f)",
+			log.Printf("connector: %s still differs after the sweep (%.3f vs %.3f)",
 				planet, *after.Weight, *other.Weight)
 		}
 	}
-	log.Printf("connector: %s resynced", planet)
+	if preferPlanet {
+		log.Printf("connector: %s pre-sync done (planet -> space)", planet)
+	} else {
+		log.Printf("connector: %s resynced", planet)
+	}
+}
+
+// chooseConnector is the one place the two policies are stated.
+func chooseConnector(left, right *connectorState, preferPlanet bool) *connectorState {
+	if preferPlanet {
+		if left != nil && left.Hub {
+			return left
+		}
+		return right
+	}
+	switch {
+	case left != nil && right != nil:
+		switch {
+		case left.Clock > right.Clock:
+			return left
+		case right.Clock > left.Clock:
+			return right
+		default:
+			// Equal clocks: the planet side is the tie-breaker.
+			return left
+		}
+	case left != nil:
+		return left
+	case right != nil:
+		return right
+	}
+	return nil
+}
+
+// waitForConnectorHub gives the mod's repair queue time to produce a hub before the read.
+func waitForConnectorHub(node nodes.Node, planet string, timeout time.Duration) {
+	deadline := time.Now().Add(timeout)
+	for {
+		state := pullConnector(node, planet)
+		if state != nil && state.Hub {
+			return
+		}
+		if time.Now().After(deadline) {
+			return
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
 }
 
 func pullConnector(node nodes.Node, planet string) *connectorState {
@@ -574,6 +839,6 @@ func reconcileConnectors() {
 	sort.Strings(names)
 
 	for _, planet := range names {
-		resyncConnector(planet)
+		reconcileConnector(planet, true)
 	}
 }
