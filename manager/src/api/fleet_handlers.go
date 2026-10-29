@@ -96,6 +96,7 @@ func NodeStartHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	setExpected(node.ID, "running")
+	markStarted(node.ID)
 
 	safeGo("a topology push", pushTopology)
 	safeGo("a stored speed", func() { enforceStoredSpeed(node.ID) })
@@ -131,6 +132,7 @@ func NodeRestartHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	setExpected(node.ID, "running")
+	markStarted(node.ID)
 
 	// A restart is a boot like any other: the speed it is kept at has to go back on.
 	safeGo("a stored speed", func() { enforceStoredSpeed(node.ID) })
