@@ -205,6 +205,11 @@ func convertSave(name string, save []byte) (*convertResult, error) {
 		if node.Kind == "planet" {
 			keep = []string{node.ID}
 		}
+		if node.Kind == "space" {
+			// The space save is the one that keeps the real platforms. The sentinel tells the
+			// converter to keep every platform surface; the connectors are added on top.
+			keep = []string{"__platforms__"}
+		}
 		if node.ID != "nauvis" {
 			source = base
 		}
