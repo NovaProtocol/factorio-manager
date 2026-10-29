@@ -61,6 +61,7 @@ func StartLuaUDP() {
 	// The store that turns the platform pushes into a durable picture, so the interface
 	// still shows the fleet after a manager restart.
 	startPlatformStore()
+	startStatusPush()
 
 	// The old round-robin cargo sweep is retired: connector cargo is a delta carried by pod
 	// events, and the startup reconcile closes the rest. startCargoSweep stays compiled for
@@ -122,6 +123,16 @@ func handleLuaUDP(raw []byte) {
 	}
 	if err := json.Unmarshal(raw, &head); err != nil || head.Kind == "" {
 		return
+	}
+
+	// Heartbeats arrive every second. They are state for the status push, not event-ring
+	// entries: a ring filled with heartbeats would evict every join and research event.
+	switch head.Kind {
+	case "server_heartbeat":
+		handleServerHeartbeat(raw)
+		return
+	case "server_menu_open":
+		requestStatusPush()
 	}
 	// The platform stream is continuous (10 Hz metadata), so it is stored in the platform
 	// store rather than the event ring. Putting it in the ring would evict every join and

@@ -378,6 +378,7 @@ func startFleetOne(node nodes.Node, extra map[string]string) string {
 		return err.Error()
 	}
 	markExpected(node.ID, "/start")
+	markStarted(node.ID)
 	return "ok"
 }
 
@@ -840,6 +841,7 @@ func LoadFleetSaveHandler(w http.ResponseWriter, r *http.Request) {
 			started[id] = "ok"
 			opened[id] = id + ".zip"
 			log.Printf("load: %s starts on %s", id, opened[id])
+			markStarted(id)
 
 			// The world's speeds go back on with it.
 			safeGo("a stored speed", func() { enforceStoredSpeed(id) })
