@@ -25,23 +25,23 @@ import (
 // connectorState is the mod's connector_state payload. Every field is optional because the
 // same shape carries a request edit, a bay build, a cargo delta and a boot snapshot.
 type connectorState struct {
-	Planet   string              `json:"planet"`
-	Role     string              `json:"role"`
-	Name     string              `json:"name"`
-	Exists   bool                `json:"exists"`
-	Clock    uint64              `json:"clock"`
-	Weight   *float64            `json:"weight"`
-	Cargo    platformItemList    `json:"cargo"`
-	HasCargo bool                `json:"has_cargo"`
+	Planet   string           `json:"planet"`
+	Role     string           `json:"role"`
+	Name     string           `json:"name"`
+	Exists   bool             `json:"exists"`
+	Clock    uint64           `json:"clock"`
+	Weight   *float64         `json:"weight"`
+	Cargo    platformItemList `json:"cargo"`
+	HasCargo bool             `json:"has_cargo"`
 	// HasRequests separates "the lists are empty" from "this message does not carry them".
 	// Without it a cleared request is never written to the counterpart.
-	HasRequests bool            `json:"has_requests"`
-	Bays        *int            `json:"bays"`
-	Layout   string              `json:"layout"`
-	Incoming platformRequestList `json:"incoming"`
-	Outgoing platformRequestList `json:"outgoing"`
-	Pad      platformRequestList `json:"pad"`
-	Reason   string              `json:"reason"`
+	HasRequests bool                `json:"has_requests"`
+	Bays        *int                `json:"bays"`
+	Layout      string              `json:"layout"`
+	Incoming    platformRequestList `json:"incoming"`
+	Outgoing    platformRequestList `json:"outgoing"`
+	Pad         platformRequestList `json:"pad"`
+	Reason      string              `json:"reason"`
 }
 
 type connectorRecord struct {
@@ -185,17 +185,17 @@ func handleConnectorState(state connectorState) {
 // back. The apply is the receipt: a mismatch means the two hubs do not hold the same cargo.
 func applyConnector(target nodes.Node, state connectorState) {
 	payload := map[string]any{
-		"planet":    state.Planet,
-		"role":      state.Role,
-		"clock":     state.Clock,
-		"incoming":  state.Incoming,
-		"outgoing":  state.Outgoing,
-		"pad":       state.Pad,
+		"planet":       state.Planet,
+		"role":         state.Role,
+		"clock":        state.Clock,
+		"incoming":     state.Incoming,
+		"outgoing":     state.Outgoing,
+		"pad":          state.Pad,
 		"cargo":        state.Cargo,
 		"has_cargo":    state.HasCargo,
 		"has_requests": state.HasRequests,
 		"bays":         state.Bays,
-		"layout":    state.Layout,
+		"layout":       state.Layout,
 	}
 	raw, err := callMod(target, "connector_apply", payload)
 	if err != nil {
