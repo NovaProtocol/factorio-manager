@@ -43,6 +43,7 @@ type connectorState struct {
 	Layout      string              `json:"layout"`
 	Incoming    platformRequestList `json:"incoming"`
 	Outgoing    platformRequestList `json:"outgoing"`
+	Buffer      platformRequestList `json:"buffer"`
 	Pad         platformRequestList `json:"pad"`
 	Reason      string              `json:"reason"`
 }
