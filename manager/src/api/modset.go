@@ -73,7 +73,7 @@ const (
 
 const converterMod = "server-connector-converter"
 
-const converterVersion = "0.1.1"
+const converterVersion = "0.1.2"
 
 // converterZip is where the image keeps the private converter. It is baked in because the
 // mod is not published anywhere: the manager is the only thing that installs it.
