@@ -136,14 +136,8 @@ func handleLuaUDP(raw []byte) {
 	}
 	// The platform stream is continuous (10 Hz metadata), so it is stored in the platform
 	// store rather than the event ring. Putting it in the ring would evict every join and
-	// research event within seconds. The position snapshot the existing page reads is the
-	// one exception kept here.
+	// research event within seconds.
 	if strings.HasPrefix(head.Kind, "platform_") {
-		if head.Kind == "platform_positions" {
-			fleetEventsMu.Lock()
-			platformPositions = append(json.RawMessage(nil), raw...)
-			fleetEventsMu.Unlock()
-		}
 		return
 	}
 
@@ -160,8 +154,6 @@ func handleLuaUDP(raw []byte) {
 		fleetEvents = fleetEvents[overflow:]
 	}
 	switch event.Kind {
-	case "platform_positions":
-		platformPositions = event.Payload
 	case "research":
 		researchUpdate = event.Payload
 	}
@@ -171,18 +163,6 @@ func handleLuaUDP(raw []byte) {
 }
 
 // PlatformPositionsHandler returns the last platform position update from the space server.
-func PlatformPositionsHandler(w http.ResponseWriter, r *http.Request) {
-	fleetEventsMu.Lock()
-	out := platformPositions
-	fleetEventsMu.Unlock()
-	if len(out) == 0 {
-		WriteResponse(w, map[string]any{"platforms": []any{}})
-		return
-	}
-	w.Header().Set("Content-Type", "application/json;charset=UTF-8")
-	_, _ = w.Write(out)
-}
-
 // ResearchUpdateHandler returns the last research delta/state received over UDP.
 func ResearchUpdateHandler(w http.ResponseWriter, r *http.Request) {
 	fleetEventsMu.Lock()

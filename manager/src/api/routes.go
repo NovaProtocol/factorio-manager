@@ -121,10 +121,6 @@ func NewRouter() *mux.Router {
 
 	// The platform board. Its page is hand-written rather than part of the React bundle,
 	// so it can ship with the API it reads without a frontend rebuild.
-	mainRouter.Path("/platforms").
-		Methods("GET").
-		Name("Platforms").
-		HandlerFunc(PlatformsPage)
 	mainRouter.Path("/planets").
 		Methods("GET").
 		Name("Planets").
@@ -228,14 +224,11 @@ var fleetRoutes = Routes{
 	// freshness, and the resync that sends a planet only its difference.
 	{"FleetPlatformsDetail", "GET", "/fleet/platforms/detail", PlatformsDetailHandler, false},
 	{"FleetPlatformIcon", "GET", "/fleet/platforms/icon", PlatformIconHandler, false},
-	{"FleetPlatformsAudit", "GET", "/fleet/platforms/audit", PlatformsAuditHandler, false},
 	{"FleetPlatformsSync", "GET", "/fleet/platforms/sync-status", PlatformsSyncStatusHandler, false},
 	{"FleetPlatformsResync", "POST", "/fleet/platforms/resync", RequireAdmin(PlatformsResyncHandler), false},
 	{"FleetPlatformsCreate", "POST", "/fleet/platforms/create", RequireAdmin(PlatformsCreateHandler), false},
-	{"FleetPlatformsCheck", "GET", "/fleet/platforms/check", PlatformsCheckHandler, false},
 	{"FleetPlatformsRebuild", "POST", "/fleet/platforms/rebuild", RequireAdmin(PlatformsRebuildHandler), false},
 	{"FleetEvents", "GET", "/fleet/events", FleetEventsHandler, false},
-	{"FleetPlatformPositions", "GET", "/fleet/platform-positions", PlatformPositionsHandler, false},
 	{"FleetResearchUDP", "GET", "/fleet/research-udp", ResearchUpdateHandler, false},
 
 	{"FleetSettings", "GET", "/fleet/settings", RequireAdmin(FleetSettingsHandler), false},
