@@ -29,7 +29,7 @@ VOLUME /opt/fsm-data
 EXPOSE 80/tcp 8080/tcp 34200-34299/udp
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates curl jq xz-utils tar \
+    && apt-get install -y --no-install-recommends ca-certificates curl jq xz-utils tar zip \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /opt
@@ -37,7 +37,7 @@ WORKDIR /opt
 COPY --from=gobuild /build/factorio-server-manager /opt/fsm/factorio-server-manager
 COPY --from=ui /build/app /opt/fsm/app
 COPY manager/conf.json.example /opt/fsm/conf.json
-COPY manager/assets/converter-mod/server-connector-converter_0.1.1.zip /opt/fsm/assets/server-connector-converter_0.1.1.zip
+COPY manager/assets/converter-mod/server-connector-converter_0.1.2.zip /opt/fsm/assets/server-connector-converter_0.1.2.zip
 COPY manager/docker-entrypoint.sh /opt/docker-entrypoint.sh
 COPY manager/src/node/docker/fetch.sh /opt/fetch.sh
 COPY entrypoint-fleet.sh /opt/entrypoint-fleet.sh
