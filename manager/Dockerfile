@@ -29,7 +29,7 @@ VOLUME /opt/fsm-data
 EXPOSE 80/tcp
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates curl jq xz-utils \
+    && apt-get install -y --no-install-recommends ca-certificates curl jq xz-utils zip \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /opt
@@ -37,9 +37,15 @@ WORKDIR /opt
 COPY --from=gobuild /build/factorio-server-manager /opt/fsm/factorio-server-manager
 COPY --from=ui /build/app /opt/fsm/app
 COPY conf.json.example /opt/fsm/conf.json
-# The private converter mod. It is not published anywhere -- the manager is the only thing
-# that installs it, for the length of a conversion.
-COPY assets/converter-mod/server-connector-converter_0.1.2.zip /opt/fsm/assets/server-connector-converter_0.1.2.zip
+# The private converter mod. Its source lives in this repository; the image packs it, so a
+# plain install/deploy has the asset without anybody building a zip by hand.
+COPY converter-mod /tmp/converter-mod
+RUN mkdir -p /opt/fsm/assets \
+    && cd /tmp/converter-mod \
+    && rm -f *.zip \
+    && zip -qr /opt/fsm/assets/server-connector-converter_0.1.2.zip . \
+    && rm -rf /tmp/converter-mod \
+    && test -f /opt/fsm/assets/server-connector-converter_0.1.2.zip
 COPY docker-entrypoint.sh /opt/docker-entrypoint.sh
 RUN chmod 0755 /opt/docker-entrypoint.sh
 
