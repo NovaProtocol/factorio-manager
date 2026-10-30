@@ -20,7 +20,7 @@
 -- destroy up front, so its progress is a real percentage rather than a guess.
 
 local MOD = "server-connector-converter"
-local VERSION = "0.1.1"
+local VERSION = "0.1.2"
 
 local ENTITIES_PER_TICK = 400
 local CHUNKS_PER_TICK = 512
@@ -57,7 +57,7 @@ local build_connectors
 local function finish(job, why)
     if not job.platforms_done then
         job.platforms_done = true
-        local ok, err = pcall(build_connectors, job.keep)
+        local ok, err = pcall(build_connectors, job.keep, job)
         if not ok then
             say("connector build failed: %s", tostring(err))
         end
@@ -173,6 +173,139 @@ local function protect(platform)
     end
 end
 
+-- The filters a logistic point asks for, as {item, quality, count}. Every manual section is
+-- a request group; the converter does not care what a group is called, only what it wants.
+local function requested(point)
+    local out = {}
+    for _, section in pairs(point and point.sections or {}) do
+        if section.is_manual then
+            for _, filter in pairs(section.filters or {}) do
+                local value = filter.value
+                local count = tonumber(filter.min) or 0
+                if value and value.name and count > 0 then
+                    out[#out + 1] = {
+                        item = value.name,
+                        quality = (value.quality and value.quality.name) or "normal",
+                        count = math.floor(count),
+                    }
+                end
+            end
+        end
+    end
+    return out
+end
+
+local function describe(list)
+    if #list == 0 then
+        return "nothing"
+    end
+    local parts = {}
+    for _, entry in ipairs(list) do
+        parts[#parts + 1] = string.format("%s/%s x%d", entry.item, entry.quality, entry.count)
+    end
+    return table.concat(parts, ", ")
+end
+
+-- Per planet, keyed by item/quality, keeping the largest count any source asks for.
+local function merge_request(bucket, list)
+    for _, entry in ipairs(list) do
+        local key = entry.item .. "|" .. entry.quality
+        local seen = bucket[key]
+        if not seen or entry.count > seen.count then
+            bucket[key] = {item = entry.item, quality = entry.quality, count = entry.count}
+        end
+    end
+end
+
+local function bucket_list(bucket)
+    local out = {}
+    for _, entry in pairs(bucket or {}) do
+        out[#out + 1] = entry
+    end
+    table.sort(out, function(a, b)
+        if a.item ~= b.item then return a.item < b.item end
+        return a.quality < b.quality
+    end)
+    return out
+end
+
+-- Filters for a connector group. The source fields match what the public mod enforces:
+-- Incoming is platform-sourced, Outgoing is planet-sourced from this planet.
+local function request_filters(list, source, planet)
+    local out = {}
+    for _, entry in ipairs(list) do
+        out[#out + 1] = {
+            value = {type = "item", name = entry.item, quality = entry.quality},
+            min = entry.count,
+            max = nil,
+            request_from = source,
+            import_from = (source == "planet") and planet or nil,
+        }
+    end
+    return out
+end
+
+local function write_requests(point, name, filters, planet)
+    local section = ensure_group(point, name)
+    if not section then
+        return
+    end
+    local ok, err = pcall(function() section.filters = filters end)
+    if ok then
+        say("wrote %d request(s) into %s", #filters, name)
+    else
+        say("could not write %s: %s", name, tostring(err))
+    end
+end
+
+-- Read every platform hub and every landing pad before the strip, so the converted hubs
+-- can request what the fleet actually needs. Nothing here mutates the world.
+local function scan_requests(job)
+    local per_planet = {}
+
+    local function bucket(planet)
+        per_planet[planet] = per_planet[planet] or {incoming = {}, outgoing = {}}
+        return per_planet[planet]
+    end
+
+    for _, platform in pairs(force().platforms or {}) do
+        local list = requested(hub_point(platform.hub))
+        local planet = platform.space_location and platform.space_location.name
+        say("platform %s (at %s) requests: %s", tostring(platform.name), tostring(planet), describe(list))
+        if planet then
+            merge_request(bucket(planet).incoming, list)
+        end
+    end
+
+    for name, surface in pairs(game.surfaces) do
+        if game.planets and game.planets[name] then
+            local ok, pads = pcall(function()
+                return surface.find_entities_filtered{name = "cargo-landing-pad"}
+            end)
+            for index, pad in ipairs((ok and pads) or {}) do
+                local list = requested(hub_point(pad))
+                say("landing pad %d on %s requests: %s", index, name, describe(list))
+                merge_request(bucket(name).outgoing, list)
+            end
+        end
+    end
+
+    job.requests = {}
+    local planets = {}
+    for planet in pairs(per_planet) do
+        planets[#planets + 1] = planet
+    end
+    table.sort(planets)
+    for _, planet in ipairs(planets) do
+        job.requests[planet] = {
+            incoming = bucket_list(per_planet[planet].incoming),
+            outgoing = bucket_list(per_planet[planet].outgoing),
+        }
+        say("planet %s needs from space: %s", planet, describe(job.requests[planet].incoming))
+        say("planet %s needs from planets: %s", planet, describe(job.requests[planet].outgoing))
+    end
+end
+
 local function create_connector(name, planet)
     local f = force()
     for _, platform in pairs(f.platforms or {}) do
@@ -206,7 +339,7 @@ local function create_connector(name, planet)
     return platform
 end
 
-build_connectors = function(keep)
+build_connectors = function(keep, job)
     local keep_platforms = false
     local planets_in_keep = {}
     for _, entry in ipairs(keep or {}) do
@@ -236,8 +369,9 @@ build_connectors = function(keep)
             if platform then
                 local point = hub_point(platform.hub)
                 local incoming, outgoing = groups_for(planet)
-                ensure_group(point, incoming)
-                ensure_group(point, outgoing)
+                local needs = (job and job.requests and job.requests[planet]) or {}
+                write_requests(point, incoming, request_filters(needs.incoming or {}, "platforms", planet), planet)
+                write_requests(point, outgoing, request_filters(needs.outgoing or {}, "planet", planet), planet)
             end
         end
         return
@@ -247,8 +381,11 @@ build_connectors = function(keep)
     local platform = create_connector("Space Platforms", planet)
     if platform then
         local point = hub_point(platform.hub)
-        ensure_group(point, "Incoming (Space to Planet)")
-        ensure_group(point, "Outgoing (Planet to Space)")
+        local needs = (job and job.requests and job.requests[planet]) or {}
+        write_requests(point, "Incoming (Space to Planet)",
+            request_filters(needs.incoming or {}, "platforms", planet), planet)
+        write_requests(point, "Outgoing (Planet to Space)",
+            request_filters(needs.outgoing or {}, "planet", planet), planet)
     end
 end
 
@@ -366,6 +503,7 @@ local function start(keep)
     pregenerate()
 
     local job = plan(keep)
+    scan_requests(job)
     storage.job = job
     say("started (v%s)", VERSION)
     return {
