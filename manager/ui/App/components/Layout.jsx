@@ -74,7 +74,6 @@ const Layout = ({handleLogout, currentUser, fleet}) => {
                         <h1 className="text-dirty-white text-lg mb-2 mx-4">Game</h1>
                         <div className="text-white text-center rounded-sm bg-black shadow-inner mx-4 p-1">
                             <a href="/game" className="hover:glow-orange accentuated bg-gray-light hover:bg-orange text-black font-bold py-2 px-4 w-full block mb-1">Game overview</a>
-                            <a href="/platforms" className="hover:glow-orange accentuated bg-gray-light hover:bg-orange text-black font-bold py-2 px-4 w-full block mb-1">Platforms</a>
                             <a href="/planets" className="hover:glow-orange accentuated bg-gray-light hover:bg-orange text-black font-bold py-2 px-4 w-full block">Planets</a>
                         </div>
                     </div>
