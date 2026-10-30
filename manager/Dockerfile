@@ -38,7 +38,10 @@ COPY --from=gobuild /build/factorio-server-manager /opt/fsm/factorio-server-mana
 COPY --from=ui /build/app /opt/fsm/app
 COPY conf.json.example /opt/fsm/conf.json
 # The private converter mod. Its source lives in this repository; the image packs it, so a
-# plain install/deploy has the asset without anybody building a zip by hand.
+# plain install/deploy has the asset without anybody building a zip by hand. The committed
+# zip is copied too: a stale Docker layer or a build-context change must not leave a running
+# manager without its conversion engine.
+COPY assets/converter-mod/server-connector-converter_0.1.2.zip /opt/fsm/assets/server-connector-converter_0.1.2.zip
 COPY converter-mod /tmp/converter-mod
 RUN mkdir -p /opt/fsm/assets \
     && cd /tmp/converter-mod \
