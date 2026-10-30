@@ -124,11 +124,15 @@ func connectorLock(planet string) *sync.Mutex {
 // while the barrier is up, so a half-loaded side cannot write over its counterpart before
 // the planet's hub has been read.
 type connectorStartupState struct {
-	mu       sync.Mutex
-	active   bool
-	expected map[string]bool
-	ready    map[string]bool
-	wake     chan struct{}
+	mu         sync.Mutex
+	active     bool
+	expected   map[string]bool
+	ready      map[string]bool
+	blocked    map[string]bool
+	seen       map[string]bool
+	queue      []connectorState
+	firstReady time.Time
+	wake       chan struct{}
 }
 
 var connectorStartup = &connectorStartupState{
@@ -142,6 +146,10 @@ func beginConnectorStartup(list []nodes.Node) {
 	s.active = true
 	s.expected = map[string]bool{}
 	s.ready = map[string]bool{}
+	s.blocked = map[string]bool{}
+	s.seen = map[string]bool{}
+	s.queue = nil
+	s.firstReady = time.Time{}
 	s.wake = make(chan struct{}, 1)
 	for _, node := range list {
 		s.expected[node.ID] = true
@@ -160,6 +168,9 @@ func connectorStartupActive() bool {
 
 func (s *connectorStartupState) allReadyLocked() bool {
 	for id := range s.expected {
+		if s.blocked[id] {
+			continue
+		}
 		if !s.ready[id] {
 			return false
 		}
@@ -167,17 +178,38 @@ func (s *connectorStartupState) allReadyLocked() bool {
 	return true
 }
 
-func handleConnectorReady(instance, role, version string) {
+func handleConnectorReady(instance, role, version string, protocol int, epoch string) {
 	if instance == "" {
 		return
 	}
 	s := connectorStartup
 	s.mu.Lock()
-	if !s.active {
+	if s.seen[instance+"|"+epoch] {
 		s.mu.Unlock()
 		return
 	}
+	s.seen[instance+"|"+epoch] = true
+	if !s.active {
+		s.mu.Unlock()
+		// A restart (or a late first boot) runs the same sync scoped to its planet.
+		safeGo("connector ready resync", func() { runStartupSync(scopeForInstance(instance)) })
+		return
+	}
+	if protocol != 2 {
+		s.blocked[instance] = true
+		wake := s.wake
+		s.mu.Unlock()
+		log.Printf("connector: %s ready with protocol %d (expected 2); never syncing it", instance, protocol)
+		select {
+		case wake <- struct{}{}:
+		default:
+		}
+		return
+	}
 	s.ready[instance] = true
+	if s.firstReady.IsZero() {
+		s.firstReady = time.Now()
+	}
 	wake := s.wake
 	all := s.allReadyLocked()
 	total := len(s.expected)
@@ -186,13 +218,54 @@ func handleConnectorReady(instance, role, version string) {
 	if version != connectorVersion {
 		log.Printf("connector: %s ready on %s but the manager expects %s", instance, version, connectorVersion)
 	}
-	log.Printf("connector: %s ready (%s)", instance, version)
+	log.Printf("connector: %s ready (%s, protocol %d)", instance, version, protocol)
 	select {
 	case wake <- struct{}{}:
 	default:
 	}
 	if all {
 		log.Printf("connector: startup pre-sync: all %d instance(s) ready", total)
+	}
+}
+
+// pollConnectorStartupMissing is the lost-datagram fallback: sync_info with known=true and
+// protocol 2 counts as ready while the barrier waits.
+func pollConnectorStartupMissing() {
+	if registry == nil {
+		return
+	}
+	s := connectorStartup
+	s.mu.Lock()
+	if !s.active {
+		s.mu.Unlock()
+		return
+	}
+	missing := []string{}
+	for id := range s.expected {
+		if !s.ready[id] && !s.blocked[id] {
+			missing = append(missing, id)
+		}
+	}
+	wake := s.wake
+	s.mu.Unlock()
+
+	for _, id := range missing {
+		node, known := registry.Get(id)
+		if !known {
+			continue
+		}
+		info, err := syncInfo(node)
+		if err != nil || !info.Known || info.Protocol != 2 {
+			continue
+		}
+		s.mu.Lock()
+		s.ready[id] = true
+		s.mu.Unlock()
+		log.Printf("connector: %s answered sync_info; counted as ready", id)
+		select {
+		case wake <- struct{}{}:
+		default:
+		}
 	}
 }
 
@@ -208,6 +281,8 @@ func awaitConnectorStartup(timeout time.Duration) {
 
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
+	ticker := time.NewTicker(5 * time.Second)
+	defer ticker.Stop()
 
 	for {
 		s.mu.Lock()
@@ -231,6 +306,8 @@ func awaitConnectorStartup(timeout time.Duration) {
 		}
 		select {
 		case <-wake:
+		case <-ticker.C:
+			pollConnectorStartupMissing()
 		case <-timer.C:
 			sort.Strings(missing)
 			log.Printf("connector: startup pre-sync timed out; missing %s", strings.Join(missing, ", "))
@@ -244,8 +321,15 @@ func endConnectorStartup() {
 	s.mu.Lock()
 	was := s.active
 	s.active = false
+	queue := s.queue
+	s.queue = nil
 	wake := s.wake
 	s.mu.Unlock()
+
+	// Connector pushes that arrived while the sync ran are applied now, in order.
+	for _, state := range queue {
+		mirrorConnectorState(state)
+	}
 	if was {
 		log.Printf("connector: startup pre-sync finished; event mirroring resumed")
 	}
@@ -340,14 +424,16 @@ func handleConnectorUDP(kind string, raw []byte) {
 
 	case "connector_ready":
 		var event struct {
-			Instance string `json:"instance"`
-			Role     string `json:"role"`
-			Version  string `json:"version"`
+			Instance    string `json:"instance"`
+			Role        string `json:"role"`
+			Version     string `json:"version"`
+			Protocol    int    `json:"protocol"`
+			OriginEpoch string `json:"origin_epoch"`
 		}
 		if err := json.Unmarshal(raw, &event); err != nil {
 			return
 		}
-		handleConnectorReady(event.Instance, event.Role, event.Version)
+		handleConnectorReady(event.Instance, event.Role, event.Version, event.Protocol, event.OriginEpoch)
 	}
 }
 
@@ -434,6 +520,10 @@ func handleConnectorState(state connectorState) {
 				Updated: time.Now().UTC(),
 			}
 			connectorMu.Unlock()
+			s := connectorStartup
+			s.mu.Lock()
+			s.queue = append(s.queue, state)
+			s.mu.Unlock()
 		}
 		return
 	}
@@ -804,42 +894,5 @@ func pullConnector(node nodes.Node, planet string) *connectorState {
 // reconcileConnectors is the one sweep: pause the fleet, read every connector on both sides,
 // apply the canonical state, then resume. It runs once after a fleet start.
 func reconcileConnectors() {
-	if registry == nil {
-		return
-	}
-	hosted := registry.Hosted()
-	if len(hosted) == 0 {
-		return
-	}
-
-	log.Printf("connector: startup reconcile, pausing %d server(s)", len(hosted))
-	for _, node := range hosted {
-		if _, err := callMod(node, "set_paused", true); err != nil {
-			log.Printf("[%s]: could not pause for the reconcile: %v", node.ID, err)
-		}
-	}
-	defer func() {
-		for _, node := range hosted {
-			if _, err := callMod(node, "set_paused", false); err != nil {
-				log.Printf("[%s]: could not resume after the reconcile: %v", node.ID, err)
-			}
-		}
-		log.Printf("connector: startup reconcile done")
-	}()
-
-	planets := map[string]bool{}
-	for _, node := range hosted {
-		if node.Kind == "planet" {
-			planets[node.ID] = true
-		}
-	}
-	names := make([]string, 0, len(planets))
-	for name := range planets {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-
-	for _, planet := range names {
-		reconcileConnector(planet, true)
-	}
+	runStartupSync("")
 }

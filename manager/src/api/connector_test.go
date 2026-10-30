@@ -21,8 +21,8 @@ func TestConnectorStartupBarrierAllReady(t *testing.T) {
 	if !connectorStartupActive() {
 		t.Fatal("startup barrier is not active")
 	}
-	handleConnectorReady("nauvis", "planet", connectorVersion)
-	handleConnectorReady("space", "space", connectorVersion)
+	handleConnectorReady("nauvis", "planet", connectorVersion, 2, "boot")
+	handleConnectorReady("space", "space", connectorVersion, 2, "boot")
 
 	done := make(chan struct{})
 	go func() {
@@ -39,7 +39,7 @@ func TestConnectorStartupBarrierAllReady(t *testing.T) {
 func TestConnectorStartupBarrierTimesOut(t *testing.T) {
 	resetConnectorStartup(t)
 	beginConnectorStartup([]nodes.Node{{ID: "nauvis"}, {ID: "space"}})
-	handleConnectorReady("nauvis", "planet", connectorVersion)
+	handleConnectorReady("nauvis", "planet", connectorVersion, 2, "boot")
 
 	start := time.Now()
 	awaitConnectorStartup(60 * time.Millisecond)
