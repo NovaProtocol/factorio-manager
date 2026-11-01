@@ -464,6 +464,10 @@ force_platform_requests = function()
             end
         end
     end
+    storage.request_check = {
+        platforms = platforms, filters = filters, forced = forced,
+        missed = missed, no_hub = no_hub,
+    }
     say("platform requests: platforms=%d filters=%d forced=%d not_platforms=%d no_hub=%d",
         platforms, filters, forced, missed, no_hub)
     if missed > 0 then
@@ -981,7 +985,7 @@ local function audit(keep)
     end
     table.sort(missing)
 
-    return {surfaces = out, missing_planets = table.concat(missing, ",")}
+    return {surfaces = out, missing_planets = table.concat(missing, ","), requests = storage.request_check}
 end
 
 --------------------------------------------------------------------------------
