@@ -100,7 +100,7 @@ local function space_icon()
 end
 
 local function connector_name(planet)
-    return string.format("[planet=%s] %s Hub", planet, capitalize(planet))
+    return string.format("~[planet=%s] %s Hub", planet, capitalize(planet))
 end
 
 local function groups_for(planet)
@@ -422,7 +422,7 @@ end
 
 local function is_connector_platform(name)
     name = tostring(name)
-    return name == "Space Platforms" or string.match(name, "^%[planet=[^%]]+%] .+ Hub$") ~= nil
+    return name == "Space Platforms" or string.match(name, "^~?%[planet=[^%]]+%] .+ Hub$") ~= nil
 end
 
 force_platform_requests = function()
