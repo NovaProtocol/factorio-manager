@@ -383,15 +383,19 @@ end
 
 -- Filters for a connector group. The source fields match what the public mod enforces:
 -- Incoming is platform-sourced, Outgoing is planet-sourced from this planet.
+-- request_from only accepts "all" or "platforms". "planet" is not a value the game takes:
+-- the section then keeps nothing, which is how "Nauvis to space" went empty. A planet-side
+-- filter is "all" plus import_from naming that planet, which is the planet filter itself.
 local function request_filters(list, source, planet)
     local out = {}
     for _, entry in ipairs(list) do
+        local from_planet = source == "planet"
         out[#out + 1] = {
             value = {type = "item", name = entry.item, quality = entry.quality},
             min = entry.count,
             max = nil,
-            request_from = source,
-            import_from = (source == "planet") and planet or nil,
+            request_from = from_planet and "all" or "platforms",
+            import_from = from_planet and planet or nil,
         }
     end
     return out
@@ -423,7 +427,20 @@ end
 
 force_platform_requests = function()
     local platforms, filters, forced, missed, no_hub = 0, 0, 0, 0, 0
+    local providing, not_providing = 0, 0
     for _, platform in pairs(force().platforms or {}) do
+        if platform.valid then
+            local any_hub = platform.hub
+            if any_hub and any_hub.valid then
+                local okp, errp = pcall(function() any_hub.providing_to_other_platforms = true end)
+                if okp and any_hub.providing_to_other_platforms == true then
+                    providing = providing + 1
+                else
+                    not_providing = not_providing + 1
+                    say("could not switch on providing for %s: %s", platform.name, tostring(errp))
+                end
+            end
+        end
         if platform.valid and not is_connector_platform(platform.name) then
             platforms = platforms + 1
             local hub = platform.hub
@@ -434,14 +451,10 @@ force_platform_requests = function()
                 for _, section in pairs(point.sections or {}) do
                     local rebuilt, any = {}, false
                     for _, filter in pairs(section.filters or {}) do
-                        local value = filter.value
-                        if value and value.name then
-                            rebuilt[#rebuilt + 1] = {
-                                value = value,
-                                min = filter.min,
-                                max = filter.max,
-                                request_from = "platforms",
-                            }
+                        if filter.value and filter.value.name then
+                            -- The filter itself is untouched: only the source moves.
+                            filter.request_from = "platforms"
+                            rebuilt[#rebuilt + 1] = filter
                             any = true
                         end
                     end
@@ -467,9 +480,10 @@ force_platform_requests = function()
     storage.request_check = {
         platforms = platforms, filters = filters, forced = forced,
         missed = missed, no_hub = no_hub,
+        providing = providing, not_providing = not_providing,
     }
-    say("platform requests: platforms=%d filters=%d forced=%d not_platforms=%d no_hub=%d",
-        platforms, filters, forced, missed, no_hub)
+    say("platform requests: platforms=%d filters=%d forced=%d not_platforms=%d no_hub=%d providing=%d not_providing=%d",
+        platforms, filters, forced, missed, no_hub, providing, not_providing)
     if missed > 0 then
         say("WARNING: %d platform request(s) still do not ask for platforms", missed)
     end
