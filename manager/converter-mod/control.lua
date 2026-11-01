@@ -383,9 +383,9 @@ end
 
 -- Filters for a connector group. The source fields match what the public mod enforces:
 -- Incoming is platform-sourced, Outgoing is planet-sourced from this planet.
--- request_from only accepts "all" or "platforms". "planet" is not a value the game takes:
--- the section then keeps nothing, which is how "Nauvis to space" went empty. A planet-side
--- filter is "all" plus import_from naming that planet, which is the planet filter itself.
+-- request_from is "planet" | "platforms" | "all" and defaults to "planet"; import_from names
+-- the space location the planet-side filter imports from. The planet filter is therefore
+-- "planet" plus import_from, exactly as the game writes it.
 local function request_filters(list, source, planet)
     local out = {}
     for _, entry in ipairs(list) do
@@ -394,7 +394,7 @@ local function request_filters(list, source, planet)
             value = {type = "item", name = entry.item, quality = entry.quality},
             min = entry.count,
             max = nil,
-            request_from = from_planet and "all" or "platforms",
+            request_from = from_planet and "planet" or "platforms",
             import_from = from_planet and planet or nil,
         }
     end
