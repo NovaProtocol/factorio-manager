@@ -53,6 +53,7 @@ local function report_progress(job)
 end
 
 local build_connectors
+local force_platform_requests
 
 local function finish(job, why)
     if not job.platforms_done then
@@ -60,6 +61,10 @@ local function finish(job, why)
         local ok, err = pcall(build_connectors, job.keep, job)
         if not ok then
             say("connector build failed: %s", tostring(err))
+        end
+        local ok2, err2 = pcall(force_platform_requests)
+        if not ok2 then
+            say("forcing platform requests failed: %s", tostring(err2))
         end
     end
     job.done = true
@@ -390,6 +395,80 @@ local function request_filters(list, source, planet)
         }
     end
     return out
+end
+
+-- Every real platform asks the other platforms, never the planets.
+--
+-- request_from takes "all" or "platforms" and nothing else: any other string is accepted by
+-- the assignment and then reads back nil, so each write is read back and counted rather
+-- than assumed. There is no "provide to other platforms" switch in the API -- import_from
+-- only names a space location -- so this is the whole of it.
+local function platform_requester(hub)
+    for _, name in ipairs({"space_platform_hub_requester", "hub_requester", "space_platform_hub_main"}) do
+        local value = defines.logistic_member_index and defines.logistic_member_index[name]
+        if value ~= nil then
+            local ok, point = pcall(function() return hub.get_logistic_point(value) end)
+            if ok and point then
+                return point
+            end
+        end
+    end
+    return hub_point(hub)
+end
+
+local function is_connector_platform(name)
+    name = tostring(name)
+    return name == "Space Platforms" or string.match(name, "^%[planet=[^%]]+%] .+ Hub$") ~= nil
+end
+
+force_platform_requests = function()
+    local platforms, filters, forced, missed, no_hub = 0, 0, 0, 0, 0
+    for _, platform in pairs(force().platforms or {}) do
+        if platform.valid and not is_connector_platform(platform.name) then
+            platforms = platforms + 1
+            local hub = platform.hub
+            local point = (hub and hub.valid) and platform_requester(hub) or nil
+            if not point then
+                no_hub = no_hub + 1
+            else
+                for _, section in pairs(point.sections or {}) do
+                    local rebuilt, any = {}, false
+                    for _, filter in pairs(section.filters or {}) do
+                        local value = filter.value
+                        if value and value.name then
+                            rebuilt[#rebuilt + 1] = {
+                                value = value,
+                                min = filter.min,
+                                max = filter.max,
+                                request_from = "platforms",
+                            }
+                            any = true
+                        end
+                    end
+                    if any then
+                        local ok, err = pcall(function() section.filters = rebuilt end)
+                        if not ok then
+                            say("could not force %s on %s: %s",
+                                tostring(section.group), platform.name, tostring(err))
+                        end
+                        for _, filter in pairs(section.filters or {}) do
+                            filters = filters + 1
+                            if filter.request_from == "platforms" then
+                                forced = forced + 1
+                            else
+                                missed = missed + 1
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    say("platform requests: platforms=%d filters=%d forced=%d not_platforms=%d no_hub=%d",
+        platforms, filters, forced, missed, no_hub)
+    if missed > 0 then
+        say("WARNING: %d platform request(s) still do not ask for platforms", missed)
+    end
 end
 
 local function write_requests(point, name, filters, planet)
