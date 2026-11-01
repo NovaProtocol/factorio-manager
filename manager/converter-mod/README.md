@@ -58,3 +58,5 @@ python3 scripts/build.py     # -> server-connector-converter_0.1.1.zip
 ```
 
 The manager needs that zip. It is not uploaded anywhere.
+
+Connectors get a free 320-bay base grid, built at conversion time.

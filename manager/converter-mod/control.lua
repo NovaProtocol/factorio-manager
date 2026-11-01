@@ -151,6 +151,8 @@ local function ensure_group(point, name)
     return created
 end
 
+local is_base_bay
+
 local function protect(platform)
     local function one(entity)
         if entity and entity.valid then
@@ -169,8 +171,153 @@ local function protect(platform)
         end)
         for _, bay in ipairs((ok and bays) or {}) do
             one(bay)
+            if is_base_bay(platform.hub, bay) then
+                pcall(function() bay.minable_flag = false end)
+            end
         end
     end
+end
+
+-- The free base grid every connector hub carries: 18 x 18 cargo bays (a bay is 4 tiles, so
+-- 72 x 72 tiles) with the hub's own 2 x 2 in the middle, which leaves 320. The math is the
+-- mod's, copied verbatim, so a converted connector and one the mod builds are identical.
+local GRID = 18
+local FALLBACK_HUB = 8
+local FALLBACK_BAY = 4
+local base_cache = nil
+
+local function offset_key(dx, dy)
+    return string.format("%.1f,%.1f", dx, dy)
+end
+
+local function base_offsets()
+    if base_cache then
+        return base_cache
+    end
+    local hub_size, bay_size = FALLBACK_HUB, FALLBACK_BAY
+    local ok, h, b = pcall(function()
+        return prototypes.entity["space-platform-hub"].tile_width,
+            prototypes.entity["cargo-bay"].tile_width
+    end)
+    if ok and type(h) == "number" and type(b) == "number" and b > 0 and h >= b and h % b == 0 then
+        hub_size, bay_size = h, b
+    end
+    local half = hub_size / 2
+    local list, lookup = {}, {}
+    for i = 0, GRID - 1 do
+        local dx = (i - (GRID - 1) / 2) * bay_size
+        for j = 0, GRID - 1 do
+            local dy = (j - (GRID - 1) / 2) * bay_size
+            if not (math.abs(dx) < half and math.abs(dy) < half) then
+                list[#list + 1] = {x = dx, y = dy}
+                lookup[offset_key(dx, dy)] = true
+            end
+        end
+    end
+    base_cache = {list = list, lookup = lookup, hub = hub_size, bay = bay_size, span = GRID * bay_size}
+    return base_cache
+end
+
+local function is_base_offset(dx, dy)
+    return base_offsets().lookup[offset_key(dx, dy)] == true
+end
+
+is_base_bay = function(hub, bay)
+    if not hub or not hub.valid or not bay or not bay.valid then
+        return false
+    end
+    return is_base_offset(bay.position.x - hub.position.x, bay.position.y - hub.position.y)
+end
+
+local function place_base_grid(platform)
+    local result = {ok = false, created = 0, missing = 0, tiles = 0}
+    if not platform or not platform.valid then
+        result.error = "invalid platform"
+        return result
+    end
+    local hub, surface = platform.hub, platform.surface
+    if not hub or not hub.valid or not surface then
+        result.error = "no hub"
+        return result
+    end
+
+    local grid = base_offsets()
+    local origin = hub.position
+    local half = grid.span / 2
+
+    pcall(function() surface.request_to_generate_chunks(origin, math.ceil(half / 32) + 1) end)
+    pcall(function() surface.force_generate_chunk_requests() end)
+
+    local foundation = nil
+    local ok_tile, tile = pcall(function() return surface.get_tile(origin.x, origin.y) end)
+    if ok_tile and tile and tile.valid then
+        foundation = tile.name
+    end
+    if not foundation or foundation == "empty-space" then
+        foundation = "space-platform-foundation"
+    end
+    if not (prototypes.tile and prototypes.tile[foundation]) then
+        result.error = "no foundation tile " .. tostring(foundation)
+        return result
+    end
+
+    local x0 = math.floor(origin.x - half)
+    local y0 = math.floor(origin.y - half)
+    local tiles = {}
+    for x = x0, x0 + grid.span - 1 do
+        for y = y0, y0 + grid.span - 1 do
+            local current = surface.get_tile(x, y)
+            if current.name ~= foundation then
+                tiles[#tiles + 1] = {name = foundation, position = {x = x, y = y}}
+            end
+        end
+    end
+    if #tiles > 0 then
+        local ok, err = pcall(function() surface.set_tiles(tiles, true) end)
+        if not ok then
+            result.error = "set_tiles failed: " .. tostring(err)
+            return result
+        end
+        result.tiles = #tiles
+    end
+
+    local existing, bays = {}, {}
+    local ok_bays, found = pcall(function()
+        return surface.find_entities_filtered{name = "cargo-bay"}
+    end)
+    if ok_bays and found then
+        bays = found
+    end
+    for _, bay in ipairs(bays) do
+        existing[offset_key(bay.position.x - origin.x, bay.position.y - origin.y)] = bay
+    end
+    local force_name = force().name
+    for _, offset in ipairs(grid.list) do
+        local bay = existing[offset_key(offset.x, offset.y)]
+        if not bay then
+            local ok, made = pcall(function()
+                return surface.create_entity{
+                    name = "cargo-bay",
+                    position = {x = origin.x + offset.x, y = origin.y + offset.y},
+                    force = force_name,
+                }
+            end)
+            if ok and made then
+                bay = made
+                result.created = result.created + 1
+            else
+                result.missing = result.missing + 1
+            end
+        end
+        if bay and bay.valid then
+            pcall(function()
+                bay.destructible = false
+                bay.minable_flag = false
+            end)
+        end
+    end
+    result.ok = result.missing == 0
+    return result
 end
 
 -- The filters a logistic point asks for, as {item, quality, count}. Every manual section is
@@ -334,6 +481,9 @@ local function create_connector(name, planet)
     end
 
     pcall(function() platform.destroy_asteroid_chunks{} end)
+    local grid = place_base_grid(platform)
+    say("base grid on %s: ok=%s created=%d missing=%d tiles=%d %s", name,
+        tostring(grid.ok), grid.created, grid.missing, grid.tiles, grid.error or "")
     protect(platform)
     say("created connector %s at %s", name, planet)
     return platform

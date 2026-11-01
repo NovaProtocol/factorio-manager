@@ -455,17 +455,30 @@ func handlePlatformUDP(raw []byte) {
 
 	case "platform_create":
 		// A planet removed a native platform it should not own. The space server is where
-		// real platforms live, so create it there under the same name; the next mirror push
-		// turns the planet's platform into a protected copy.
+		// real platforms live: build it there under the same name at the same planet, then
+		// ack the origin so the mod stops resending. Ignored from the space server itself.
 		var payload struct {
-			Name     string `json:"name"`
-			Location string `json:"location"`
+			Instance    string `json:"instance"`
+			Name        string `json:"name"`
+			Location    string `json:"location"`
+			StarterPack string `json:"starter_pack"`
+			Quality     string `json:"quality"`
+			RequestID   string `json:"request_id"`
+			Tries       int    `json:"tries"`
 		}
 		if err := json.Unmarshal(raw, &payload); err != nil || payload.Name == "" {
 			return
 		}
-		safeGo("platform create", func() {
-			createFleetPlatform(instance, payload.Name, payload.Location)
+		if instance == "space" {
+			return
+		}
+		queuePlatformCreate(platformCreate{
+			Instance:    instance,
+			Name:        payload.Name,
+			Location:    payload.Location,
+			StarterPack: payload.StarterPack,
+			Quality:     payload.Quality,
+			RequestID:   payload.RequestID,
 		})
 
 	case "platform_request_moved":
