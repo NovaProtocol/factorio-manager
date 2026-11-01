@@ -508,10 +508,12 @@ func verify(rcon *rconConn, cfg Config) error {
 	}
 
 	if requests, ok := answer["requests"].(map[string]any); ok {
-		cfg.Progress("platform requests: platforms=%.0f filters=%.0f forced=%.0f not_platforms=%.0f no_hub=%.0f providing=%.0f not_providing=%.0f",
+		cfg.Progress("platform requests: platforms=%.0f filters=%.0f forced=%.0f not_platforms=%.0f no_hub=%.0f providing=%.0f not_providing=%.0f sources planet=%.0f all=%.0f platforms=%.0f other=%.0f",
 			number(requests["platforms"]), number(requests["filters"]), number(requests["forced"]),
 			number(requests["missed"]), number(requests["no_hub"]),
-			number(requests["providing"]), number(requests["not_providing"]))
+			number(requests["providing"]), number(requests["not_providing"]),
+			number(requests["from_planet"]), number(requests["from_all"]),
+			number(requests["from_platforms"]), number(requests["from_other"]))
 	}
 
 	entries, _ := answer["surfaces"].([]any)
