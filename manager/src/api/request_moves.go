@@ -37,9 +37,12 @@ type requestMove struct {
 }
 
 type requestPlatformReply struct {
-	OK      bool   `json:"ok"`
-	Existed bool   `json:"existed"`
-	Error   string `json:"error"`
+	OK        bool   `json:"ok"`
+	Existed   bool   `json:"existed"`
+	Error     string `json:"error"`
+	Name      string `json:"name"`
+	Requested string `json:"requested"`
+	Renamed   bool   `json:"renamed"`
 }
 
 var (
@@ -94,12 +97,14 @@ func deliverRequestMove(move requestMove) {
 		}
 		if permanent {
 			log.Printf("request move: %s (%s) was NOT moved: %s", move.Name, move.Planet, reason)
+			ackRequestMoveFailed(move, reason)
 			finishRequestMove(move.ID)
 			return
 		}
 		if time.Now().After(deadline) {
 			log.Printf("request move: %s (%s) was NOT moved after %s: %s",
 				move.Name, move.Planet, requestMoveTimeout, reason)
+			ackRequestMoveFailed(move, reason)
 			finishRequestMove(move.ID)
 			return
 		}
@@ -142,6 +147,9 @@ func attemptRequestMove(move requestMove) (string, bool) {
 
 	reply := decodeRequestReply(envelope.Output)
 	if reply.OK {
+		if reply.Renamed {
+			log.Printf("request move: %s (%s) was recreated as %s", move.Name, move.Planet, reply.Name)
+		}
 		ackRequestMove(move)
 		return "", false
 	}
@@ -163,6 +171,29 @@ func decodeRequestReply(output string) requestPlatformReply {
 		return requestPlatformReply{}
 	}
 	return reply
+}
+
+// ackRequestMoveFailed tells the origin the move will not happen, so the mod stops
+// resending and the player is told to make the request again.
+func ackRequestMoveFailed(move requestMove, reason string) {
+	origin, known := registry.Get(move.Origin)
+	if !known {
+		return
+	}
+	var envelope struct {
+		Output string `json:"output"`
+	}
+	err := registry.Post(origin, "/call", map[string]any{
+		"fn": "request_moved_ack",
+		"args": []any{map[string]any{
+			"id":     move.ID,
+			"failed": true,
+			"error":  reason,
+		}},
+	}, &envelope, nodes.WriteTimeout)
+	if err != nil {
+		log.Printf("request move: could not send the failure for %s to %s: %v", move.Name, move.Origin, err)
+	}
 }
 
 func ackRequestMove(move requestMove) {
