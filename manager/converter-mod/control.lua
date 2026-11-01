@@ -477,13 +477,37 @@ force_platform_requests = function()
             end
         end
     end
+    -- Every filter on every platform, by source, connectors included: this is the read-back
+    -- the manager prints, so "did the planet filter survive" has an answer in the log.
+    local by_source = {platforms = 0, planet = 0, all = 0, other = 0}
+    for _, platform in pairs(force().platforms or {}) do
+        local hub = platform.hub
+        local point = (hub and hub.valid) and platform_requester(hub) or nil
+        if point then
+            for _, section in pairs(point.sections or {}) do
+                for _, filter in pairs(section.filters or {}) do
+                    local source = filter.request_from
+                    if source == nil then
+                        by_source.planet = by_source.planet + 1
+                    elseif by_source[source] ~= nil then
+                        by_source[source] = by_source[source] + 1
+                    else
+                        by_source.other = by_source.other + 1
+                    end
+                end
+            end
+        end
+    end
     storage.request_check = {
         platforms = platforms, filters = filters, forced = forced,
         missed = missed, no_hub = no_hub,
         providing = providing, not_providing = not_providing,
+        from_planet = by_source.planet, from_all = by_source.all,
+        from_platforms = by_source.platforms, from_other = by_source.other,
     }
-    say("platform requests: platforms=%d filters=%d forced=%d not_platforms=%d no_hub=%d providing=%d not_providing=%d",
-        platforms, filters, forced, missed, no_hub, providing, not_providing)
+    say("platform requests: platforms=%d filters=%d forced=%d not_platforms=%d no_hub=%d providing=%d not_providing=%d sources planet=%d all=%d platforms=%d other=%d",
+        platforms, filters, forced, missed, no_hub, providing, not_providing,
+        by_source.planet, by_source.all, by_source.platforms, by_source.other)
     if missed > 0 then
         say("WARNING: %d platform request(s) still do not ask for platforms", missed)
     end
