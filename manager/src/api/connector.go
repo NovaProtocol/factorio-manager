@@ -681,6 +681,7 @@ func handleConnectorPod(id, planet, role, direction string, cargo []platformItem
 		raw, err := callMod(target, "connector_apply", map[string]any{
 			"planet": planet,
 			"ops":    ops,
+			"id":     id,
 		})
 		if err != nil {
 			connectorPodMu.Lock()
