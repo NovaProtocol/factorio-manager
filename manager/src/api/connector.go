@@ -1,6 +1,7 @@
 package api
 
 import (
+	"strconv"
 	"bytes"
 	"encoding/json"
 	"log"
@@ -698,8 +699,8 @@ func handleConnectorPod(id, planet, role, direction string, cargo []platformItem
 		}
 		logConnectorReply(reply, planet, target.ID)
 		if weight != nil && reply.Weight != nil && math.Abs(*weight-*reply.Weight) > connectorWeightTolerance {
-			log.Printf("connector: %s weight %.3f != %.3f after a pod; resyncing",
-				planet, *weight, *reply.Weight)
+			log.Printf("connector diag: planet=%s pod=%s weight_mismatch expected=%.0f actual=%.0f (triggering resync)",
+				planet, id, *weight, *reply.Weight)
 			safeGo("connector resync", func() { resyncConnector(planet) })
 		}
 	})
@@ -752,6 +753,27 @@ func ensureConnector(planet string) {
 	}
 }
 
+
+// connectorDiagTotal is the diagnostic total: every cargo stack counted once. It is only
+// used by the instrumented logs, never by a decision.
+func connectorDiagTotal(st *connectorState) int64 {
+	if st == nil || !st.HasCargo {
+		return -1
+	}
+	var total int64
+	for _, item := range st.Cargo {
+		total += int64(item.Count)
+	}
+	return total
+}
+
+// connectorDiagSide names which state the sweep is about to write from.
+func connectorDiagSide(st *connectorState, side string) string {
+	if st == nil {
+		return side + ":absent"
+	}
+	return side + ":clock=" + strconv.FormatUint(st.Clock, 10)
+}
 // resyncConnector is the live repair: the clock decides, with the planet breaking ties.
 func resyncConnector(planet string) {
 	reconcileConnector(planet, false)
@@ -800,6 +822,28 @@ func reconcileConnector(planet string, preferPlanet bool) {
 		ensureConnector(planet)
 		return
 	}
+
+	// Diagnostic only: which side is authoritative, what each side held, and what the
+	// sweep is about to write onto both. Reason is pre-sync (startup) or resync (live).
+	reason := "resync"
+	if preferPlanet {
+		reason = "pre-sync"
+	}
+	side := "space"
+	if canonical == left {
+		side = "planet"
+	}
+	planetWeight, spaceWeight := "n/a", "n/a"
+	if left != nil && left.Weight != nil {
+		planetWeight = strconv.FormatFloat(*left.Weight, 'f', 0, 64)
+	}
+	if right != nil && right.Weight != nil {
+		spaceWeight = strconv.FormatFloat(*right.Weight, 'f', 0, 64)
+	}
+	log.Printf("connector diag: planet=%s reason=%s canonical=%s %s %s planet_total=%d space_total=%d planet_weight=%s space_weight=%s",
+		planet, reason, side,
+		connectorDiagSide(left, "planet"), connectorDiagSide(right, "space"),
+		connectorDiagTotal(left), connectorDiagTotal(right), planetWeight, spaceWeight)
 	if preferPlanet && (left == nil || !left.Hub) {
 		log.Printf("connector: %s planet hub is missing; not overwriting the space side", planet)
 	}
@@ -825,6 +869,10 @@ func reconcileConnector(planet string, preferPlanet bool) {
 				planet, *after.Weight, *other.Weight)
 		}
 	}
+	log.Printf("connector diag: planet=%s after_sweep planet_total=%d space_total=%d planet_weight=%s space_weight=%s",
+		planet, connectorDiagTotal(after), connectorDiagTotal(other),
+		func() string { if after != nil && after.Weight != nil { return strconv.FormatFloat(*after.Weight, 'f', 0, 64) }; return "n/a" }(),
+		func() string { if other != nil && other.Weight != nil { return strconv.FormatFloat(*other.Weight, 'f', 0, 64) }; return "n/a" }())
 	if preferPlanet {
 		log.Printf("connector: %s pre-sync done (planet -> space)", planet)
 	} else {
