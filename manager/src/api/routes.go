@@ -219,6 +219,10 @@ var fleetRoutes = Routes{
 	{"FleetSpeed", "POST", "/fleet/speed", RequireAdmin(FleetSpeedHandler), false},
 	{"FleetLogs", "GET", "/fleet/logs", FleetLogsHandler, false},
 	// The platforms, read from the one server that really runs them.
+	// The mod's call interface for one instance, so a read needs no save and no probe mod.
+	// Not raw Lua: the body names a function the connector publishes. Admin only.
+	{"InstanceCall", "POST", "/instances/{instance}/call", RequireAdmin(InstanceCallHandler), false},
+	{"InstanceCallRead", "GET", "/instances/{instance}/call", RequireAdmin(InstanceCallGetHandler), false},
 	{"FleetPlatforms", "GET", "/fleet/platforms", FleetPlatformsHandler, false},
 	// The manager's own copy: every server's meta/cargo/requests, the audit drift, the
 	// freshness, and the resync that sends a planet only its difference.
