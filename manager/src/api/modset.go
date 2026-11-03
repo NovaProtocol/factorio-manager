@@ -67,8 +67,8 @@ const (
 	// rather than floating: every server has to run the same build of the mod that
 	// routes between them, or routing behaves differently depending on which planet a
 	// player is standing on.
-	connectorVersion = "0.38.13"
-	connectorRelease = "https://github.com/NovaProtocol/server-connector-mod/releases/download/v0.38.13/server-connector-mod_0.38.13.zip"
+	connectorVersion = "0.38.14"
+	connectorRelease = "https://github.com/NovaProtocol/server-connector-mod/releases/download/v0.38.14/server-connector-mod_0.38.14.zip"
 )
 
 const converterMod = "server-connector-converter"
