@@ -80,29 +80,40 @@ func collectHub(space nodes.Node, planet string) []hubRow {
 		}
 	}
 	if raw, err := callMod(space, "sync_read_groups", planet); err == nil {
+		// The mod sends an array for a group with rows and an empty object for one without,
+		// so each group is decoded on its own rather than as a typed field.
 		var doc struct {
-			Incoming []map[string]any `json:"incoming"`
-			Outgoing []map[string]any `json:"outgoing"`
-			Buffer   []map[string]any `json:"buffer"`
+			Incoming json.RawMessage `json:"incoming"`
+			Outgoing json.RawMessage `json:"outgoing"`
+			Buffer   json.RawMessage `json:"buffer"`
 		}
 		if json.Unmarshal(raw, &doc) == nil {
+			parse := func(blob json.RawMessage) []map[string]any {
+				var list []map[string]any
+				if len(blob) > 0 {
+					_ = json.Unmarshal(blob, &list)
+				}
+				return list
+			}
 			for _, group := range []struct {
 				list []map[string]any
 				mark string
-			}{{doc.Incoming, "in"}, {doc.Outgoing, "out"}, {doc.Buffer, "buf"}} {
+			}{{parse(doc.Incoming), "in"}, {parse(doc.Outgoing), "out"}, {parse(doc.Buffer), "buf"}} {
 				for _, filter := range group.list {
 					value, _ := filter["value"].(map[string]any)
-					item, _ := value["name"].(string)
-					if item == "" {
-						item, _ = filter["item"].(string)
+					item, _ := filter["item"].(string)
+					quality := qualityOf(filter["quality"])
+					if item == "" && value != nil {
+						item, _ = value["name"].(string)
+						quality = qualityOf(value["quality"])
 					}
 					if item == "" {
 						continue
 					}
-					row := get(item, qualityOf(value["quality"]))
-					amount := countOf(filter["min"])
+					row := get(item, quality)
+					amount := countOf(filter["count"])
 					if amount == 0 {
-						amount = countOf(filter["count"])
+						amount = countOf(filter["min"])
 					}
 					row.Requested += amount
 					switch group.mark {
