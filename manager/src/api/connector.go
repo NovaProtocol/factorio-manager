@@ -392,11 +392,25 @@ func handleConnectorUDP(kind string, raw []byte) {
 			Direction string         `json:"direction"`
 			Cargo     []platformItem `json:"cargo"`
 			Weight    *float64       `json:"weight"`
+			Recent    []struct {
+				ID        string         `json:"id"`
+				Planet    string         `json:"planet"`
+				Role      string         `json:"role"`
+				Direction string         `json:"direction"`
+				Cargo     []platformItem `json:"cargo"`
+				Weight    *float64       `json:"weight"`
+			} `json:"recent"`
 		}
 		if err := json.Unmarshal(raw, &event); err != nil {
 			return
 		}
 		handleConnectorPod(event.ID, event.Planet, event.Role, event.Direction, event.Cargo, event.Weight)
+		// The push carries the last few events with it, so one dropped datagram — or ten of
+		// them — cannot lose a delta: every event rides along until it has been applied. The
+		// dedupe by id makes a replay harmless.
+		for _, earlier := range event.Recent {
+			handleConnectorPod(earlier.ID, earlier.Planet, earlier.Role, earlier.Direction, earlier.Cargo, earlier.Weight)
+		}
 
 	case "connector_deleted":
 		var event struct {
