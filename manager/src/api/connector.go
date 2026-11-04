@@ -620,7 +620,9 @@ func applyConnector(target nodes.Node, state connectorState, preferPlanet bool) 
 			log.Printf("connector: %s %s weight %.3f != %.3f after apply; resyncing",
 				state.Planet, target.ID, *state.Weight, *reply.Weight)
 			// Off this goroutine: the resync takes the planet lock, and this apply holds it.
-			safeGo("connector resync", func() { reconcileConnector(state.Planet, preferPlanet) })
+			if connectorResyncEnabled {
+				safeGo("connector resync", func() { reconcileConnector(state.Planet, preferPlanet) })
+			}
 		}
 	}
 }
@@ -699,9 +701,11 @@ func handleConnectorPod(id, planet, role, direction string, cargo []platformItem
 		}
 		logConnectorReply(reply, planet, target.ID)
 		if weight != nil && reply.Weight != nil && math.Abs(*weight-*reply.Weight) > connectorWeightTolerance {
-			log.Printf("connector diag: planet=%s pod=%s weight_mismatch expected=%.0f actual=%.0f (triggering resync)",
+			log.Printf("connector diag: planet=%s pod=%s weight_mismatch expected=%.0f actual=%.0f (resync disabled)",
 				planet, id, *weight, *reply.Weight)
-			safeGo("connector resync", func() { resyncConnector(planet) })
+			if connectorResyncEnabled {
+				safeGo("connector resync", func() { resyncConnector(planet) })
+			}
 		}
 	})
 }
@@ -774,6 +778,12 @@ func connectorDiagSide(st *connectorState, side string) string {
 	}
 	return side + ":clock=" + strconv.FormatUint(st.Clock, 10)
 }
+// connectorResyncEnabled switches the absolute-cargo sweep off. The mirror is meant to run
+// on pod events only: the sweep rewrote both hubs from a canonical state, which reset the
+// hub the game uses to decide whether to launch, so every cycle produced another full
+// delivery. Kept as a switch so a one-off repair can still be forced.
+const connectorResyncEnabled = false
+
 // resyncConnector is the live repair: the clock decides, with the planet breaking ties.
 func resyncConnector(planet string) {
 	reconcileConnector(planet, false)
