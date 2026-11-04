@@ -92,6 +92,9 @@ func SetRegistry(list *nodes.Registry) {
 	// connector mod from its release.
 	ensureModSet()
 
+	// The cargo mirror replaces the absolute resync: five items a second, both hubs.
+	startCargoMirror()
+
 	// A node master owns its instances' API ports. Taking them from it means the seed does
 	// not have to repeat them, and an instance created at runtime is adopted on a restart.
 	reconcileWithMaster()
