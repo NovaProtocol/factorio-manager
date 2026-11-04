@@ -125,6 +125,10 @@ func NewRouter() *mux.Router {
 		Methods("GET").
 		Name("Planets").
 		HandlerFunc(PlanetsPage)
+	mainRouter.Path("/platforms").
+		Methods("GET").
+		Name("Platforms").
+		HandlerFunc(PlatformsPage)
 	mainRouter.Path("/game").
 		Methods("GET").
 		Name("Game").
