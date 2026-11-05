@@ -394,7 +394,7 @@ func (n *Node) start(version, save string) error {
 	return nil
 }
 
-// stop ends the process without saving. It must be called from the loop.
+// stop ends the process without saving.
 //
 // Factorio's own /quit writes the map ("Quitting: remote-quit. Saving map as ..."), so a
 // graceful quit is a self-save and cannot be used here. Saving is the manager's, one moment
@@ -420,11 +420,9 @@ func (n *Node) restart(version string) error {
 	return n.start(version, "")
 }
 
-// kill ends the process immediately, without asking it to save.
-//
-// It exists because the interface has always offered it and because a wedged server
-// sometimes has to go now: it is the only path that does not wait for the game to
-// agree. Must be called from the loop.
+// kill ends the process immediately, without asking it to save. It only signals the
+// process, so it is safe to call it directly from the HTTP handler; waiting behind the
+// RCON queue is what made a stop hang behind a slow read.
 func (n *Node) kill() error {
 	n.mu.Lock()
 	cmd := n.cmd
