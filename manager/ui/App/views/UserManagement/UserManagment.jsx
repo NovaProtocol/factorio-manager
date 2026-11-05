@@ -34,20 +34,20 @@ const UserManagement = () => {
                 content={
                     <table className="w-full">
                         <thead>
-                        <tr className="text-left py-1">
-                            <th>Name</th>
-                            <th>Role</th>
-                            <th>Email</th>
-                            <th>Actions</th>
+                        <tr>
+                            <th className="table-head">Name</th>
+                            <th className="table-head">Role</th>
+                            <th className="table-head">Email</th>
+                            <th className="table-head">Actions</th>
                         </tr>
                         </thead>
                         <tbody>
                         {users.map(user =>
                             <tr className="py-1" key={user.username}>
-                                <td className="pr-4">{user.username}</td>
-                                <td className="pr-4">{user.role}</td>
-                                <td className="pr-4">{user.email}</td>
-                                <td>
+                                <td className="table-cell">{user.username}</td>
+                                <td className="table-cell">{user.role}</td>
+                                <td className="table-cell">{user.email}</td>
+                                <td className="table-cell">
                                     <FontAwesomeIcon className="text-red cursor-pointer hover:text-red-light mr-2" onClick={() => deleteUser(user.username)} icon={faTrashAlt}/>
                                 </td>
                             </tr>
