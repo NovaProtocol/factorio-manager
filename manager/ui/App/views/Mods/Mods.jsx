@@ -128,7 +128,7 @@ const Mods = ({currentUser}) => {
                 }
             />
 
-            <ConnectorPanel installedMods={installedMods} serverRunning={serverStatus?.running}/>
+            <ConnectorPanel installedMods={installedMods}/>
 
             <Panel
                 title="Mod packs"
