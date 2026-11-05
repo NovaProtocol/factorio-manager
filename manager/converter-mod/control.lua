@@ -602,6 +602,9 @@ local function create_connector(name, planet)
     end
 
     pcall(function() platform.destroy_asteroid_chunks{} end)
+    -- Set here, at creation, and not only in the sweep at the end: a connector built late or
+    -- with an unreadable hub must still come out sharing its stock with the platforms.
+    pcall(function() hub.providing_to_other_platforms = true end)
     local grid = place_base_grid(platform)
     say("base grid on %s: ok=%s created=%d missing=%d tiles=%d %s", name,
         tostring(grid.ok), grid.created, grid.missing, grid.tiles, grid.error or "")
