@@ -54,13 +54,26 @@ const Platforms = () => {
         return <Panel title="Platforms" content={<Loading/>}/>;
     }
 
-    const requests = (detail?.requests || []).map(entry => ({
+    const aggregate = (entries, keyOf) => {
+        const totals = new Map();
+        for (const entry of entries || []) {
+            const key = keyOf(entry);
+            const current = totals.get(key);
+            totals.set(key, {
+                ...entry,
+                count: (current?.count || 0) + (Number(entry.count ?? entry.min) || 0),
+            });
+        }
+        return Array.from(totals.values());
+    };
+
+    const requests = aggregate((detail?.requests || []).map(entry => ({
         item: entry.item || entry.name,
         quality: entry.quality || "normal",
         count: entry.count ?? entry.min,
         from: entry.import_from || entry.request_from || "—",
-    }));
-    const cargo = detail?.cargo || [];
+    })), entry => `${entry.item}|${entry.quality}|${entry.from}`);
+    const cargo = aggregate(detail?.cargo || [], entry => `${entry.item}|${entry.quality}`);
     const schedule = detail?.schedule || {available: false, stops: []};
 
     return (
