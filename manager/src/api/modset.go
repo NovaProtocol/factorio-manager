@@ -828,23 +828,53 @@ func ModUploadHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func ModDownloadHandler(w http.ResponseWriter, r *http.Request) {
-	node, ok := archiveNode(w, r)
-	if !ok {
+	// The mods live in the active profile now, not on a node. A download must work with
+	// every server stopped and during a conversion; asking an instance would make a
+	// backup depend on a game being up.
+	dir := activeProfile().ModsDir
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		fail(w, http.StatusNotFound, "the active profile has no mods directory: %s", err)
 		return
 	}
 
 	w.Header().Set("Content-Type", "application/zip")
 	w.Header().Set("Content-Disposition", `attachment; filename="mods.zip"`)
 
-	response, err := registry.Stream(node, "/mods/archive", nodes.ReadTimeout)
-	if err != nil {
-		fail(w, http.StatusBadGateway, "cannot build the archive: %s", err)
-		return
+	archive := zip.NewWriter(w)
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".zip") {
+			continue
+		}
+		path := filepath.Join(dir, entry.Name())
+		source, err := os.Open(path)
+		if err != nil {
+			log.Printf("mods: could not open %s: %v", entry.Name(), err)
+			continue
+		}
+		info, err := source.Stat()
+		if err != nil {
+			source.Close()
+			continue
+		}
+		header, err := zip.FileInfoHeader(info)
+		if err != nil {
+			source.Close()
+			continue
+		}
+		header.Name = entry.Name()
+		header.Method = zip.Deflate
+		writer, err := archive.CreateHeader(header)
+		if err == nil {
+			_, err = io.Copy(writer, source)
+		}
+		source.Close()
+		if err != nil {
+			log.Printf("mods: could not add %s to the archive: %v", entry.Name(), err)
+		}
 	}
-	defer response.Body.Close()
-
-	if _, err := io.Copy(w, response.Body); err != nil {
-		log.Printf("streaming the mod archive failed: %v", err)
+	if err := archive.Close(); err != nil {
+		log.Printf("mods: could not finish the archive: %v", err)
 	}
 }
 

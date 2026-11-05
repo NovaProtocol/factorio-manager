@@ -158,6 +158,9 @@ func ListUsers(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	for i := range users {
+		users[i].Password = ""
+	}
 	resp = users
 }
 

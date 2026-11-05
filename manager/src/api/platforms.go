@@ -901,12 +901,10 @@ func PlatformsResyncHandler(w http.ResponseWriter, r *http.Request) {
 		reason = "manual request"
 	}
 
-	result, err := resyncFleet(reason)
-	if err != nil {
-		fail(w, http.StatusBadGateway, "%s", err)
-		return
-	}
-	WriteResponse(w, result)
+	// The fleet-wide mirror was retired with the connector model. A manual resync now runs
+	// the same connector reconcile the fleet uses at startup, which is the live path.
+	reconcileConnectors()
+	WriteResponse(w, map[string]any{"queued": true, "reason": reason})
 }
 
 // resyncFleet pulls a fresh picture from the space server and every planet, computes the
