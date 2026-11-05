@@ -288,6 +288,36 @@ func saveWorld(kind string) (saveSchedule, error) {
 	return schedule, nil
 }
 
+// saveNodeLive asks one running server to write its own live save. It is the single-server
+// counterpart to saveWorld: a restart or a version change of one instance must not require
+// the other five to be running, or a partially up fleet could never recover a server.
+func saveNodeLive(node nodes.Node) error {
+	if !isRunning(node.ID) {
+		return nil
+	}
+
+	answer, err := callMod(node, "save", map[string]any{"name": node.ID})
+	if err == nil {
+		var reply struct {
+			OK    bool   `json:"ok"`
+			Error string `json:"error"`
+		}
+		if json.NewDecoder(strings.NewReader(string(answer))).Decode(&reply) == nil && reply.OK {
+			return nil
+		}
+		if reply.Error != "" {
+			return fmt.Errorf("%s refused its save: %s", node.ID, reply.Error)
+		}
+	}
+
+	// Older mod builds have no save call. The console command writes the instance's own
+	// live save.
+	if err := registry.Post(node, "/save", map[string]string{}, nil, nodes.WriteTimeout); err != nil {
+		return fmt.Errorf("%s did not save: %w", node.ID, err)
+	}
+	return nil
+}
+
 // effectiveRetention is how many scheduled bundles a profile keeps. Manual and import
 // bundles are never rotated.
 func effectiveRetention(value int) int {
