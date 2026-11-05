@@ -211,12 +211,27 @@ var nodeRoutes = Routes{
 var fleetRoutes = Routes{
 	// Profiles: the world state. Reads are open to an authenticated account; anything
 	// that creates, switches or deletes a profile is admin-only.
+	{"Control", "GET", "/control", ControlHandler, false},
+	{"ControlStart", "POST", "/control/start", RequireAdmin(ControlStartHandler), false},
+	{"ControlSave", "POST", "/control/save", RequireAdmin(ControlSaveHandler), false},
+	{"ControlSaveAndStop", "POST", "/control/save-and-stop", RequireAdmin(ControlSaveAndStopHandler), false},
+	{"ControlStop", "POST", "/control/stop", RequireAdmin(ControlStopHandler), false},
+	{"ControlKill", "POST", "/control/kill", RequireAdmin(ControlKillHandler), false},
+
 	{"Profiles", "GET", "/profiles", ProfilesHandler, false},
 	{"ActiveProfile", "GET", "/profiles/active", ActiveProfileHandler, false},
 	{"CreateProfile", "POST", "/profiles", RequireAdmin(CreateProfileHandler), false},
 	{"ImportProfile", "POST", "/profiles/import", RequireAdmin(ImportProfileHandler), false},
+	{"ProfileStatus", "GET", "/profiles/{profile}/status", ProfileStatusHandler, false},
 	{"ActivateProfile", "POST", "/profiles/{profile}/activate", RequireAdmin(ActivateProfileHandler), false},
+	{"RenameProfile", "POST", "/profiles/{profile}/rename", RequireAdmin(RenameProfileHandler), false},
+	{"DeleteProfileChallenge", "POST", "/profiles/{profile}/delete-challenge", RequireAdmin(DeleteChallengeHandler), false},
 	{"DeleteProfile", "DELETE", "/profiles/{profile}", RequireAdmin(DeleteProfileHandler), false},
+	{"ProfileRuntimeResearch", "GET", "/profiles/{profile}/runtime/research", ProfileRuntimeResearchHandler, false},
+	{"ProfileRuntimePlanets", "GET", "/profiles/{profile}/runtime/planets", ProfileRuntimePlanetsHandler, false},
+	{"ProfileRuntimePlatforms", "GET", "/profiles/{profile}/runtime/platforms", ProfileRuntimePlatformsHandler, false},
+	{"ProfileRuntimePlatform", "GET", "/profiles/{profile}/runtime/platforms/{index}", ProfileRuntimePlatformHandler, false},
+	{"ProfileRuntimePlayers", "GET", "/profiles/{profile}/runtime/players", ProfileRuntimePlayersHandler, false},
 
 	// The board and the lifecycle of a named server — admin only for anything that
 	// changes one

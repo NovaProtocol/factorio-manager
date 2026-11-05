@@ -71,6 +71,7 @@ type Summary struct {
 	Name            string    `json:"name"`
 	Active          bool      `json:"active"`
 	CreatedAt       time.Time `json:"created_at"`
+	LastPlayedAt    time.Time `json:"last_played_at,omitempty"`
 	SizeBytes       int64     `json:"size_bytes"`
 	LiveSaves       int       `json:"live_saves"`
 	Autosaves       int       `json:"autosaves"`
@@ -342,6 +343,7 @@ func List() ([]Summary, error) {
 			Name:            entry.Name(),
 			Active:          entry.Name() == active,
 			CreatedAt:       meta.CreatedAt,
+			LastPlayedAt:    lastPlayedAt(paths, meta.CreatedAt),
 			SizeBytes:       size,
 			LiveSaves:       countFiles(paths.SavesDir, ".zip"),
 			Autosaves:       countFiles(paths.AutosaveDir, ".zip"),
@@ -352,6 +354,107 @@ func List() ([]Summary, error) {
 
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out, nil
+}
+
+// lastPlayedAt is the newest moment the profile was touched: the live save or a bundled save,
+// with the runtime logs as the fallback for a profile that has been started but not saved.
+func lastPlayedAt(paths Paths, fallback time.Time) time.Time {
+	newest := fallback
+	for _, dir := range []string{paths.SavesDir, paths.AutosaveDir} {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+		for _, entry := range entries {
+			if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".zip") {
+				continue
+			}
+			if info, err := entry.Info(); err == nil && info.ModTime().After(newest) {
+				newest = info.ModTime()
+			}
+		}
+	}
+	if nodes, err := os.ReadDir(paths.RuntimeDir); err == nil {
+		for _, node := range nodes {
+			if !node.IsDir() {
+				continue
+			}
+			path := filepath.Join(paths.RuntimeDir, node.Name(), "factorio-current.log")
+			if info, err := os.Stat(path); err == nil && info.ModTime().After(newest) {
+				newest = info.ModTime()
+			}
+		}
+	}
+	return newest
+}
+
+// ClearActive removes the active pointer. It is used when the active profile is deleted and
+// the manager is intentionally left with no profile selected.
+func ClearActive() error {
+	err := os.Remove(filepath.Join(root, activeFile))
+	if os.IsNotExist(err) {
+		return nil
+	}
+	return err
+}
+
+// Rename moves a profile directory and keeps the active pointer and profile.json in step.
+func Rename(oldName, newName string) error {
+	if !ValidName(oldName) || !ValidName(newName) {
+		return fmt.Errorf("a profile name is lowercase letters, digits and hyphens, up to 63 characters")
+	}
+	if oldName == newName {
+		return nil
+	}
+
+	oldPaths := PathsFor(oldName)
+	newPaths := PathsFor(newName)
+	if _, err := os.Stat(oldPaths.Dir); err != nil {
+		return err
+	}
+	if _, err := os.Stat(newPaths.Dir); err == nil {
+		return fmt.Errorf("profile %q already exists", newName)
+	}
+
+	active, _ := ActiveName()
+	if err := os.Rename(oldPaths.Dir, newPaths.Dir); err != nil {
+		return err
+	}
+
+	meta, err := LoadMeta(newPaths)
+	if err != nil {
+		return err
+	}
+	meta.Name = newName
+	if err := SaveMeta(newPaths, meta); err != nil {
+		return err
+	}
+	if active == oldName {
+		if err := Activate(newName); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// DeleteActive removes the active profile. The caller must have stopped the fleet; clearing the
+// pointer after the directory is gone leaves a manager with no selected profile by design.
+func DeleteActive(name string) error {
+	if !ValidName(name) {
+		return fmt.Errorf("invalid profile name %q", name)
+	}
+	active, err := ActiveName()
+	if err != nil || active != name {
+		return fmt.Errorf("profile %q is not the active profile", name)
+	}
+	paths := PathsFor(name)
+	if _, err := os.Stat(paths.Dir); err != nil {
+		return err
+	}
+	if err := os.RemoveAll(paths.Dir); err != nil {
+		return err
+	}
+	return ClearActive()
 }
 
 // LoadMeta reads profile.json, falling back to the directory's own creation time.

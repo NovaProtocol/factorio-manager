@@ -176,11 +176,17 @@ func holdWatchdogFor(d time.Duration) {
 	busyUntil = time.Now().Add(d)
 }
 
-// setExpected records what the manager has decided a server should be doing.
+// setExpected records what the manager has decided a server should be doing. The value is
+// also persisted per profile: a manager restart must not turn a crashed server into an
+// intentional stop.
 func setExpected(id, value string) {
 	expectedMu.Lock()
+	changed := expected[id] != value
 	expected[id] = value
 	expectedMu.Unlock()
+	if changed {
+		persistExpected()
+	}
 }
 
 // expectedFor is that decision, or "" when the manager has not made one.

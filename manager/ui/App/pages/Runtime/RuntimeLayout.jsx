@@ -1,80 +1,60 @@
-import React, {useState} from "react";
-import {Outlet} from "react-router-dom";
-import Page from "../../components/Page";
+import React, {useEffect, useState} from "react";
+import {Outlet, useParams} from "react-router-dom";
 import Panel from "../../components/Panel";
-import Button from "../../components/Button";
-import DataTable from "../../components/DataTable";
-import StatusBadge from "../../components/StatusBadge";
+import StatusBadge, {toneFor} from "../../components/StatusBadge";
 import Tabs from "../../components/Tabs";
-import {useFleet} from "../../context/FleetContext";
-import {useAuth} from "../../context/AuthContext";
-import fleetResource from "../../../api/resources/fleet";
+import {Loading} from "../../components/Feedback";
+import controlResource from "../../../api/resources/control";
 
 const RuntimeLayout = () => {
-    const fleet = useFleet();
-    const {user} = useAuth();
-    const [starting, setStarting] = useState(false);
-    const isAdmin = user?.role === "admin";
+    const {name} = useParams();
+    const [status, setStatus] = useState(null);
 
-    const start = async () => {
-        setStarting(true);
-        try {
-            await fleetResource.start();
-            await fleet.refresh();
-        } catch (error) {
-            window.flash(error?.response?.data || "The fleet did not start.", "red");
-        } finally {
-            setStarting(false);
-        }
-    };
+    useEffect(() => {
+        let timer = null;
+        const load = () => {
+            controlResource.status()
+                .then(value => setStatus(value))
+                .catch(() => setStatus(null))
+                .finally(() => { timer = setTimeout(load, 5000); });
+        };
+        load();
+        return () => timer && clearTimeout(timer);
+    }, []);
 
-    const tabs = [
-        {label: "Overview", to: "/runtime", end: true},
-        {label: "Planets", to: "/runtime/planets"},
-        {label: "Platforms", to: "/runtime/platforms"},
-        {label: "Research", to: "/runtime/research"},
-    ];
+    if (!status) {
+        return <Panel title="Runtime" content={<Loading/>}/>;
+    }
 
-    if (!fleet.allRunning) {
+    if (status.state !== "working") {
         return (
-            <Page title="Runtime" description="Live state from the running world.">
-                <Panel
-                    title="Server not running"
-                    description="Runtime is available once every hosted server is up."
-                    content={
-                        <>
-                            <DataTable
-                                columns={[
-                                    {key: "id", label: "Server"},
-                                    {
-                                        key: "state", label: "State",
-                                        render: server => <StatusBadge tone={server.running ? "running" : "stopped"}>
-                                            {server.running ? "running" : "stopped"}
-                                        </StatusBadge>,
-                                    },
-                                    {key: "address", label: "Address", render: server => server.dial_address || server.address || "—"},
-                                ]}
-                                rows={fleet.hosted}
-                                rowKey={server => server.id}
-                                empty="No server has answered yet."
-                            />
-                            {isAdmin && fleet.hosted.length > 0 && !fleet.anyRunning && (
-                                <div className="mt-4">
-                                    <Button type="success" isLoading={starting} onClick={start}>Start the fleet</Button>
-                                </div>
-                            )}
-                        </>
-                    }
-                />
-            </Page>
+            <Panel
+                title="Server not running"
+                content={
+                    <>
+                        <div className="flex items-center gap-3">
+                            <StatusBadge tone={toneFor(status.state)}>{status.label}</StatusBadge>
+                            <p className="text-gray-light">{status.detail}</p>
+                        </div>
+                        <p className="mt-3 hint">Start the server from Control first.</p>
+                    </>
+                }
+            />
         );
     }
 
+    const tabs = [
+        {label: "Research", to: `/profile/${name}/runtime/research`},
+        {label: "Planets", to: `/profile/${name}/runtime/planets`},
+        {label: "Platforms", to: `/profile/${name}/runtime/platforms`},
+        {label: "Players", to: `/profile/${name}/runtime/players`},
+    ];
+
     return (
-        <Page title="Runtime" description="The world as it is running now.">
+        <>
             <Tabs items={tabs}/>
             <Outlet/>
-        </Page>
+        </>
     );
 };
 

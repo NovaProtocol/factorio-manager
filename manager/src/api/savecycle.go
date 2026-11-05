@@ -50,6 +50,9 @@ var (
 )
 
 func loadSaveSchedule() saveSchedule {
+	if !hasActiveProfile() {
+		return saveSchedule{}
+	}
 	raw, err := os.ReadFile(profileMetaPath(saveScheduleFile))
 	if err != nil {
 		return saveSchedule{}

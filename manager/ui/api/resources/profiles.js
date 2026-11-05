@@ -5,7 +5,10 @@ const profiles = {
     active: async () => (await client.get("/api/profiles/active")).data,
     create: async name => (await client.post("/api/profiles", {name})).data,
     activate: async name => (await client.post(`/api/profiles/${encodeURIComponent(name)}/activate`)).data,
-    remove: async name => (await client.delete(`/api/profiles/${encodeURIComponent(name)}`)).data,
+    rename: async (name, next) => (await client.post(`/api/profiles/${encodeURIComponent(name)}/rename`, {name: next})).data,
+    deleteChallenge: async name => (await client.post(`/api/profiles/${encodeURIComponent(name)}/delete-challenge`)).data,
+    remove: async (name, code) => (await client.delete(`/api/profiles/${encodeURIComponent(name)}`, {data: {code}})).data,
+    status: async name => (await client.get(`/api/profiles/${encodeURIComponent(name)}/status`)).data,
     import: async (name, file, onProgress) => {
         const form = new FormData();
         form.append("name", name);

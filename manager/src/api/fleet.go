@@ -264,6 +264,10 @@ func fleetAction(path string, payload any, timeout time.Duration, onlyRunning bo
 
 // FleetStartHandler brings the whole world up.
 func FleetStartHandler(w http.ResponseWriter, r *http.Request) {
+	if !hasActiveProfile() {
+		fail(w, http.StatusConflict, "no profile is selected; import or select one in Profile first")
+		return
+	}
 	// The whole fleet only starts if the planet saves it is holding are expected to fit. Six
 	// servers each holding a planet is more than this host has, and starting them anyway is
 	// an OOM kill rather than a fleet.

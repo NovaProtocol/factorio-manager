@@ -105,6 +105,10 @@ type Telemetry struct {
 	// passes. UPSTarget is what the speed asks for; this is what the machine manages.
 	UPS *float64 `json:"ups,omitempty"`
 
+	// The Factorio process's resident and peak memory, sampled by the node from /proc.
+	RSSMiB  float64 `json:"rss_mib,omitempty"`
+	PeakMiB float64 `json:"peak_mib,omitempty"`
+
 	// The players whose *body* this world holds -- its save has their character -- whether or
 	// not they are connected. A body's home is stated by the world that owns it.
 	Bodies []string `json:"bodies,omitempty"`
