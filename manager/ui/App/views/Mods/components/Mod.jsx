@@ -73,8 +73,8 @@ const Mod = ({mod, factorioVersion, toggleMod, deleteMod, updateMod, addUpdatabl
 
     return (
         <tr className="py-1">
-            <td className="pr-4">{mod.title}</td>
-            <td className="pr-4">
+            <td className="table-cell">{mod.title}</td>
+            <td className="table-cell">
                 {
                     disabled
                         ?
@@ -93,13 +93,13 @@ const Mod = ({mod, factorioVersion, toggleMod, deleteMod, updateMod, addUpdatabl
                                              onClick={() => toggleMod(mod.name)}/>
                 }
             </td>
-            <td className="pr-4">
+            <td className="table-cell">
                 {mod.compatibility
                     ? <FontAwesomeIcon className="text-green" icon={faCheck}/>
                     : <FontAwesomeIcon className="text-red" icon={faTimes}/>
                 }
             </td>
-            <td className="pr-4">
+            <td className="table-cell">
                 {mod.version}
                 {!disabled && newVersion && <FontAwesomeIcon spin={icon === faSpinner}
                                                 onClick={() => {
@@ -109,10 +109,10 @@ const Mod = ({mod, factorioVersion, toggleMod, deleteMod, updateMod, addUpdatabl
                                                 }}
                                                 className="hover:text-orange cursor-pointer ml-1"
                                                 icon={icon}/>}</td>
-            <td className="pr-4">{mod.factorio_version}</td>
+            <td className="table-cell">{mod.factorio_version}</td>
             {
                 !disabled &&
-                <td className="pr-4">
+                <td className="table-cell">
                     <FontAwesomeIcon className={"text-red cursor-pointer hover:text-red-light"}
                                      onClick={() => deleteMod(mod.name)} icon={faTrashAlt}/>
                 </td>

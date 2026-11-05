@@ -7,7 +7,7 @@ import React, {useEffect, useRef, useState} from "react";
  * with a fixed set is a dropdown, and anything else is a text box.
  */
 
-const INPUT = 'shadow appearance-none border w-full py-2 px-3 text-black';
+const INPUT = 'form-control';
 const CARET = 'pointer-events-none absolute inset-y-0 right-0 flex items-center px-2 text-black';
 
 // The lighter, smaller notes: "(default)", "min 1". They annotate a value rather
