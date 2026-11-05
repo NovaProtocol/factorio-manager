@@ -21,7 +21,14 @@ func runtimeProfileName(w http.ResponseWriter, r *http.Request) (string, bool) {
 		return "", false
 	}
 	status := buildControlStatus()
-	if status.State != "working" {
+	running := len(status.Servers) > 0
+	for _, server := range status.Servers {
+		if !server.Running {
+			running = false
+			break
+		}
+	}
+	if !running {
 		fail(w, http.StatusConflict, "the fleet is not running; start it from Control first")
 		return "", false
 	}
