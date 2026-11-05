@@ -81,11 +81,18 @@ func CleanFleetSaveHandler(w http.ResponseWriter, r *http.Request) {
 	WriteResponse(w, map[string]any{"cleaned": measurements})
 }
 
-// keepFor is the one surface a server's save is allowed to hold. A planet server keeps its
-// own planet; the space server keeps no planet, and its id is not a surface name to pass.
+// keepFor is what a server's save is allowed to hold. A planet keeps its own planet; the
+// space server keeps no planet but owns the real platforms, which the converter names with
+// the __platforms__ sentinel. Without it, a clean would strip the space world's own
+// platforms and then fail its own verification.
 func keepFor(id string) []string {
-	if node, known := registry.Get(id); known && node.Kind == "planet" {
-		return []string{id}
+	if node, known := registry.Get(id); known {
+		if node.Kind == "planet" {
+			return []string{id}
+		}
+		if node.Kind == "space" {
+			return []string{"__platforms__"}
+		}
 	}
 	return []string{}
 }

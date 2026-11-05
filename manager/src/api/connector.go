@@ -317,6 +317,24 @@ func awaitConnectorStartup(timeout time.Duration) {
 	}
 }
 
+// discardConnectorStartup drops the startup state without applying its queued events. A
+// stop or a kill uses this: those events describe a world that is being shut down, and
+// mirroring them synchronously is both wrong and a way to block the stop on a dead server.
+func discardConnectorStartup() {
+	s := connectorStartup
+	s.mu.Lock()
+	s.active = false
+	s.queue = nil
+	wake := s.wake
+	s.mu.Unlock()
+	if wake != nil {
+		select {
+		case wake <- struct{}{}:
+		default:
+		}
+	}
+}
+
 func endConnectorStartup() {
 	s := connectorStartup
 	s.mu.Lock()

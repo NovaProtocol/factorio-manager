@@ -385,7 +385,7 @@ func startFleetOne(node nodes.Node, extra map[string]string) string {
 
 func FleetStopHandler(w http.ResponseWriter, r *http.Request) {
 	fleetOperation()
-	endConnectorStartup()
+	discardConnectorStartup()
 	WriteResponse(w, fleetAction("/stop", map[string]string{}, nodes.LifecycleTimeout, true))
 }
 
@@ -412,7 +412,7 @@ func waitForPlatformStore(instance string, attempts int) {
 
 func FleetKillHandler(w http.ResponseWriter, r *http.Request) {
 	fleetOperation()
-	endConnectorStartup()
+	discardConnectorStartup()
 	WriteResponse(w, fleetAction("/kill", map[string]string{}, nodes.WriteTimeout, true))
 }
 
