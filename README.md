@@ -1,25 +1,31 @@
 # FactorioMultiServer
 
-Running Space Age as **six dedicated servers** — one per planet, one for the whole of
-space — instead of one, with a single interface in front of them.
+Running Space Age as **dedicated servers**, one per planet plus one for space, with a single
+interface in front of them. The six core servers are `nauvis`, `vulcanus`, `gleba`, `fulgora`,
+`aquilo` and `space`; the topology can also hold custom instances, and this deployment currently
+has a seventh, `blueprint-world`.
 
-A player's body lives on one planet. Joining that planet's server puts them in it;
-joining any other puts them into the game's own remote view, so they can look, chart and
-place ghosts but not touch anything. Opening remote view onto another planet and clicking
-it moves them there, because that is the picker the game already has.
+A player's body lives on one planet. Joining that planet's server puts them in it; joining any
+other puts them into the game's own remote view, so they can look, chart and place ghosts but
+not touch anything. Opening remote view onto another planet and clicking it moves them there,
+because that is the picker the game already has.
 
-## The two parts
+## The parts
 
 | Directory | Is |
 |---|---|
 | `manager/` | The interface, the brain, and the node master — one binary and one process. The topology, the shared tech tree, where each player's body is, the saves as one artefact, and the node master that owns each Factorio instance's process, files, RCON connection and health. |
-| `../server-connector-mod/` | Runs inside each server, routes players between them, and reports what only Lua can see. Its own repository, distributed as a release. |
+| `server-connector-mod/` | Runs inside each server, routes players between them, and reports what only Lua can see. Its own repository, distributed as a release. |
+| `documentation/` | Node API and manager endpoint references, event flows, and the platform logistics design. |
+| `FleetDocs/` | The fleet documentation site. Part of this project, not a separate repository. |
+| `compose.yaml`, `Dockerfile.fleet`, `entrypoint-fleet.sh` | The image and the one container that runs the manager plus every hosted instance. |
+| `temp/` | Autosaves, converted archives and scratch. Never committed. |
 
 **The manager and the node master are one process.** The manager binary starts the node
 master before it opens its own API; the node master starts every instance's API and owns the
 Factorio subprocesses. The manager's own handlers still have no RCON connection and never
 talk to a game directly: they reach the node master over loopback HTTP. That is what keeps
-RCON in one place per server, and it is why the six can be restarted, upgraded or moved
+RCON in one place per server, and it is why the servers can be restarted, upgraded or moved
 independently.
 
 It does hold its own copy of Factorio, and its own copy of the fleet's mods. Both exist for the
@@ -28,12 +34,11 @@ cleaning an archive, and reporting what the enabled mods declare so the settings
 can be set. Each job spawns its own game in a workspace of its own — its own mod copy and config
 — so none writes into the install or the live mod set. **None of them needs a running node**:
 the saves are the manager's archives and the mod set is the manager's own file, so a stopped
-node master cannot stop a conversion, an audit, a clean or a settings reference. Neither is a
-question about one server, so none is asked of one.
+node master cannot stop a conversion, an audit, a clean or a settings reference.
 
-The mod is not a directory here: it is a release the manager installs, fetched from
-`NovaProtocol/server-connector-mod`. A manager with no mod set of its own seeds one with
-the connector mod's pinned build, so a first start works with nothing configured.
+The mod is not a directory in the public tree: it is a release the manager installs, fetched from
+`NovaProtocol/server-connector-mod`. A manager with no mod set of its own seeds one with the
+connector mod's pinned build, so a first start works with nothing configured.
 
 ## Profiles
 
@@ -47,7 +52,7 @@ server-settings.json    canonical fleet settings
 map-gen-settings.json   seed/presets for a fresh world
 mods/                   one shared mod directory for every instance
 saves/<instance>.zip    live world per server, loaded on start
-autosave/               bundled saves: auto-*, manual-*, import-*
+autosave/               bundled saves: auto-*, manual-*, start-*, import-*
 original_save.zip       the uploaded world before conversion
 meta/                   schedule, speeds, bodies, loaded archive, settings reference
 runtime/<instance>/     generated config, settings and the saves symlink
@@ -65,8 +70,8 @@ and research, with a single "Server not running" panel while the fleet is down).
 
 ## What it does that one server cannot
 
-* **Servers** — every node at a glance, with the buttons to start, stop, restart or move
-  one to another Factorio build.
+* **Servers** — every node at a glance, with health, version, players, tick and the buttons to
+  start, stop, restart or move one to another Factorio build.
 * **Research** — one tech tree across the fleet. A split world gives every save its own
   copy of the tree, so this is where they are added back together: each planet's science
   is summed onto one shared bar and the result is pushed back to all of them.
@@ -76,17 +81,103 @@ and research, with a single "Server not running" panel while the fleet is down).
   internal custom instance's own save travels unchanged. Loading one checks it against the
   current settings and warns before a custom world or surface is left behind.
 * **The manager owns saving** — the game's own autosave is forced off and the manager takes the
-  save instead: pause all six, ask each for its save, wait for the writes, collect them into one
-  archive, read that archive back to be sure it is whole, and unpause. The live save per server
-  is `saves/<instance>.zip`; the history is `autosave/*.zip` under the active profile. The
-  schedule and retention are the manager's, because six independent autosaves are six different
+  save instead: pause the fleet, ask each server for its save, wait for the writes, collect them
+  into one archive, read that archive back to be sure it is whole, and unpause. The live save per
+  server is `saves/<instance>.zip`; the history is `autosave/*.zip` under the active profile.
+  The schedule and retention are the manager's, because independent autosaves are different
   moments of one world. A stop on its own never writes a save; save-and-stop saves first.
 * **One world, loaded as one thing** — a save taken from the fleet is one archive holding all
-  six servers' saves, written at the same moment. Loading it puts the whole world back the same
-  way; the *Autosaves* tab under **Profile** lists the history, and **Control** starts each
-  server on its own live save.
+  hosted servers' saves, written at the same moment. Loading it puts the whole world back the
+  same way; **Profile → Autosaves** lists the history, and **Control** starts each server on
+  its own live save.
 * **Routing and the body** — the manager is the only component that knows where each
   player's body is, so it is the one that tells every server whose body is elsewhere.
+* **Requests and platforms** — one connector platform per planet, writable from either side.
+  Request edits are recalculated from the real sources and written to the planet side; cargo
+  moves as pod deltas and is verified by hub weight. A request resync does not touch cargo or
+  layouts.
+
+## How the fleet works
+
+**Identity.** A server does not know which planet it is until the manager tells it. The node
+pushes `set_instance(id)` at startup; the mod stores it. Mod settings are not read on a
+headless server, which is why this is an RCON call and not a setting. The same push carries
+`set_topology(structures)`, so every server knows every destination, who owns it, and what
+kind it is.
+
+**Surfaces.** Each server owns the surface named after its instance and any custom surfaces
+the topology declares. `ensure_surfaces` creates them when nobody is connected. Nothing
+destroys a surface on join — that was the old join-tick desync. The chunk sweep walks foreign
+surfaces, skips chunks containing a character, and deletes in bounded batches.
+
+**Bodies.** A character in a save is a body that server holds. The join rule (server.lua):
+
+- a planet server: if the player's body belongs here, put them in it; otherwise move them to
+  the planet's surface;
+- the space server: a **remote viewer**, not a body. The player gets the remote controller
+  (`defines.controllers.remote`), their body is queued by unit number, and it is destroyed only
+  on a later window when nobody is connected. Destroying it inside the join handler desyncs.
+
+The rule never changes a controller for a connected player from the server side. A controller
+or character change applied over RCON is a world change the client never sees; that is how a
+join desyncs.
+
+**Connector platforms.** One connector platform per planet, not a copy of every fleet platform.
+On the planet it is named `Space Platforms`; on the space server it is
+`~[planet=<id>] <Planet> Hub`. Both are real, both are writable, and the manager mirrors an edit
+from one onto the other. There is no whole-list mirror: a list that omits a platform created
+between the read and the apply destroyed it. Only the hub and cargo bays may exist on a
+connector; anything else a player builds is mined and refunded.
+
+**Cargo and requests.** A pod leaving or arriving at a connector hub is a delta applied to the
+other side, and the hub weight travels with it. Two groups are enforced by the mod:
+`Incoming (Space to Planet)` is always `request_from = "platforms"`, and
+`Outgoing (Planet to Space)` is always `request_from = "planet"` with `import_from` set to the
+planet. `"all"` is rewritten, `max` is always nil, and the landing pad carries only the
+Incoming group. A request edit is recalculated from the real platform/pad sources and written
+to the other side; the request-only path deliberately leaves cargo and layouts alone. On a
+conflict the planet side wins (equal Lamport clock, planet role).
+
+**Transport.** Two directions:
+
+- mod → manager: `helpers.send_udp` to the node on localhost, one JSON object per event,
+  `kind` names the event (`connector_state`, `connector_pod`, `connector_deleted`, research,
+  map events). `outbound.push` advances `storage.out_seq`, so push order must be identical on
+  every peer — sort before iterating anything that pushes.
+- manager → mod: RCON command `server-connector-call` with `{"fn": "...", "args": [...]}`,
+  dispatched through the `calls` table in `control/rcon.lua`. Every call returns an explicit
+  table with `ok`; a nil return would be reported as `{ok = true}` by the command.
+
+**Saves.** The active profile is the unit of recovery and progress. Live saves are
+`/data/profile/<name>/saves/<instance>.zip`; the manager pauses the fleet, asks each server for
+its own live save, bundles them into `autosave/`, verifies the bundle and unpauses. Stop and
+restart never save on their own; save-and-stop saves first. A profile switch saves and stops
+the fleet, then moves `/data/profile/active`. `original_save.zip` keeps the upload a converted
+profile came from. Every deploy in this project's recent history took a bundle first.
+
+## Decisions that cost us something to learn
+
+- **No deletion of a planet's surfaces after a join.** It looked like cleanup; it desynced the
+  join tick every time.
+- **No body destruction in the join handler.** Same class of bug. Queue it, destroy it with
+  nobody connected.
+- **Space is a viewer.** A body on the space server duplicates the body on its planet. Remote
+  controller, queued body, no inventory.
+- **The chunk sweep is the tool, never `game.delete_surface`.** It walks foreign surfaces,
+  skips chunks containing a character, and deletes in bounded batches. Nauvis is skipped and
+  handled separately.
+- **No whole-list platform mirror.** A platform created between the read and the apply was
+  destroyed by a list that did not yet contain it. The connector mirror is per platform and
+  event-driven.
+- **Dry-run first.** Anything that removes a player's state starts in a mode that only logs.
+- **One debug switch, not settings.** A constant in `control/debug.lua`; no runtime settings
+  table to synchronise across peers.
+- **Releases are two channels.** GitHub, for the manager to install; the mod portal, for a
+  player's client. One without the other is a fleet nobody can join. `scripts/release.py`
+  refuses when either token is missing.
+- **Docs live in the tree but not in git when they are for us.** Internal planning files use
+  `.git/info/exclude`, never the tracked `.gitignore`. This README is the single project
+  document; the old local `readme.md` was merged into it.
 
 ## Deploying it
 
@@ -113,12 +204,13 @@ The values a host has to state for itself live in the stack's environment, not i
 | `COOKIE_SECURE` | no | `false` is what makes login stick over plain HTTP |
 | `POLL_SECONDS` | no | `5` |
 
-The Factorio build is **not** a deployment variable. It is chosen in **Controls → Factorio
-Version**, stored in the manager's state, and installed in the manager and every hosted server.
-The image carries one bundled build only as the fallback until a version is chosen.
+The Factorio build is **not** a deployment variable. It is chosen in **Profile → Advanced**
+(Factorio Version), stored in the manager's state, and installed in the manager and every
+hosted server. The image carries one bundled build only as the fallback until a version is
+chosen.
 
 `SERVERS_JSON` names each instance twice on purpose: **api** is where the manager reaches
-it on this stack's network, and **address** is what a *client* dials
+it on this stack's network, and **address** is what a client dials
 (`192.168.18.63:34200`). With `NODE_MASTER` set, the master allocates each hosted
 instance's API port and the manager adopts it at boot, so the seed does not have to repeat
 them. The address must be the **game port**: pointing a player at an RCON port produces a
@@ -130,12 +222,60 @@ contacts it, and needs only its name and player-facing address. It exists so the
 offers a button for it — a click connects the player to that address. Its surfaces, research,
 saving and settings are its own machine's business.
 
+## Operating notes
+
+- Deployment host: `192.168.18.74` (`100.73.111.6`). Manager on `:8090`, Dockhand on `:8000`
+  (env 1 `self`). Staging is the session host, `192.168.18.63`.
+- Fleet container: `fmp_fleet`. Progress is `/data/profile/<name>/`; per-server runtime logs
+  are `/data/profile/<name>/runtime/<instance>/factorio-current.log` (the game's stdout still
+  reaches `docker logs`).
+- Node HTTP call ports inside the container are allocated by the node master; this deployment
+  uses `8081`–`8087`. Game port base: `34200`.
+- Every deploy: take a save, stop, remove the old image, deploy through Dockhand (which builds
+  from the commit), start, then verify a live probe. `up -d` alone does not rebuild.
+- Log markers worth grepping: `[debug][<instance>]`, `platform appeared`, `platform
+  disappeared`, `starter-pack requests on`, `surface created`, `removed native`, `silo <unit>`,
+  `platform requests: recalculated`.
+
+## Test baseline — 2026-11-05
+
+This is the starting point for the current test cycle. It is the state after the restored world
+was loaded with **13 mods** and the request-group sync fixes were deployed.
+
+- Active profile: **`autosave45`**
+- Live saves: `aquilo`, `blueprint-world`, `fulgora`, `gleba`, `nauvis`, `space`, `vulcanus`
+- Named fleet save: **`test-baseline-2026-11-05`** (7 worlds + `fleet.json`)
+- Mods: `ArtilleryShellStack 1.1.0`, `Delete-Chunk-Tool 1.0.3`, `FactorySearch 1.15.0`,
+  `InfiniteOresAndOil 2.2.3`, `RateCalculator 3.4.2`, `WorkerRobotCargoSizeResearch 1.0.0`,
+  `compressed-biter-squads 0.2.0`, `flib 0.17.2`, `migratus-orchestrus 1.1.0`,
+  `mining-patch-planner 1.7.21`, `server-connector-mod 0.39.3`, `squeak-through-2 0.2.1`,
+  `ups-fps 1.0.0`
+- Manager image commit: `367c04d` (`fix(manager): resync request groups without touching cargo`)
+- Image: `factorio-fleet:local`
+- Fleet is left **running** on this baseline.
+
+Backup directory:
+
+```
+/config/local-test/factorio-manager-backups/2026-11-05-1905-autosave45-baseline/
+```
+
+It contains the full `/data/profile` archive (both `default` and `autosave45`), the full
+`/opt/fsm-data` manager state (including the installed Factorio 2.1.24), the named save archive,
+checksums, and a restore manifest. The fleet was stopped while the archives were taken so the
+profile was quiescent. **Do not overwrite this directory**; it is the test baseline.
+
+Full restore steps are in that directory's `MANIFEST.txt`. In short: restore `profile.tar.gz`
+into `/data`, `manager-state.tar.gz` into `/opt`, deploy commit `367c04d`, keep `autosave45`
+active, and start the fleet.
+
 ## Layout
 
 ```
 compose.yaml        the whole stack: manager + node master, one process
 manager/            the manager and the node master (see manager/README.md)
-documentation/node/ the node master's architecture and endpoints
+documentation/      node/manager endpoint references and event flows
+FleetDocs/          the fleet documentation site
 /data/profile/      world profiles (bind-mounted by compose from ${FMP_ROOT}/data)
 ```
 
