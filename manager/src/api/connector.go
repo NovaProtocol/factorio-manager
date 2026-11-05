@@ -139,6 +139,8 @@ type connectorStartupState struct {
 var connectorStartup = &connectorStartupState{
 	expected: map[string]bool{},
 	ready:    map[string]bool{},
+	blocked:  map[string]bool{},
+	seen:     map[string]bool{},
 }
 
 func beginConnectorStartup(list []nodes.Node) {
@@ -185,6 +187,20 @@ func handleConnectorReady(instance, role, version string, protocol int, epoch st
 	}
 	s := connectorStartup
 	s.mu.Lock()
+
+	// A ready event can arrive before any FleetStart has called beginConnectorStartup.
+	// These maps are then still the global defaults; a nil map here used to panic while
+	// the mutex was held, which left every later stop waiting on it forever.
+	if s.seen == nil {
+		s.seen = map[string]bool{}
+	}
+	if s.blocked == nil {
+		s.blocked = map[string]bool{}
+	}
+	if s.ready == nil {
+		s.ready = map[string]bool{}
+	}
+
 	if s.seen[instance+"|"+epoch] {
 		s.mu.Unlock()
 		return
