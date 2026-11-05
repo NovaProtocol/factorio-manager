@@ -28,7 +28,7 @@ const (
 )
 
 func loadStoredSpeeds() map[string]float64 {
-	raw, err := os.ReadFile(statePath(speedsFile))
+	raw, err := os.ReadFile(profileMetaPath(speedsFile))
 	if err != nil {
 		return map[string]float64{}
 	}
@@ -46,7 +46,10 @@ func saveStoredSpeeds(speeds map[string]float64) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(statePath(speedsFile), encoded, 0o644)
+	if err := os.MkdirAll(activeProfile().MetaDir, 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(profileMetaPath(speedsFile), encoded, 0o644)
 }
 
 func storedSpeedOf(id string) (float64, bool) {

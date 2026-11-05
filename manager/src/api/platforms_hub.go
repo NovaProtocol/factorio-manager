@@ -2,8 +2,6 @@ package api
 
 import (
 	"encoding/json"
-	"fmt"
-	"html"
 	"net/http"
 	"sort"
 	"strings"
@@ -11,18 +9,18 @@ import (
 	"github.com/OpenFactorioServerManager/factorio-server-manager/nodes"
 )
 
-// /platforms shows one tab per planet, and for the selected planet every item either hub
-// knows about: how much is in the hub, what the requests ask for, and which group asks.
-// Read-only; the same calls the mirror uses.
+// The hub board is the planet-side view of a connector: what is in the hub, what the
+// requests ask for, and which group asks. It is the same live read the removed Go page
+// used, now served as JSON so the React page renders it like every other page.
 
 type hubRow struct {
-	Item      string
-	Quality   string
-	Count     int
-	Requested int
-	Incoming  bool
-	Outgoing  bool
-	Buffer    bool
+	Item      string `json:"item"`
+	Quality   string `json:"quality"`
+	Count     int    `json:"count"`
+	Requested int    `json:"requested"`
+	Incoming  bool   `json:"incoming"`
+	Outgoing  bool   `json:"outgoing"`
+	Buffer    bool   `json:"buffer"`
 }
 
 func qualityOf(value any) string {
@@ -141,42 +139,40 @@ func collectHub(space nodes.Node, planet string) []hubRow {
 	return out
 }
 
-func PlatformsPage(w http.ResponseWriter, r *http.Request) {
+func planetsForHub() []string {
+	out := []string{}
+	for _, node := range registry.Hosted() {
+		if node.Kind == "planet" || node.ID == "nauvis" {
+			out = append(out, node.ID)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// PlatformsHubHandler is one planet's hub board.
+func PlatformsHubHandler(w http.ResponseWriter, r *http.Request) {
 	space, known := spaceInstance()
 	if !known {
-		http.Error(w, "no space server in the fleet", http.StatusServiceUnavailable)
+		fail(w, http.StatusConflict, "no space server in the fleet")
 		return
 	}
-	planets := []string{"nauvis", "vulcanus", "fulgora", "gleba", "aquilo"}
-	selected := r.URL.Query().Get("planet")
+
+	planets := planetsForHub()
+	selected := strings.TrimSpace(r.URL.Query().Get("planet"))
 	found := false
 	for _, planet := range planets {
 		if planet == selected {
 			found = true
+			break
 		}
 	}
 	if !found {
+		if len(planets) == 0 {
+			planets = []string{"nauvis"}
+		}
 		selected = planets[0]
 	}
-
-	var b strings.Builder
-	b.WriteString(`<!doctype html><html><head><meta charset="utf-8"><title>Platforms</title>`)
-	b.WriteString(`<style>body{background:#1b1b1b;color:#e8e8e8;font-family:system-ui,sans-serif;margin:0;padding:24px}`)
-	b.WriteString(`a{color:#ffb347;text-decoration:none}h1{font-size:20px;margin:0 0 16px}`)
-	b.WriteString(`.tabs{display:flex;gap:4px;margin-bottom:16px}.tab{padding:8px 16px;background:#2a2a2a;border-radius:4px 4px 0 0}`)
-	b.WriteString(`.tab.on{background:#ffb347;color:#111;font-weight:600}`)
-	b.WriteString(`table{border-collapse:collapse;width:100%;font-size:14px}th,td{padding:6px 10px;border-bottom:1px solid #333;text-align:left}`)
-	b.WriteString(`th{color:#9a9a9a;font-weight:500}td.n{text-align:right;font-variant-numeric:tabular-nums}`)
-	b.WriteString(`.over{color:#ff6b6b}.mark{color:#7fd67f;font-size:12px}</style></head><body>`)
-	b.WriteString(`<h1>Platforms</h1><div class="tabs">`)
-	for _, planet := range planets {
-		class := "tab"
-		if planet == selected {
-			class = "tab on"
-		}
-		fmt.Fprintf(&b, `<a class="%s" href="/platforms?planet=%s">%s</a>`, class, planet, planet)
-	}
-	b.WriteString(`</div>`)
 
 	rows := collectHub(space, selected)
 	totalCount, totalRequested, over := 0, 0, 0
@@ -187,29 +183,16 @@ func PlatformsPage(w http.ResponseWriter, r *http.Request) {
 			over++
 		}
 	}
-	fmt.Fprintf(&b, `<p>%d item types · %d in hub · %d requested · %d over the request</p>`,
-		len(rows), totalCount, totalRequested, over)
-	b.WriteString(`<table><tr><th>item</th><th>quality</th><th>group</th><th style="text-align:right">in hub</th><th style="text-align:right">requested</th></tr>`)
-	for _, row := range rows {
-		marks := []string{}
-		if row.Incoming {
-			marks = append(marks, "in")
-		}
-		if row.Outgoing {
-			marks = append(marks, "out")
-		}
-		if row.Buffer {
-			marks = append(marks, "buf")
-		}
-		class := ""
-		if row.Requested > 0 && row.Count > row.Requested {
-			class = ` class="over"`
-		}
-		fmt.Fprintf(&b, `<tr%s><td>%s</td><td>%s</td><td class="mark">%s</td><td class="n">%d</td><td class="n">%d</td></tr>`,
-			class, html.EscapeString(row.Item), html.EscapeString(row.Quality),
-			strings.Join(marks, "/"), row.Count, row.Requested)
-	}
-	b.WriteString(`</table></body></html>`)
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_, _ = w.Write([]byte(b.String()))
+
+	WriteResponse(w, map[string]any{
+		"planets":  planets,
+		"selected": selected,
+		"rows":     rows,
+		"totals": map[string]int{
+			"items":     len(rows),
+			"in_hub":    totalCount,
+			"requested": totalRequested,
+			"over":      over,
+		},
+	})
 }

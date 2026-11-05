@@ -30,9 +30,11 @@ own container. A stopped node master makes those operations slower at worst, nev
 Only saving a live world, loading one back onto the fleet, and the per-server pages need the
 node master's instances.
 
-The interface is unchanged in shape: pick a server in the sidebar and Controls,
-Saves, Mods, Console, Logs and the settings pages all become about that server.
-What is new is what can only be true of several servers at once:
+The interface is one shell with four sidebar groups — **Control**, **Profile**, **Logs** and
+**Runtime**. Control is the world's start/stop/save surface; Profile holds the mods, server and
+game settings, autosave history and advanced fleet controls; Logs shows the manager and every
+server in one reading pane; Runtime shows the live overview, planets, platforms and research,
+or a single "Server not running" panel while the fleet is down.
 
 * **Servers** — every node at a glance with its health, version, players and tick,
   and the buttons to start, stop, restart or move one to another Factorio build.
@@ -41,35 +43,34 @@ What is new is what can only be true of several servers at once:
   science is summed onto one shared bar and the result is pushed back to all of them,
   which is what stops two planets working on the same technology from losing one of
   the two contributions.
-* **Saves as one archive** — every server is asked to write its save now and all six
-  arrive as a single `.tar.gz`, named by server, so a whole world moves as one thing.
+* **Profiles as one archive** — every progress file lives under `/data/profile/<name>/`:
+  mods, config, server/game settings, live saves, autosave history and the conversion source.
+  Switching the active profile switches all of it at once.
 * **The manager owns saving** — the game's own autosave is forced off (`autosave_interval` is set to
-  zero on every write) and the manager saves instead: pause all six, ask each for its save, wait for
-  the writes, collect them into one archive, read it back to check it is whole, unpause. The
-  interval is the manager's, set on the Server Settings page, because six independent autosaves are
-  six different moments of one world. Saving is what the buttons on Controls do by hand.
-* **One world, loaded as one thing** — a save taken from the fleet is one archive holding all six
-  servers' saves, written at the same moment. Loading it puts the whole world back the same way,
-  and *Controls* picks either an archive or *latest* (each server's own newest save).
-* **Each server's own speed** — the simulation speed is set per server from *Controls*: the
-  manager keeps it and puts it back on the game at every start, so it survives a restart, a mod
-  change or a load, and it can be set while a server is down. An archive carries the speeds its
-  world was saved at.
+  zero on every write) and the manager saves instead: pause all six, ask each for its own live
+  save, wait for the writes, bundle them into `autosave/`, read it back to check it is whole,
+  unpause. The interval and retention are the manager's, set under **Profile → Autosaves**,
+  because six independent autosaves are six different moments of one world.
+* **A stop writes nothing** — force stop and plain stop leave the last live save untouched.
+  Save and stop saves the world first, then kills.
+* **One world, loaded as one thing** — a bundle holds all six servers' saves written at the same
+  moment; loading it writes each entry back to `saves/<instance>.zip` and starts the fleet.
+* **Each server's own speed** — the simulation speed is set per server under
+  **Profile → Advanced**: the manager keeps it and puts it back on the game at every start, so it
+  survives a restart, a mod change or a load. A bundle carries the speeds its world was saved at.
 * **Routing and the body** — the manager is the only component that knows where each
   player's body is, so it is the one that tells every server whose body is elsewhere.
 
 ## Features
 
-* Control of every server in the fleet: start, stop, restart, and the fleet's Factorio
-  version, chosen in Controls and installed on the manager and every server
-* Save files per server — upload, download, delete, create, and a list that sorts by
-  name, date or size on a click of the column
-* The fleet's mod set, owned in one place because no single server knows what the
-  others run, with mod packs as named copies of it
-* The server logs and the current configuration of whichever server is selected
+* Control of the world: start, force stop, manual save, save and stop
+* Profiles: create with defaults, import a world, switch (save and stop first), delete
+* The profile's mods, server settings, game settings, autosave history and advanced controls
+  (Factorio version, per-server speed, instances)
+* The manager log and every server log in one two-pane reader
+* Runtime overview, planets, platforms and research, gated on the fleet being up
 * Authentication for protecting against unauthorized users
-* Two roles: `admin` has full management, `user` is read-only (console, mod list and
-  server status)
+* Two roles: `admin` has full management, `user` is read-only
 * Sign the manager in to the Factorio mod portal with a password or a personal token,
   so gated mods can be downloaded for the whole fleet
 * Available as a Docker container

@@ -29,12 +29,14 @@ type Flags struct {
 	ServerIP    string `long:"host" default:"0.0.0.0" description:"IP for the interface to listen on." env:"FSM_SERVER_IP"`
 	ServerPort  string `long:"port" default:"80" description:"Port for the interface." env:"FSM_PORT"`
 	StateDir    string `long:"state" default:"./fsm-data" description:"Where the manager keeps its own state." env:"FSM_STATE_DIR"`
+	ProfileRoot string `long:"profile-root" default:"/data/profile" description:"Where world profiles live." env:"PROFILE_ROOT"`
 	MaxUploadMB int64  `long:"max-upload" default:"20" description:"Maximum upload size in MB." env:"FSM_MAX_UPLOAD"`
 	PollSeconds int    `long:"poll-seconds" default:"5" description:"How often every node is polled." env:"POLL_SECONDS"`
 }
 
 type Config struct {
 	StateDir            string       `json:"state_dir,omitempty"`
+	ProfileRoot         string       `json:"profile_root,omitempty"`
 	ServerIP            string       `json:"server_ip,omitempty"`
 	ServerPort          string       `json:"server_port,omitempty"`
 	MaxUploadSize       int64        `json:"max_upload_size,omitempty"`
@@ -93,6 +95,12 @@ func SetStateDir(dir string) {
 	instantiated.CredentialsFile = ""
 	instantiated.LogFile = ""
 	instantiated.derivePaths()
+}
+
+// SetProfileRoot points the world profiles somewhere else. Tests use it with the state
+// directory so a run never touches /data.
+func SetProfileRoot(dir string) {
+	instantiated.ProfileRoot = dir
 }
 
 // loadNodes reads the topology.
@@ -227,6 +235,9 @@ func (config *Config) derivePaths() {
 	if config.StateDir == "" {
 		config.StateDir = "./fsm-data"
 	}
+	if config.ProfileRoot == "" {
+		config.ProfileRoot = "/data/profile"
+	}
 	if err := os.MkdirAll(config.StateDir, 0o755); err != nil {
 		log.Fatalf("cannot create %s: %v", config.StateDir, err)
 	}
@@ -250,6 +261,7 @@ func (config *Config) mapFlags(flags Flags) {
 	config.ServerIP = flags.ServerIP
 	config.ServerPort = flags.ServerPort
 	config.StateDir = flags.StateDir
+	config.ProfileRoot = flags.ProfileRoot
 	config.PollSeconds = flags.PollSeconds
 	config.MaxUploadSize = flags.MaxUploadMB * 100000
 }

@@ -21,7 +21,7 @@ import (
 const settingsReferenceFile = "mod-settings-reference.json"
 
 func settingsReferencePath() string {
-	return statePath(settingsReferenceFile)
+	return profileMetaPath(settingsReferenceFile)
 }
 
 func loadSettingsReference() *factorio.SettingsReference {
@@ -43,6 +43,9 @@ func storeSettingsReference(reference *factorio.SettingsReference) error {
 	if err != nil {
 		return err
 	}
+	if err := os.MkdirAll(activeProfile().MetaDir, 0o755); err != nil {
+		return err
+	}
 	return os.WriteFile(settingsReferencePath(), encoded, 0o644)
 }
 
@@ -57,7 +60,7 @@ func settingsReferenceResponse() *factorio.SettingsReferenceResponse {
 		Reference: reference,
 	}
 	if reference != nil {
-		response.Current = sameModSet(reference.Mods, factorio.EnabledModSet(statePath("mods")))
+		response.Current = sameModSet(reference.Mods, factorio.EnabledModSet(activeProfile().ModsDir))
 	}
 	return response
 }
@@ -65,7 +68,7 @@ func settingsReferenceResponse() *factorio.SettingsReferenceResponse {
 // dumpSettingsReference runs the manager's own game in a workspace of its own -- a copy of the
 // fleet's mods, not the live directory -- and stores what it reports.
 func dumpSettingsReference() (*factorio.SettingsReference, error) {
-	modsDir := statePath("mods")
+	modsDir := activeProfile().ModsDir
 
 	// A dump of an empty mods directory would describe the base game and nothing else, which
 	// would then lock every setting the fleet actually declares.

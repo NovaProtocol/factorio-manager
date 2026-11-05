@@ -10,6 +10,7 @@ import (
 
 	"github.com/OpenFactorioServerManager/factorio-server-manager/bootstrap"
 	"github.com/OpenFactorioServerManager/factorio-server-manager/nodes"
+	"github.com/OpenFactorioServerManager/factorio-server-manager/profile"
 )
 
 // The fleet's set survives a restart, which is the point of keeping it on disk: the
@@ -45,7 +46,7 @@ func TestModSetRoundTrips(t *testing.T) {
 func TestUnreadableModSetIsIgnored(t *testing.T) {
 	withStateDir(t)
 
-	if err := os.WriteFile(statePath(fleetSetFile), []byte("{not json"), 0o644); err != nil {
+	if err := os.WriteFile(profilePath(fleetSetFile), []byte("{not json"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -272,9 +273,28 @@ func withStateDir(t *testing.T) {
 	t.Helper()
 
 	previous := bootstrap.GetConfig()
-	bootstrap.SetStateDir(t.TempDir())
+	previousRoot := profile.Root()
+	dir := t.TempDir()
+	bootstrap.SetStateDir(dir)
+	profile.SetRoot(filepath.Join(dir, "profiles"))
 
-	t.Cleanup(func() { bootstrap.SetStateDir(previous.StateDir) })
+	if _, err := profile.Create("default", profile.Defaults{}); err != nil {
+		t.Fatalf("could not create the test profile: %v", err)
+	}
+	if err := profile.Activate("default"); err != nil {
+		t.Fatalf("could not activate the test profile: %v", err)
+	}
+	paths, err := profile.Active()
+	if err != nil {
+		t.Fatalf("could not read the test profile: %v", err)
+	}
+	setCurrentProfile(paths)
+
+	t.Cleanup(func() {
+		bootstrap.SetStateDir(previous.StateDir)
+		profile.SetRoot(previousRoot)
+		setCurrentProfile(profile.Paths{})
+	})
 }
 
 // buildModZip makes an archive shaped like a real mod: one top-level directory
@@ -314,7 +334,7 @@ func buildZip(t *testing.T, files map[string]string) []byte {
 func TestLocalModArchiveRequiresExactVersion(t *testing.T) {
 	withStateDir(t)
 
-	dir := statePath("mods")
+	dir := activeProfile().ModsDir
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}

@@ -87,3 +87,56 @@ html {
 .fsm-scroll::-webkit-scrollbar-corner {
   background: #1C1C1C;
 }
+/* One page, panel, table and form language. Pages use these classes instead of
+   repeating a size in every component, which is what let two panels drift apart. */
+.page-title {
+  @apply text-2xl font-bold text-dirty-white;
+}
+
+.page-description {
+  @apply text-sm text-gray-light;
+}
+
+.panel-title {
+  @apply text-lg font-bold text-dirty-white;
+}
+
+.panel-actions {
+  @apply flex flex-wrap items-center gap-2;
+}
+
+.label {
+  @apply block text-sm text-gray-light mb-1;
+}
+
+.hint {
+  @apply text-xs text-gray-light;
+}
+
+.form-row {
+  @apply mb-4;
+}
+
+.form-control {
+  @apply shadow appearance-none border w-full py-2 px-3 text-black bg-white;
+}
+
+.form-control:disabled {
+  @apply opacity-50 cursor-not-allowed;
+}
+
+.table-head {
+  @apply py-2 pr-4 text-xs uppercase tracking-wide text-gray-light;
+}
+
+.table-cell {
+  @apply py-2 pr-4 text-sm;
+}
+
+.tab {
+  @apply px-3 py-2 text-sm font-bold bg-gray-light text-black cursor-pointer;
+}
+
+.tab-active {
+  @apply bg-orange;
+}

@@ -33,6 +33,7 @@ type Config struct {
 	RCONPort    int
 	RCONPass    string
 	FactorioDir string
+	ProfileRoot string
 	CacheDir    string
 	StateDir    string
 	Version     string
@@ -74,6 +75,7 @@ func loadConfig() Config {
 		RCONPort:    envInt("RCON_PORT", 27015),
 		RCONPass:    os.Getenv("RCON_PASS"),
 		FactorioDir: env("FACTORIO_DIR", "/opt/factorio"),
+		ProfileRoot: env("PROFILE_ROOT", "/data/profile"),
 		CacheDir:    env("FACTORIO_CACHE", "/cache"),
 		StateDir:    env("NODE_STATE_DIR", "/opt/node-state"),
 		Version:     env("FACTORIO_VERSION", "stable"),

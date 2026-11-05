@@ -99,6 +99,15 @@ func FleetVersionHandler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
+		// A version change restarts running servers. Save first, so the move does not throw
+		// away the ticks since the last save.
+		if firstRunningHosted() != "" {
+			if _, err := saveWorld("before-version"); err != nil {
+				fail(w, http.StatusConflict, "the world could not be saved before the version change: %s", err)
+				return
+			}
+		}
+
 		dir, results, err := adoptFleetVersion(strings.TrimSpace(body.Version))
 		if err != nil {
 			fail(w, http.StatusBadGateway, "%s", err)

@@ -45,7 +45,7 @@ func TestMasterCreatesAndRemovesAnInstance(t *testing.T) {
 	if created.ID != "bps" || created.API == "" || created.GamePort == 0 {
 		t.Fatalf("create answer is incomplete: %+v", created)
 	}
-	if _, err := os.Stat(filepath.Join(root, "bps", "saves")); err != nil {
+	if _, err := os.Stat(filepath.Join(root, "bps", "state")); err != nil {
 		t.Fatalf("instance directories were not made: %v", err)
 	}
 

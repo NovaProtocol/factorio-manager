@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/OpenFactorioServerManager/factorio-server-manager/factorio"
 	"github.com/OpenFactorioServerManager/factorio-server-manager/nodes"
 )
 
@@ -143,40 +144,26 @@ func settingsForNode(raw []byte, node nodes.Node) []byte {
 // and the page must not depend on starting a server to show it. A running server is preferred
 // because its file is the one in use; any reachable stopped server is a valid fallback.
 func fleetSettingsBytes() ([]byte, bool) {
-	for _, runningOnly := range []bool{true, false} {
-		for _, node := range registry.Hosted() {
-			if runningOnly && !isRunning(node.ID) {
-				continue
-			}
-			if !isReachable(node.ID) {
-				continue
-			}
-			raw, err := readAll(node, "/settings")
-			if err != nil {
-				continue
-			}
-			return withoutUnsafeSettings(withSettingsDefaults(raw)), true
-		}
+	raw, err := os.ReadFile(activeProfile().Settings)
+	if err == nil && len(strings.TrimSpace(string(raw))) > 0 {
+		return withoutUnsafeSettings(withSettingsDefaults(raw)), true
+	}
+
+	// A profile that has never had the file written still has the manager's copy.
+	if len(canonical.Server) > 0 {
+		return withoutUnsafeSettings(withSettingsDefaults(canonical.Server)), true
 	}
 	return nil, false
 }
 
 // fleetGameSettingsBytes is the same for mod-settings.dat. It is binary, so it is not sanitized.
 func fleetGameSettingsBytes() ([]byte, bool) {
-	for _, runningOnly := range []bool{true, false} {
-		for _, node := range registry.Hosted() {
-			if runningOnly && !isRunning(node.ID) {
-				continue
-			}
-			if !isReachable(node.ID) {
-				continue
-			}
-			raw, err := readAll(node, "/game-settings")
-			if err != nil {
-				continue
-			}
-			return raw, true
-		}
+	raw, err := os.ReadFile(filepath.Join(activeProfile().ModsDir, factorio.ModSettingsFile))
+	if err == nil && len(raw) > 0 {
+		return raw, true
+	}
+	if len(canonical.Game) > 0 {
+		return append([]byte(nil), canonical.Game...), true
 	}
 	return nil, false
 }
@@ -205,58 +192,18 @@ func fleetSettingsDefaultsBytes() ([]byte, bool) {
 
 // normaliseSettings puts the fleet's copy of both settings files on every server.
 func normaliseSettings() {
-	fleet := registry.Hosted()
-
-	// Nothing held yet, so take the first server that answers as the fleet's copy. A
-	// running server is preferred, but the files are static: a reachable stopped server
-	// has the same settings and must not require the world to be up.
-	if len(canonical.Server) == 0 || len(canonical.Game) == 0 {
-		found := false
-		for _, runningOnly := range []bool{true, false} {
-			for _, node := range fleet {
-				if runningOnly && !isRunning(node.ID) {
-					continue
-				}
-				if !isReachable(node.ID) {
-					continue
-				}
-				if err := readCanonical(node); err != nil {
-					log.Printf("settings: could not read them from %s: %v", node.ID, err)
-					continue
-				}
-				log.Printf("settings: took the fleet's copy from %s", node.ID)
-				found = true
-				break
-			}
-			if found {
-				break
-			}
-		}
+	// The profile is the fleet's copy. A node writes its own runtime settings from it on
+	// start, so this only has to make sure the canonical files exist.
+	if len(canonical.Server) == 0 && len(canonical.Game) == 0 {
+		loadCanonical()
 	}
-
 	if len(canonical.Server) == 0 && len(canonical.Game) == 0 {
 		log.Print("settings: nothing to compare the fleet against yet")
 		return
 	}
 
-	for _, node := range fleet {
-		if !isReachable(node.ID) {
-			continue
-		}
-
-		if len(canonical.Server) > 0 {
-			if err := put(node, "/settings", settingsForNode(withoutUnsafeSettings(canonical.Server), node)); err != nil {
-				log.Printf("settings: %s refused server-settings.json: %v", node.ID, err)
-			}
-		}
-		if len(canonical.Game) > 0 {
-			if err := put(node, "/game-settings", canonical.Game); err != nil {
-				log.Printf("settings: %s refused mod-settings.dat: %v", node.ID, err)
-			}
-		}
-	}
-
-	log.Printf("settings: put the fleet's copy on every server")
+	storeCanonical()
+	log.Printf("settings: the profile is the fleet's copy")
 }
 
 // The fleet's copy, kept on disk as well as in memory.
@@ -264,38 +211,36 @@ func normaliseSettings() {
 // One copy of the settings for the whole fleet is the point, and a manager that restarts with the
 // world down has nobody to read them from: without this the settings pages would come back empty
 // until some server was started. Saved on every change, loaded at startup.
-const canonicalSettingsFile = "settings-canonical.json"
-
 // LoadCanonical reads the fleet's copy back at startup.
 func LoadCanonical() {
 	loadCanonical()
 }
 
 func loadCanonical() {
-	raw, err := os.ReadFile(statePath(canonicalSettingsFile))
-	if err != nil {
-		return
+	paths := activeProfile()
+	if raw, err := os.ReadFile(paths.Settings); err == nil {
+		canonical.Server = raw
 	}
-
-	var stored canonicalSettings
-	if err := json.Unmarshal(raw, &stored); err != nil {
-		log.Printf("settings: ignoring an unreadable copy of the fleet's settings: %v", err)
-		return
+	if raw, err := os.ReadFile(filepath.Join(paths.ModsDir, factorio.ModSettingsFile)); err == nil {
+		canonical.Game = raw
 	}
-
-	canonical.Server = stored.Server
-	canonical.Game = stored.Game
 }
 
 func storeCanonical() {
-	encoded, err := json.MarshalIndent(canonical, "", "  ")
-	if err != nil {
-		log.Printf("settings: could not encode the fleet's copy: %v", err)
-		return
+	paths := activeProfile()
+	if len(canonical.Server) > 0 {
+		if err := os.WriteFile(paths.Settings, withoutUnsafeSettings(canonical.Server), 0o644); err != nil {
+			log.Printf("settings: could not keep server-settings.json: %v", err)
+		}
 	}
-
-	if err := os.WriteFile(statePath(canonicalSettingsFile), encoded, 0o644); err != nil {
-		log.Printf("settings: could not keep the fleet's copy: %v", err)
+	if len(canonical.Game) > 0 {
+		if err := os.MkdirAll(paths.ModsDir, 0o755); err != nil {
+			log.Printf("settings: could not create the mods directory: %v", err)
+			return
+		}
+		if err := os.WriteFile(filepath.Join(paths.ModsDir, factorio.ModSettingsFile), canonical.Game, 0o644); err != nil {
+			log.Printf("settings: could not keep mod-settings.dat: %v", err)
+		}
 	}
 }
 

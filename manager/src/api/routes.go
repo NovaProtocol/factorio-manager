@@ -2,6 +2,9 @@ package api
 
 import (
 	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
 
 	"github.com/OpenFactorioServerManager/factorio-server-manager/api/websocket"
 	"github.com/gorilla/mux"
@@ -98,6 +101,10 @@ func NewRouter() *mux.Router {
 		pattern string
 	}{
 		{"Login", "/login"},
+		{"Control", "/control"},
+		{"Profile", "/profile"},
+		{"Logs", "/logs"},
+		{"Runtime", "/runtime"},
 		{"Servers", "/servers"},
 		{"Controls", "/controls"},
 		{"Saves", "/saves"},
@@ -119,20 +126,8 @@ func NewRouter() *mux.Router {
 			Handler(http.StripPrefix(page.pattern, appFiles()))
 	}
 
-	// The platform board. Its page is hand-written rather than part of the React bundle,
-	// so it can ship with the API it reads without a frontend rebuild.
-	mainRouter.Path("/planets").
-		Methods("GET").
-		Name("Planets").
-		HandlerFunc(PlanetsPage)
-	mainRouter.Path("/platforms").
-		Methods("GET").
-		Name("Platforms").
-		HandlerFunc(PlatformsPage)
-	mainRouter.Path("/game").
-		Methods("GET").
-		Name("Game").
-		HandlerFunc(GamePage)
+	// Old hand-written pages are gone: the React bundle owns /game, /planets and
+	// /platforms now, through the redirects in the router.
 
 	// catch all route
 	mainRouter.PathPrefix("/").
@@ -151,9 +146,22 @@ func NewRouter() *mux.Router {
 // the page changes, the browser has no reason to look, and nothing on screen says why. "no-cache"
 // is revalidate, not "do not store" -- an unchanged file is still a 304.
 func appFiles() http.Handler {
+	files := http.FileServer(http.Dir("./app/"))
+
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-cache")
-		http.FileServer(http.Dir("./app/")).ServeHTTP(w, r)
+
+		// The React router owns nested paths (/profile/mods, /runtime/planets) that are
+		// not files. Serving the index for anything the bundle does not contain is what
+		// lets a refresh on those pages work.
+		requested := filepath.Join("./app", filepath.Clean("/"+r.URL.Path))
+		if info, err := os.Stat(requested); err != nil || info.IsDir() {
+			if !strings.HasPrefix(r.URL.Path, "/bundle") && !strings.HasPrefix(r.URL.Path, "/style") {
+				r.URL.Path = "/"
+			}
+		}
+
+		files.ServeHTTP(w, r)
 	})
 }
 
@@ -201,6 +209,15 @@ var nodeRoutes = Routes{
 
 // Defines the routes about the fleet. None of these belong to a single server.
 var fleetRoutes = Routes{
+	// Profiles: the world state. Reads are open to an authenticated account; anything
+	// that creates, switches or deletes a profile is admin-only.
+	{"Profiles", "GET", "/profiles", ProfilesHandler, false},
+	{"ActiveProfile", "GET", "/profiles/active", ActiveProfileHandler, false},
+	{"CreateProfile", "POST", "/profiles", RequireAdmin(CreateProfileHandler), false},
+	{"ImportProfile", "POST", "/profiles/import", RequireAdmin(ImportProfileHandler), false},
+	{"ActivateProfile", "POST", "/profiles/{profile}/activate", RequireAdmin(ActivateProfileHandler), false},
+	{"DeleteProfile", "DELETE", "/profiles/{profile}", RequireAdmin(DeleteProfileHandler), false},
+
 	// The board and the lifecycle of a named server — admin only for anything that
 	// changes one
 	{"ListNodes", "GET", "/nodes", ListNodesHandler, false},
@@ -231,6 +248,7 @@ var fleetRoutes = Routes{
 	// The manager's own copy: every server's meta/cargo/requests, the audit drift, the
 	// freshness, and the resync that sends a planet only its difference.
 	{"FleetPlatformsDetail", "GET", "/fleet/platforms/detail", PlatformsDetailHandler, false},
+	{"FleetPlatformsHub", "GET", "/fleet/platforms/hub", PlatformsHubHandler, false},
 	{"FleetPlatformIcon", "GET", "/fleet/platforms/icon", PlatformIconHandler, false},
 	{"FleetPlatformsSync", "GET", "/fleet/platforms/sync-status", PlatformsSyncStatusHandler, false},
 	{"FleetPlatformsResync", "POST", "/fleet/platforms/resync", RequireAdmin(PlatformsResyncHandler), false},
@@ -239,11 +257,13 @@ var fleetRoutes = Routes{
 	{"FleetEvents", "GET", "/fleet/events", FleetEventsHandler, false},
 	{"FleetResearchUDP", "GET", "/fleet/research-udp", ResearchUpdateHandler, false},
 
+	{"FleetConfig", "GET", "/fleet/config", RequireAdmin(FleetConfigHandler), false},
 	{"FleetSettings", "GET", "/fleet/settings", RequireAdmin(FleetSettingsHandler), false},
 	{"FleetSettingsSave", "PUT", "/fleet/settings", RequireAdmin(FleetSettingsHandler), false},
 	{"FleetSettingsDefaults", "GET", "/fleet/settings/defaults", RequireAdmin(FleetSettingsDefaultsHandler), false},
 	{"FleetGameSettings", "GET", "/fleet/game-settings", RequireAdmin(FleetGameSettingsHandler), false},
 	{"FleetGameSettingsSave", "PUT", "/fleet/game-settings", RequireAdmin(FleetGameSettingsHandler), false},
+	{"FleetGameSettingsChanges", "POST", "/fleet/game-settings", RequireAdmin(FleetGameSettingsHandler), false},
 	// The settings reference belongs to the fleet's mod set and is taken by the manager's own
 	// game, so it is a fleet route: no node is asked, and none has to exist.
 	{"FleetSettingsReference", "GET", "/fleet/settings/reference", RequireAdmin(FleetSettingsReferenceHandler), false},

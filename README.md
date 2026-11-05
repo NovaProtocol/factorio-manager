@@ -35,6 +35,34 @@ The mod is not a directory here: it is a release the manager installs, fetched f
 `NovaProtocol/server-connector-mod`. A manager with no mod set of its own seeds one with
 the connector mod's pinned build, so a first start works with nothing configured.
 
+## Profiles
+
+Progress is one directory: `/data/profile/<profile-name>/`. Everything that belongs to the
+world lives under it, and switching the active profile switches all of it at once:
+
+```
+profile.json            name, created, build, import source
+config.ini              canonical Factorio config
+server-settings.json    canonical fleet settings
+map-gen-settings.json   seed/presets for a fresh world
+mods/                   one shared mod directory for every instance
+saves/<instance>.zip    live world per server, loaded on start
+autosave/               bundled saves: auto-*, manual-*, import-*
+original_save.zip       the uploaded world before conversion
+meta/                   schedule, speeds, bodies, loaded archive, settings reference
+runtime/<instance>/     generated config, settings and the saves symlink
+```
+
+`/data/profile/active` names the active profile. The manager is the only writer; a node starts
+with the profile's runtime files and writes its own save into `saves/`. The game's own autosave
+stays off: the manager pauses the fleet, asks every server to write its live save, bundles them
+into `autosave/`, verifies the archive, and unpauses. A stop on its own writes nothing.
+
+The interface has four sidebar groups: **Control** (start, force stop, manual save, save and
+stop), **Profile** (mods, server/game settings, autosaves and advanced controls), **Logs**
+(manager and every server in one reading pane), and **Runtime** (overview, planets, platforms
+and research, with a single "Server not running" panel while the fleet is down).
+
 ## What it does that one server cannot
 
 * **Servers** — every node at a glance, with the buttons to start, stop, restart or move
@@ -49,13 +77,14 @@ the connector mod's pinned build, so a first start works with nothing configured
   current settings and warns before a custom world or surface is left behind.
 * **The manager owns saving** — the game's own autosave is forced off and the manager takes the
   save instead: pause all six, ask each for its save, wait for the writes, collect them into one
-  archive, read that archive back to be sure it is whole, unpause. The schedule is the manager's
-  (set on the Server Settings page), because six independent autosaves are six different moments of
-  one world.
+  archive, read that archive back to be sure it is whole, and unpause. The live save per server
+  is `saves/<instance>.zip`; the history is `autosave/*.zip` under the active profile. The
+  schedule and retention are the manager's, because six independent autosaves are six different
+  moments of one world. A stop on its own never writes a save; save-and-stop saves first.
 * **One world, loaded as one thing** — a save taken from the fleet is one archive holding all
   six servers' saves, written at the same moment. Loading it puts the whole world back the same
-  way, and the control on *Controls* picks either an archive or *latest*, which is each server's
-  own newest save.
+  way; the *Autosaves* tab under **Profile** lists the history, and **Control** starts each
+  server on its own live save.
 * **Routing and the body** — the manager is the only component that knows where each
   player's body is, so it is the one that tells every server whose body is elsewhere.
 
@@ -75,7 +104,8 @@ The values a host has to state for itself live in the stack's environment, not i
 | `ADMIN_PASS` | yes | Its password |
 | `COOKIE_ENCRYPTION_KEY` | yes | Base64 signing key; must decode to 16, 24 or 32 bytes (`openssl rand -base64 32`). **One per deployment, never copied between stacks** — managers sharing it share sessions |
 | `SERVERS_JSON` | yes | The core topology: a JSON array of `{id, name, address, kind}`. `api` is optional: the node master owns the API ports and the manager takes them at boot |
-| `FMP_ROOT` | yes | Where the fleet's state lives: saves, mods, config, the shared download cache, and the manager's own state |
+| `FMP_ROOT` | yes | Where the fleet's state lives. Compose mounts `${FMP_ROOT}/manager` as the manager state, `${FMP_ROOT}/data` as `/data` (the profiles), `${FMP_ROOT}/master-state`, `${FMP_ROOT}/cache`, and `${FMP_ROOT}` itself as `/fleet` |
+| `PROFILE_ROOT` | no | `/data/profile`; where the active pointer and every profile live. Compose sets it |
 | `FMP_BIND` | yes | The address the game ports bind — the one a Factorio client dials |
 | `FMP_RCON_PASS` | yes | What every node starts its server with |
 | `FMP_WEB_BIND` | yes | The address the interface is published on |
@@ -106,6 +136,7 @@ saving and settings are its own machine's business.
 compose.yaml        the whole stack: manager + node master, one process
 manager/            the manager and the node master (see manager/README.md)
 documentation/node/ the node master's architecture and endpoints
+/data/profile/      world profiles (bind-mounted by compose from ${FMP_ROOT}/data)
 ```
 
 The manager README describes the one process and its two halves; the node document describes

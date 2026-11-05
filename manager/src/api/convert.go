@@ -318,7 +318,7 @@ func convertLocal(name string, save []byte, keep []string, modArchive, converter
 // what holds the files; nodes are stateless and are given their mods, they do not own them.
 // A node is asked exactly once, to seed a manager that has never held any, and never again.
 func fleetModArchive() ([]byte, error) {
-	dir := statePath("mods")
+	dir := activeProfile().ModsDir
 
 	// Seeding is decided by the fleet's mods, not by the directory being non-empty: the
 	// connector is drawn into this same directory on every manager start, so "is anything

@@ -20,7 +20,7 @@ func TestFleetModArchiveNeedsNoNode(t *testing.T) {
 	registry = nodes.NewRegistry(nil)
 	t.Cleanup(func() { registry = previous })
 
-	dir := statePath("mods")
+	dir := activeProfile().ModsDir
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatalf("could not make the manager's mods directory: %v", err)
 	}

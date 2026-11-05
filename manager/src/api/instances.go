@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -625,6 +626,11 @@ func DeleteInstanceHandler(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusNotFound, "no instance called %q", id)
 		return
 	}
+
+	// The instance's own world and runtime files belong to the active profile. Deleting
+	// the instance deletes them; other profiles are untouched.
+	_ = os.Remove(filepath.Join(profileSavesDir(), id+".zip"))
+	_ = os.RemoveAll(filepath.Join(activeProfile().RuntimeDir, id))
 	setExpected(id, "")
 	resetResearchSeed(id)
 	saveInstances()

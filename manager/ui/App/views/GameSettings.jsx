@@ -3,8 +3,7 @@ import Button from "../components/Button";
 import ConfirmDialog from "../components/ConfirmDialog";
 import React, {useEffect, useState} from "react";
 import settingsResource from "../../api/resources/settings";
-import TabControl from "../components/Tabs/TabControl";
-import Tab from "../components/Tabs/Tab";
+import TabButtons from "../components/TabButtons";
 import {FontAwesomeIcon} from "@fortawesome/react-fontawesome";
 import {faLock, faUndo} from "@fortawesome/free-solid-svg-icons";
 import {
@@ -255,6 +254,7 @@ const GameSettings = ({serverStatus}) => {
     const [saveError, setSaveError] = useState(null);
     const [referenceStatus, setReferenceStatus] = useState(null);
     const [referenceError, setReferenceError] = useState(null);
+    const [activeSection, setActiveSection] = useState(SECTIONS[0].key);
 
     const load = () => {
         // A parse failure must not leave the panel stuck on "reading", so it gets
@@ -474,21 +474,20 @@ const GameSettings = ({serverStatus}) => {
                                 {saveError &&
                                     <p className="mb-3 text-red font-bold">{saveError}</p>
                                 }
-                                <TabControl>
-                                    {SECTIONS.map(section => (
-                                        <Tab key={section.key} title={section.title}>
-                                            <SettingsTable
-                                                section={section.key}
-                                                settings={sections ? sections[section.key] : null}
-                                                texts={texts}
-                                                unlocked={unlocked}
-                                                isDisabled={isRunning}
-                                                onText={(key, value) => setTexts(current => ({...current, [key]: value}))}
-                                                onLock={(sectionKey, name) => setPendingLock({section: sectionKey, name})}
-                                            />
-                                        </Tab>
-                                    ))}
-                                </TabControl>
+                                <TabButtons
+                                    items={SECTIONS.map(section => ({key: section.key, label: section.title}))}
+                                    active={activeSection}
+                                    onChange={setActiveSection}
+                                />
+                                <SettingsTable
+                                    section={activeSection}
+                                    settings={sections ? sections[activeSection] : null}
+                                    texts={texts}
+                                    unlocked={unlocked}
+                                    isDisabled={isRunning}
+                                    onText={(key, value) => setTexts(current => ({...current, [key]: value}))}
+                                    onLock={(sectionKey, name) => setPendingLock({section: sectionKey, name})}
+                                />
                             </>
                             : <div>
                                 <p className="text-orange font-bold mb-2">No mod-settings.dat found.</p>

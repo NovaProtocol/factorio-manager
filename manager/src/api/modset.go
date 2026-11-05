@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/OpenFactorioServerManager/factorio-server-manager/nodes"
+	"github.com/OpenFactorioServerManager/factorio-server-manager/profile"
 	"github.com/gorilla/mux"
 )
 
@@ -124,6 +125,11 @@ func conversionModSet() ModSet {
 // means what the fleet runs is what the release says, rather than whatever happened to be on
 // disk from last time.
 func refreshConnector() {
+	if _, err := profile.Active(); err != nil {
+		log.Printf("mods: no active profile to draw %s into", connectorMod)
+		return
+	}
+
 	response, err := http.Get(connectorRelease)
 	if err != nil {
 		log.Printf("mods: could not draw %s: %v", connectorMod, err)
@@ -142,7 +148,7 @@ func refreshConnector() {
 		return
 	}
 
-	dir := statePath("mods")
+	dir := activeProfile().ModsDir
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		log.Printf("mods: %v", err)
 		return
@@ -167,6 +173,9 @@ func refreshConnector() {
 }
 
 func ensureModSet() {
+	if _, err := profile.Active(); err != nil {
+		return
+	}
 	refreshConnector()
 
 	set := loadModSet()
@@ -216,7 +225,7 @@ var modSeen = map[string]string{}
 func loadModSet() ModSet {
 	var set ModSet
 
-	raw, err := os.ReadFile(statePath(fleetSetFile))
+	raw, err := os.ReadFile(profilePath(fleetSetFile))
 	if err != nil {
 		return set
 	}
@@ -237,13 +246,16 @@ func saveModSet(set ModSet) error {
 		return err
 	}
 
-	return os.WriteFile(statePath(fleetSetFile), encoded, 0o644)
+	if err := os.MkdirAll(activeProfile().Dir, 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(profilePath(fleetSetFile), encoded, 0o644)
 }
 
 func loadModPacks() PackList {
 	var packs PackList
 
-	raw, err := os.ReadFile(statePath(packListFile))
+	raw, err := os.ReadFile(profilePath(packListFile))
 	if err != nil {
 		return packs
 	}
@@ -265,7 +277,10 @@ func saveModPacks(packs PackList) error {
 		return err
 	}
 
-	return os.WriteFile(statePath(packListFile), encoded, 0o644)
+	if err := os.MkdirAll(activeProfile().Dir, 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(profilePath(packListFile), encoded, 0o644)
 }
 
 // pushFleetMods hands the set to every node.
@@ -356,7 +371,7 @@ const managerInternalURL = "http://127.0.0.1/internal/mods"
 // old build. If the exact file is absent the node is given the set's URL, which
 // for the connector is its GitHub release.
 func localModArchive(name, version string) string {
-	exact := filepath.Join(statePath("mods"), fmt.Sprintf("%s_%s.zip", name, version))
+	exact := filepath.Join(activeProfile().ModsDir, fmt.Sprintf("%s_%s.zip", name, version))
 	if _, err := os.Stat(exact); err == nil {
 		return filepath.Base(exact)
 	}
@@ -372,7 +387,7 @@ func InternalModFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	path := filepath.Join(statePath("mods"), file)
+	path := filepath.Join(activeProfile().ModsDir, file)
 	info, err := os.Stat(path)
 	if err != nil || info.IsDir() {
 		http.NotFound(w, r)

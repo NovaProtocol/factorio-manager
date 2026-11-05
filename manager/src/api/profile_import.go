@@ -1,0 +1,242 @@
+package api
+
+import (
+	"archive/zip"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/OpenFactorioServerManager/factorio-server-manager/profile"
+)
+
+// ImportProfileHandler creates a profile from an uploaded world, keeps the uploaded file
+// as original_save.zip, converts it into the profile's live saves, and leaves that profile
+// active. A conversion runs the manager's own Factorio, so the fleet must be stopped.
+func ImportProfileHandler(w http.ResponseWriter, r *http.Request) {
+	if id := firstRunningHosted(); id != "" {
+		fail(w, http.StatusConflict, "%s is running; stop the fleet before importing a world", id)
+		return
+	}
+
+	name, raw, filename, err := readProfileUpload(r)
+	if err != nil {
+		fail(w, http.StatusBadRequest, "%s", err)
+		return
+	}
+	if !profile.ValidName(name) {
+		fail(w, http.StatusBadRequest, "the profile name is lowercase letters, digits and hyphens")
+		return
+	}
+	if len(raw) == 0 {
+		fail(w, http.StatusBadRequest, "the uploaded save is empty")
+		return
+	}
+
+	previous := activeProfile()
+	paths, err := profile.Create(name, profileDefaults())
+	if err != nil {
+		fail(w, http.StatusConflict, "%s", err)
+		return
+	}
+
+	// A profile made from a world needs the mod set that world was made with, not an empty
+	// default one. The active profile is the manager's current set; copy it before the
+	// switch so the converter sees the same mods.
+	if previous.Dir != "" && previous.Dir != paths.Dir {
+		if err := copyModSet(previous, paths); err != nil {
+			log.Printf("profile import: could not copy the mod set: %v", err)
+		}
+	}
+
+	if err := profile.Activate(name); err != nil {
+		fail(w, http.StatusInternalServerError, "%s", err)
+		return
+	}
+	setCurrentProfile(paths)
+	resetForProfile()
+	ensureModSet()
+
+	if err := os.WriteFile(filepath.Join(paths.Dir, "original_save.zip"), raw, 0o644); err != nil {
+		fail(w, http.StatusInternalServerError, "could not keep the uploaded save: %s", err)
+		return
+	}
+	if meta, err := profile.LoadMeta(paths); err == nil {
+		meta.ImportedFrom = filename
+		_ = profile.SaveMeta(paths, meta)
+	}
+
+	saveName := strings.TrimSuffix(filepath.Base(filename), ".zip")
+	if saveName == "" {
+		saveName = name
+	}
+
+	fleetOperation()
+	holdWatchdogFor(6 * time.Hour)
+	defer holdWatchdogFor(watchdogQuiet)
+
+	conversion.start(saveName, len(registry.Hosted()))
+	result, err := convertSave(saveName, raw)
+	conversion.finish(err)
+	if err != nil {
+		fail(w, http.StatusBadGateway, "%s", err)
+		return
+	}
+
+	archive := filepath.Join(fleetSavesDir(), saveName+"_converted.zip")
+	if err := extractConvertedSaves(archive, paths); err != nil {
+		fail(w, http.StatusInternalServerError, "the converted saves were not written: %s", err)
+		return
+	}
+	_ = os.MkdirAll(paths.MetaDir, 0o755)
+	_ = os.WriteFile(filepath.Join(paths.MetaDir, "loaded"), []byte(saveName+"_converted"), 0o644)
+
+	log.Printf("profile: imported %s into %s", filename, name)
+	WriteResponse(w, map[string]any{
+		"profile": name,
+		"save":    saveName,
+		"servers": result.Servers,
+	})
+}
+
+// readProfileUpload takes the profile name and the one save an import carries.
+func readProfileUpload(r *http.Request) (string, []byte, string, error) {
+	reader, err := r.MultipartReader()
+	if err != nil {
+		return "", nil, "", fmt.Errorf("cannot read the upload: %w", err)
+	}
+
+	name, filename := "", ""
+	var raw []byte
+	for {
+		part, err := reader.NextPart()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return "", nil, "", fmt.Errorf("cannot read the upload: %w", err)
+		}
+
+		switch part.FormName() {
+		case "name":
+			value, _ := io.ReadAll(io.LimitReader(part, 1024))
+			name = strings.TrimSpace(string(value))
+		case "savefile":
+			filename = filepath.Base(part.FileName())
+			raw, err = io.ReadAll(part)
+			if err != nil {
+				part.Close()
+				return "", nil, "", fmt.Errorf("cannot read the uploaded save: %w", err)
+			}
+		}
+		part.Close()
+	}
+
+	if name == "" {
+		return "", nil, "", fmt.Errorf("a profile name is required")
+	}
+	if len(raw) == 0 {
+		return "", nil, "", fmt.Errorf("no save file in the upload")
+	}
+	return name, raw, filename, nil
+}
+
+// copyModSet copies the zips and the manager manifest from one profile to another. Packs
+// are copied too: they are named copies of the same set and are useful immediately.
+func copyModSet(from, to profile.Paths) error {
+	if err := os.MkdirAll(to.ModsDir, 0o755); err != nil {
+		return err
+	}
+
+	entries, err := os.ReadDir(from.ModsDir)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".zip") {
+			continue
+		}
+		if err := copyFile(filepath.Join(from.ModsDir, entry.Name()), filepath.Join(to.ModsDir, entry.Name())); err != nil {
+			return err
+		}
+	}
+
+	for _, pair := range [][2]string{{from.Manifest, to.Manifest}, {from.Packs, to.Packs}} {
+		if _, err := os.Stat(pair[0]); err != nil {
+			continue
+		}
+		if err := copyFile(pair[0], pair[1]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func copyFile(source, target string) error {
+	input, err := os.Open(source)
+	if err != nil {
+		return err
+	}
+	defer input.Close()
+
+	output, err := os.Create(target)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(output, input); err != nil {
+		output.Close()
+		return err
+	}
+	return output.Close()
+}
+
+// extractConvertedSaves puts each world in a converted archive into the profile's live
+// saves, so the new profile starts without a separate load step.
+func extractConvertedSaves(archivePath string, paths profile.Paths) error {
+	archive, err := zip.OpenReader(archivePath)
+	if err != nil {
+		return err
+	}
+	defer archive.Close()
+
+	if err := os.MkdirAll(paths.SavesDir, 0o755); err != nil {
+		return err
+	}
+
+	for _, entry := range archive.File {
+		if entry.FileInfo().IsDir() || !strings.HasSuffix(entry.Name, ".zip") {
+			continue
+		}
+
+		source, err := entry.Open()
+		if err != nil {
+			return err
+		}
+
+		target := filepath.Join(paths.SavesDir, filepath.Base(entry.Name))
+		partial := target + ".part"
+		file, err := os.Create(partial)
+		if err == nil {
+			_, err = io.Copy(file, source)
+			if err == nil {
+				err = file.Sync()
+			}
+			if closeErr := file.Close(); err == nil {
+				err = closeErr
+			}
+		}
+		source.Close()
+		if err == nil {
+			err = os.Rename(partial, target)
+		}
+		if err != nil {
+			_ = os.Remove(partial)
+			return err
+		}
+	}
+	return nil
+}

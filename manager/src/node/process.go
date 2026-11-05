@@ -9,10 +9,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"sync"
 	"time"
+
+	"github.com/OpenFactorioServerManager/factorio-server-manager/profile"
 )
 
 // One Factorio server, as this node's own business.
@@ -51,8 +52,7 @@ type Node struct {
 
 	log *logRing
 
-	desired     []Mod
-	desiredPath string
+	desired []Mod
 
 	// The last telemetry sample, so the next one can turn two ticks into a real UPS.
 	lastTelemetryTick uint64
@@ -64,29 +64,68 @@ type Node struct {
 
 func NewNode(cfg Config) *Node {
 	return &Node{
-		dir:         cfg.FactorioDir,
-		cacheDir:    cfg.CacheDir,
-		staging:     cfg.FactorioDir + ".staging",
-		instance:    cfg.Instance,
-		name:        cfg.ServerName,
-		gamePort:    cfg.GamePort,
-		rconPort:    cfg.RCONPort,
-		rconPass:    cfg.RCONPass,
-		stateDir:    cfg.StateDir,
-		interval:    cfg.PollEvery,
-		jobs:        make(chan job, queueDepth),
-		wake:        make(chan struct{}, 1),
-		game:        &rconConn{host: "127.0.0.1", port: cfg.RCONPort, pass: cfg.RCONPass},
-		log:         newLogRing(cfg.LogRingSize),
-		desiredPath: filepath.Join(cfg.StateDir, "desired-mods.json"),
-		mapSeed:     cfg.MapSeed,
+		dir:      cfg.FactorioDir,
+		cacheDir: cfg.CacheDir,
+		staging:  cfg.FactorioDir + ".staging",
+		instance: cfg.Instance,
+		name:     cfg.ServerName,
+		gamePort: cfg.GamePort,
+		rconPort: cfg.RCONPort,
+		rconPass: cfg.RCONPass,
+		stateDir: cfg.StateDir,
+		interval: cfg.PollEvery,
+		jobs:     make(chan job, queueDepth),
+		wake:     make(chan struct{}, 1),
+		game:     &rconConn{host: "127.0.0.1", port: cfg.RCONPort, pass: cfg.RCONPass},
+		log:      newLogRing(cfg.LogRingSize),
+		mapSeed:  cfg.MapSeed,
 	}
 }
 
 func (n *Node) binary() string { return filepath.Join(n.dir, "bin", "x64", "factorio") }
-func (n *Node) save() string   { return filepath.Join(n.dir, "saves", n.instance+".zip") }
+
+// activeProfile is the profile the manager currently points every instance at. A standalone
+// node without a profile keeps its old layout, which is what lets the binary still run one
+// server on a host that has no manager.
+func (n *Node) activeProfile() (profile.Paths, bool) {
+	paths, err := profile.Active()
+	if err != nil {
+		return profile.Paths{}, false
+	}
+	return paths, true
+}
+
+func (n *Node) savesDir() string {
+	if paths, ok := n.activeProfile(); ok {
+		return paths.SavesDir
+	}
+	return filepath.Join(n.dir, "saves")
+}
+
+func (n *Node) runtimeDir() string {
+	if paths, ok := n.activeProfile(); ok {
+		return filepath.Join(paths.RuntimeDir, n.instance)
+	}
+	return filepath.Join(n.dir, "runtime", n.instance)
+}
+
+func (n *Node) save() string {
+	return filepath.Join(n.savesDir(), n.instance+".zip")
+}
+
 func (n *Node) settings() string {
-	return filepath.Join(n.dir, "config", "server-settings.json")
+	return filepath.Join(n.runtimeDir(), "server-settings.json")
+}
+
+func (n *Node) configFile() string {
+	return filepath.Join(n.runtimeDir(), "config.ini")
+}
+
+func (n *Node) desiredPath() string {
+	if paths, ok := n.activeProfile(); ok {
+		return filepath.Join(paths.RuntimeDir, n.instance, "desired-mods.json")
+	}
+	return filepath.Join(n.stateDir, "desired-mods.json")
 }
 
 func (n *Node) processRunning() bool {
@@ -194,10 +233,14 @@ func (n *Node) fetch(version string) (string, error) {
 	return archive, nil
 }
 
-// writeSettings is generated rather than mounted: it is a function of this node's
-// environment, and regenerating it on every start means the settings and the
-// environment can never drift apart.
+// writeSettings only fills in a runtime file the manager has not written. The canonical
+// settings live in the profile; regenerating them on every start would throw away what the
+// settings page saved.
 func (n *Node) writeSettings() error {
+	if fileExists(n.settings()) {
+		return nil
+	}
+
 	settings := map[string]any{
 		"name":                      n.name,
 		"description":               "managed by the fleet manager",
@@ -242,8 +285,17 @@ func (n *Node) start(version, save string) error {
 	if err := n.ensureInstalled(version); err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Join(n.dir, "saves"), 0o755); err != nil {
+	if err := os.MkdirAll(n.savesDir(), 0o755); err != nil {
 		return err
+	}
+
+	// The profile is the source of every local path and every setting. SyncRuntime writes
+	// the per-instance config, the named settings file and the saves symlink; it is safe to
+	// repeat on every start.
+	if paths, ok := n.activeProfile(); ok {
+		if err := profile.SyncRuntime(paths, n.instance, n.name, n.dir); err != nil {
+			return fmt.Errorf("the profile's runtime files could not be written: %w", err)
+		}
 	}
 
 	// The mod set goes in before the process, not after.
@@ -260,20 +312,16 @@ func (n *Node) start(version, save string) error {
 		return err
 	}
 
-	// A save is created only when there is nothing to load at all. Every other
-	// start loads the newest save, so a restart -- or a redeploy, which is a kill
-	// with no chance to save -- resumes where the world actually was, not where it
-	// was last written explicitly.
-	if _, err := n.latestSave(); err != nil {
-		log.Printf("[%s] nothing to load, creating %s", n.instance, n.save())
-		if err := n.createSave(filepath.Base(n.save())); err != nil {
+	// The shared saves directory holds every instance's world, so a start always names
+	// this instance's own file. "Load latest" would pick another server's save.
+	target := n.save()
+	if _, err := os.Stat(target); err != nil {
+		log.Printf("[%s] nothing to load, creating %s", n.instance, target)
+		if err := n.createSave(filepath.Base(target)); err != nil {
 			return fmt.Errorf("creating the save: %w", err)
 		}
 	}
 
-	// A named save is how the interface starts a server on a particular world --
-	// the same choice it has always offered -- and the newest is what "no particular
-	// world" means.
 	args := []string{
 		"--server-settings", n.settings(),
 		"--port", fmt.Sprint(n.gamePort),
@@ -286,11 +334,13 @@ func (n *Node) start(version, save string) error {
 		"--enable-lua-udp", fmt.Sprint(n.rconPort + 100),
 	}
 
-	if save == "" {
-		args = append(args, "--start-server-load-latest")
-	} else {
-		args = append(args, "--start-server", filepath.Join(n.dir, "saves", filepath.Base(save)))
+	if paths, ok := n.activeProfile(); ok {
+		args = append(args, "--mod-directory", paths.ModsDir)
+		if fileExists(n.configFile()) {
+			args = append(args, "--config", n.configFile())
+		}
 	}
+	args = append(args, "--start-server", target)
 
 	cmd := exec.Command(n.binary(), args...)
 	cmd.Dir = n.dir
@@ -351,18 +401,9 @@ func (n *Node) stop() error {
 		return fmt.Errorf("not running")
 	}
 
-	// Two commands, because there is no single one that saves and quits: the
-	// previous build sent "/server save-and-quit", which Factorio does not have
-	// ("Unknown command server"), so every stop waited its full thirty seconds and
-	// then killed the process without saving anything.
-	//
-	// RCON is the only channel that can make the game write its save on the way
-	// out, and it is also why the node owns the connection rather than leaving it
-	// to the manager.
-	if _, err := n.rconCommand("/save"); err != nil {
-		log.Printf("[%s] could not save before stopping: %v", n.instance, err)
-	}
-
+	// A stop writes nothing. Saving is the manager's, one moment across the fleet, and an
+	// instance that saves on its way out is a planet from a different moment than the
+	// others. Save-and-stop asks the manager to save first, then kills.
 	if _, err := n.rconCommand("/quit"); err == nil {
 		if n.waitForExit(30 * time.Second) {
 			return nil
@@ -441,63 +482,42 @@ func (n *Node) waitForExit(timeout time.Duration) bool {
 	return false
 }
 
-// latestSave is the most recently written save in the saves directory.
-//
-// A running server autosaves to its own files (_autosave1.zip) and only writes the
-// main one on an explicit save, so the newest file is the truest picture of the
-// world. Loading the named save instead means every restart -- and every redeploy,
-// which is a kill -- silently rolls the world back to the last explicit save.
+// latestSave is this instance's live save. The shared saves directory holds every
+// instance's world, so the newest file in it is not necessarily this server's.
 func (n *Node) latestSave() (string, error) {
-	return n.newestOf("*.zip")
-}
-
-func (n *Node) newestOf(pattern string) (string, error) {
-	matches, err := filepath.Glob(filepath.Join(n.dir, "saves", pattern))
-	if err != nil {
+	target := n.save()
+	if _, err := os.Stat(target); err != nil {
 		return "", err
 	}
-	sort.Strings(matches)
-
-	newest, newestAt := "", time.Time{}
-	for _, match := range matches {
-		info, err := os.Stat(match)
-		if err != nil {
-			continue
-		}
-		if info.ModTime().After(newestAt) {
-			newest, newestAt = match, info.ModTime()
-		}
-	}
-
-	if newest == "" {
-		return "", os.ErrNotExist
-	}
-	return newest, nil
+	return target, nil
 }
 
 // savePath is the save the manager bundles.
 func (n *Node) savePath() string {
-	if newest, err := n.latestSave(); err == nil {
-		return newest
-	}
 	return n.save()
 }
 
 // createSave runs the game binary with --create. It must be called from the loop,
 // because it is a process, not a file write.
 func (n *Node) createSave(name string) error {
-	if err := os.MkdirAll(filepath.Join(n.dir, "saves"), 0o755); err != nil {
+	if err := os.MkdirAll(n.savesDir(), 0o755); err != nil {
 		return err
 	}
 
 	args := []string{}
+	if paths, ok := n.activeProfile(); ok {
+		args = append(args, "--mod-directory", paths.ModsDir)
+		if fileExists(n.configFile()) {
+			args = append(args, "--config", n.configFile())
+		}
+	}
 	if settings, err := n.writeMapGenSettings(); err != nil {
 		log.Printf("[%s] no map generator settings: %v", n.instance, err)
 	} else if settings != "" {
 		args = append(args, "--map-gen-settings", settings)
 	}
 
-	target := filepath.Join(n.dir, "saves", filepath.Base(name))
+	target := filepath.Join(n.savesDir(), filepath.Base(name))
 	args = append(args, "--create", target)
 
 	create := exec.Command(n.binary(), args...)
@@ -515,6 +535,10 @@ func (n *Node) createSave(name string) error {
 // seed is changed: writing a short file of our own would rely on the rest defaulting,
 // which is not something the loader promises.
 func (n *Node) writeMapGenSettings() (string, error) {
+	paths, inProfile := n.activeProfile()
+	if inProfile && fileExists(paths.MapGen) {
+		return paths.MapGen, nil
+	}
 	if n.mapSeed == "" {
 		return "", nil
 	}
@@ -541,6 +565,9 @@ func (n *Node) writeMapGenSettings() (string, error) {
 	}
 
 	path := filepath.Join(n.dir, "config", "map-gen-settings.json")
+	if inProfile {
+		path = paths.MapGen
+	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return "", err
 	}
@@ -551,19 +578,17 @@ func (n *Node) writeMapGenSettings() (string, error) {
 	return path, nil
 }
 
-// replaceSave writes a save in over the newest one, removing the others.
+// replaceSave writes one save in over this instance's own file.
 //
 // Refused while the game is running: the running server holds that file and would
-// overwrite it at its next autosave, so a restore into a live server silently
-// loses the restore rather than failing. The others go because a restore is meant
-// to be the world, and leaving a newer autosave beside it would win on the next
-// start.
+// overwrite it at its next save. Other instances' saves are never touched -- the
+// directory is shared, and deleting them would delete their worlds.
 func (n *Node) replaceSave(name string, source io.Reader) error {
 	if n.processRunning() {
 		return fmt.Errorf("stop the server before replacing its save")
 	}
 
-	target := filepath.Join(n.dir, "saves", filepath.Base(name))
+	target := filepath.Join(n.savesDir(), filepath.Base(name))
 	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 		return err
 	}
@@ -577,20 +602,7 @@ func (n *Node) replaceSave(name string, source io.Reader) error {
 	if _, err := io.Copy(file, source); err != nil {
 		return err
 	}
-	if err := file.Sync(); err != nil {
-		return err
-	}
-
-	if others, _ := filepath.Glob(filepath.Join(n.dir, "saves", "*.zip")); others != nil {
-		for _, other := range others {
-			if other != target {
-				log.Printf("[%s] restore supersedes %s", n.instance, filepath.Base(other))
-				_ = os.Remove(other)
-			}
-		}
-	}
-
-	return nil
+	return file.Sync()
 }
 
 // Health is what the manager reads to answer "is this server working". It never

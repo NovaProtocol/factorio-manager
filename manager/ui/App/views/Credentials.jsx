@@ -1,13 +1,13 @@
 import React, {useCallback, useEffect, useState} from "react";
 import {useForm} from "react-hook-form";
 import Panel from "../components/Panel";
+import Page from "../components/Page";
 import Button from "../components/Button";
 import Input from "../components/Input";
 import InputPassword from "../components/InputPassword";
 import Label from "../components/Label";
 import Error from "../components/Error";
-import TabControl from "../components/Tabs/TabControl";
-import Tab from "../components/Tabs/Tab";
+import TabButtons from "../components/TabButtons";
 import credentials from "../../api/resources/credentials";
 
 const TOKEN_PAGE = "https://factorio.com/profile";
@@ -127,6 +127,7 @@ const Credentials = () => {
     const [status, setStatus] = useState(null);
     const [isLoggingOut, setIsLoggingOut] = useState(false);
     const [isLoading, setIsLoading] = useState(true);
+    const [tab, setTab] = useState("password");
 
     const load = useCallback(async () => {
         try {
@@ -157,7 +158,7 @@ const Credentials = () => {
     const signedIn = Boolean(status?.loggedIn);
 
     return (
-        <>
+        <Page title="Credentials" description="The Factorio mod portal account the manager downloads mods with.">
             <Panel
                 title="Factorio Mod Portal"
                 className="mb-6"
@@ -176,18 +177,20 @@ const Credentials = () => {
                                 }
                                 <Button type="danger" isLoading={isLoggingOut} onClick={logout}>Log Out</Button>
                             </>
-                            : <TabControl>
-                                <Tab title="Password">
-                                    <PasswordForm onResult={setStatus}/>
-                                </Tab>
-                                <Tab title="Token">
-                                    <TokenForm onResult={setStatus}/>
-                                </Tab>
-                            </TabControl>
+                            : <>
+                                <TabButtons
+                                    items={[{key: "password", label: "Password"}, {key: "token", label: "Token"}]}
+                                    active={tab}
+                                    onChange={setTab}
+                                />
+                                {tab === "password"
+                                    ? <PasswordForm onResult={setStatus}/>
+                                    : <TokenForm onResult={setStatus}/>}
+                            </>
                 }
             />
             {signedIn && !status.error && <AccountData status={status}/>}
-        </>
+        </Page>
     );
 };
 

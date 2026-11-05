@@ -3,6 +3,8 @@ package node
 import (
 	"fmt"
 	"log"
+
+	"github.com/OpenFactorioServerManager/factorio-server-manager/profile"
 )
 
 // Start brings the node up inside the manager process.
@@ -12,6 +14,7 @@ import (
 // them it is the single-instance node, for a host that still runs one server.
 func Start() error {
 	cfg := loadConfig()
+	profile.SetRoot(cfg.ProfileRoot)
 	if cfg.RCONPass == "" {
 		return fmt.Errorf("RCON_PASS is required")
 	}

@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/OpenFactorioServerManager/factorio-server-manager/factorio"
 	"github.com/OpenFactorioServerManager/factorio-server-manager/nodes"
 )
 
@@ -195,7 +196,7 @@ func hostRAMMiB() float64 {
 
 // loadedArchive is the archive the nodes are holding and what it is expected to cost.
 func loadedArchive() (string, float64) {
-	raw, err := os.ReadFile(filepath.Join(statePath("loaded")))
+	raw, err := os.ReadFile(profileMetaPath("loaded"))
 	if err != nil {
 		return "", 0
 	}
@@ -204,7 +205,7 @@ func loadedArchive() (string, float64) {
 }
 
 func fleetSavesDir() string {
-	dir := filepath.Join(statePath("saves"))
+	dir := profileAutosaveDir()
 	_ = os.MkdirAll(dir, 0o755)
 	return dir
 }
@@ -341,7 +342,7 @@ func FleetStartHandler(w http.ResponseWriter, r *http.Request) {
 			reconcileConnectors()
 			// A start is a new session. Take the save now so the game's "time since last
 			// saved" begins at zero instead of at the last shutdown.
-			if _, err := saveWorld(""); err != nil {
+			if _, err := saveWorld("start"); err != nil {
 				log.Printf("start: the opening save failed: %v", err)
 			}
 		})
@@ -464,20 +465,22 @@ func takeFleetSave(name string) error {
 	servers := registry.Hosted()
 	started := time.Now()
 
-	// Every server writes its save before anything is copied, so the archive is one
-	// moment of the world rather than six moments an interval apart.
-	saved := map[string]bool{}
-	named := map[string]fleetSaveMeta{}
+	// A bundle is the whole world. A server that is down has a save from an older moment,
+	// and silently mixing it in would present six files as one state.
+	stopped := []string{}
 	for _, node := range servers {
 		if !isRunning(node.ID) {
-			continue
+			stopped = append(stopped, node.ID)
 		}
+	}
+	if len(stopped) > 0 {
+		sort.Strings(stopped)
+		return fmt.Errorf("the world cannot be saved while %s stopped", strings.Join(stopped, ", "))
+	}
 
-		// Ask the server for a save with a name we chose. The game writes that file itself,
-		// so the archive can record exactly which file belongs to which world instead of
-		// taking whatever the current save happens to be called.
-		saveName := fmt.Sprintf("%s_%s", node.ID, time.Now().UTC().Format("20060102_150405"))
-		answer, err := callMod(node, "save", map[string]any{"name": saveName})
+	named := map[string]fleetSaveMeta{}
+	for _, node := range servers {
+		answer, err := callMod(node, "save", map[string]any{"name": node.ID})
 		if err == nil {
 			var reply struct {
 				OK   bool   `json:"ok"`
@@ -485,23 +488,22 @@ func takeFleetSave(name string) error {
 				Tick uint64 `json:"tick"`
 			}
 			if json.NewDecoder(strings.NewReader(string(answer))).Decode(&reply) == nil && reply.OK {
-				named[node.ID] = fleetSaveMeta{file: reply.Name + ".zip", tick: reply.Tick}
-				saved[node.ID] = true
+				named[node.ID] = fleetSaveMeta{file: node.ID + ".zip", tick: reply.Tick}
 				continue
 			}
 		}
 
-		// Older mod builds have no save call. Fall back to the console save.
+		// Older mod builds have no save call. The console command writes the instance's
+		// own live save, which is the same file the bundle reads.
 		if err := registry.Post(node, "/save", map[string]string{}, nil, nodes.WriteTimeout); err != nil {
-			log.Printf("fleet save: %s did not write its save: %v", node.ID, err)
-			continue
+			return fmt.Errorf("%s did not write its save: %w", node.ID, err)
 		}
-		saved[node.ID] = true
+		named[node.ID] = fleetSaveMeta{file: node.ID + ".zip"}
 	}
 
-	// And waited for, not assumed: what is read into the archive has to be a file newer than the
-	// moment the save was asked for, or one planet goes into the archive in the past.
-	waitForSaves(started, servers)
+	if err := waitForSaves(started, servers); err != nil {
+		return err
+	}
 
 	path := filepath.Join(fleetSavesDir(), name+".zip")
 	file, err := os.Create(path)
@@ -524,46 +526,25 @@ func takeFleetSave(name string) error {
 	facts.Speeds = storedSpeedsFor(servers)
 
 	for _, node := range servers {
-		saveFile := ""
-		if meta, ok := named[node.ID]; ok {
-			saveFile = meta.file
-		}
-		if saveFile == "" {
-			entry, err := newestSave(node)
-			if err != nil {
-				log.Printf("fleet save: %s has no save to take: %v", node.ID, err)
-				continue
-			}
-			saveFile = entry.Name
-		}
-
-		response, err := registry.Stream(node, "/saves/"+saveFile, nodes.WriteTimeout)
-		if err != nil && named[node.ID].file != "" {
-			// game.server_save returns before a big world has finished writing (nauvis is
-			// 127 MB and runs at 30 UPS); the first read was "no such file". Wait for it.
-			for attempt := 0; attempt < 120; attempt++ {
-				time.Sleep(time.Second)
-				response, err = registry.Stream(node, "/saves/"+saveFile, nodes.WriteTimeout)
-				if err == nil {
-					break
-				}
-			}
-		}
+		live := filepath.Join(profileSavesDir(), node.ID+".zip")
+		source, err := os.Open(live)
 		if err != nil {
-			log.Printf("fleet save: %s unreachable: %v", node.ID, err)
-			continue
+			archive.Close()
+			return fmt.Errorf("%s has no live save at %s: %w", node.ID, live, err)
 		}
 
 		header := &zip.FileHeader{Name: node.ID + ".zip", Method: zip.Deflate, Modified: time.Now()}
 		writer, err := archive.CreateHeader(header)
 		if err != nil {
-			response.Body.Close()
+			source.Close()
+			archive.Close()
 			return err
 		}
 
-		copied, err := io.Copy(writer, response.Body)
-		response.Body.Close()
+		copied, err := io.Copy(writer, source)
+		source.Close()
 		if err != nil {
+			archive.Close()
 			return err
 		}
 		written[node.ID] = true
@@ -571,7 +552,7 @@ func takeFleetSave(name string) error {
 		if health, err := registry.Health(node); err == nil {
 			facts.Versions[node.ID] = health.Version
 		}
-		log.Printf("fleet save: %s (%d bytes, save %s, wrote its own: %v)", node.ID, copied, saveFile, saved[node.ID])
+		log.Printf("fleet save: %s (%d bytes)", node.ID, copied)
 	}
 
 	// What the archive is, now that the entries are known.
@@ -599,6 +580,14 @@ func takeFleetSave(name string) error {
 	}
 
 	if err := archive.Close(); err != nil {
+		return err
+	}
+
+	expected := []string{"fleet.json"}
+	for _, node := range servers {
+		expected = append(expected, node.ID+".zip")
+	}
+	if err := verifyArchive(path, expected); err != nil {
 		return err
 	}
 
@@ -724,8 +713,7 @@ func LoadFleetSaveHandler(w http.ResponseWriter, r *http.Request) {
 		}
 
 		id := strings.TrimSuffix(filepath.Base(entry.Name), ".zip")
-		node, known := registry.Get(id)
-		if !known {
+		if _, known := registry.Get(id); !known {
 			log.Printf("load: %s is not in the topology, skipping", entry.Name)
 			continue
 		}
@@ -736,10 +724,30 @@ func LoadFleetSaveHandler(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 
-		err = registry.Put(node, "/saves/"+id+".zip/restore", save, nil, nodes.WriteTimeout)
+		if err := os.MkdirAll(profileSavesDir(), 0o755); err != nil {
+			save.Close()
+			log.Printf("load: %s has no directory: %v", id, err)
+			continue
+		}
+		target := filepath.Join(profileSavesDir(), id+".zip")
+		partial := target + ".part"
+		file, err := os.Create(partial)
+		if err == nil {
+			_, err = io.Copy(file, save)
+			if err == nil {
+				err = file.Sync()
+			}
+			if closeErr := file.Close(); err == nil {
+				err = closeErr
+			}
+		}
 		save.Close()
+		if err == nil {
+			err = os.Rename(partial, target)
+		}
 		if err != nil {
-			log.Printf("load: %s refused its save: %v", id, err)
+			_ = os.Remove(partial)
+			log.Printf("load: %s could not be written: %v", id, err)
 			continue
 		}
 
@@ -780,7 +788,8 @@ func LoadFleetSaveHandler(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	_ = os.WriteFile(filepath.Join(statePath("loaded")), []byte(name), 0o644)
+	_ = os.MkdirAll(activeProfile().MetaDir, 0o755)
+	_ = os.WriteFile(profileMetaPath("loaded"), []byte(name), 0o644)
 
 	// A restored world opens with the fleet's set, not with whatever each node last had.
 	pushFleetMods()
@@ -864,7 +873,7 @@ func LoadFleetSaveHandler(w http.ResponseWriter, r *http.Request) {
 			normaliseSettings()
 			awaitConnectorStartup(120 * time.Second)
 			reconcileConnectors()
-			if _, err := saveWorld(""); err != nil {
+			if _, err := saveWorld("post-load"); err != nil {
 				log.Printf("load: the opening save failed: %v", err)
 			}
 		})
@@ -933,6 +942,21 @@ func FleetCommandHandler(w http.ResponseWriter, r *http.Request) {
 	WriteResponse(w, out)
 }
 
+// FleetConfigHandler is the profile's config.ini, parsed for the game settings page.
+func FleetConfigHandler(w http.ResponseWriter, r *http.Request) {
+	raw, err := os.ReadFile(activeProfile().Config)
+	if err != nil {
+		WriteResponse(w, map[string]any{})
+		return
+	}
+	parsed, err := factorio.LoadConfig(raw)
+	if err != nil {
+		fail(w, http.StatusInternalServerError, "%s", err)
+		return
+	}
+	WriteResponse(w, parsed)
+}
+
 // FleetSettingsHandler reads and writes the settings the whole fleet shares.
 //
 // One copy, read from whichever server answers and written to all of them: a fleet whose
@@ -965,27 +989,14 @@ func FleetSettingsHandler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		// The edit becomes the fleet's copy as well as being written out, so a server that
-		// is down during the edit is brought into line when it comes back. The game's own
-		// autosave, auto-pause and pause permission are the manager's, whatever the edit
-		// said (see withoutUnsafeSettings).
+		// The edit becomes the profile's copy. A node writes its own runtime settings from
+		// it on start, so a server that is down during the edit is brought into line when it
+		// comes back. The game's own autosave, auto-pause and pause permission are the
+		// manager's, whatever the edit said (see withoutUnsafeSettings).
 		raw = withoutUnsafeSettings(raw)
 		canonical.Server = raw
 		storeCanonical()
-
-		out := map[string]string{}
-		for _, node := range registry.Hosted() {
-			if !isReachable(node.ID) {
-				out[node.ID] = "unreachable"
-				continue
-			}
-			if err := registry.Put(node, "/settings", strings.NewReader(string(settingsForNode(raw, node))), nil, nodes.WriteTimeout); err != nil {
-				out[node.ID] = err.Error()
-				continue
-			}
-			out[node.ID] = "ok"
-		}
-		WriteResponse(w, out)
+		WriteResponse(w, map[string]string{"written": "server-settings.json"})
 
 	default:
 		fail(w, http.StatusMethodNotAllowed, "GET or PUT")
@@ -996,59 +1007,170 @@ func FleetSettingsHandler(w http.ResponseWriter, r *http.Request) {
 func FleetGameSettingsHandler(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
-		if raw, ok := fleetGameSettingsBytes(); ok {
-			w.Header().Set("Content-Type", "application/octet-stream")
-			_, _ = w.Write(raw)
+		WriteResponse(w, fleetGameSettingsView())
+
+	case http.MethodPut, http.MethodPost:
+		if id := firstRunningHosted(); id != "" {
+			fail(w, http.StatusConflict, "%s is running; stop the fleet before changing game settings", id)
 			return
 		}
-		fail(w, http.StatusBadGateway, "no reachable server has a game-settings file")
 
-	case http.MethodPut:
+		if r.Method == http.MethodPost {
+			applyFleetGameSettingsChanges(w, r)
+			return
+		}
+
 		raw, err := io.ReadAll(io.LimitReader(r.Body, 4<<20))
 		if err != nil {
 			fail(w, http.StatusBadRequest, "%s", err)
 			return
 		}
 
+		backupGameSettings()
 		canonical.Game = raw
 		storeCanonical()
-
-		out := map[string]string{}
-		for _, node := range registry.Hosted() {
-			if !isReachable(node.ID) {
-				out[node.ID] = "unreachable"
-				continue
-			}
-			if err := registry.Put(node, "/game-settings", strings.NewReader(string(raw)), nil, nodes.WriteTimeout); err != nil {
-				out[node.ID] = err.Error()
-				continue
-			}
-			out[node.ID] = "ok"
-		}
-		WriteResponse(w, out)
+		WriteResponse(w, map[string]string{"written": "mod-settings.dat"})
 
 	default:
-		fail(w, http.StatusMethodNotAllowed, "GET or PUT")
+		fail(w, http.StatusMethodNotAllowed, "GET, PUT or POST")
 	}
 }
 
-// FleetLogsHandler is one tail per server, which is what the grid of panels reads.
+// fleetGameSettingsView is the parsed profile mod-settings.dat, with each setting's
+// declaration attached so the editor knows its type and bounds.
+func fleetGameSettingsView() map[string]any {
+	raw, found := fleetGameSettingsBytes()
+
+	var settings *factorio.ModSettings
+	if found {
+		parsed, err := factorio.ParseModSettings(raw)
+		if err == nil {
+			settings = parsed
+		}
+	}
+
+	sections := factorio.SettingsDict{}
+	if settings != nil {
+		sections = settings.Sections
+	}
+
+	reference := settingsReferenceResponse()
+	declarations := reference.SettingDeclarations()
+	for i := range sections {
+		entries, ok := sections[i].Value.(factorio.SettingsDict)
+		if !ok {
+			continue
+		}
+		for j := range entries {
+			declaration, known := declarations[entries[j].Key]
+			if !known {
+				continue
+			}
+			if setting, ok := entries[j].Value.(factorio.SettingsDict); ok {
+				setting.Set("declaration", declaration)
+				entries[j].Value = setting
+			}
+		}
+		sections[i].Value = entries
+	}
+
+	return map[string]any{
+		"path":     filepath.Join(activeProfile().ModsDir, factorio.ModSettingsFile),
+		"found":    settings != nil,
+		"sections": sections,
+		"reference": map[string]any{
+			"present":  reference.Present,
+			"current":  reference.Current,
+			"settings": len(declarations),
+			"takenAt":  referenceTakenAt(reference),
+		},
+	}
+}
+
+// applyFleetGameSettingsChanges edits the profile's mod-settings.dat.
+func applyFleetGameSettingsChanges(w http.ResponseWriter, r *http.Request) {
+	var request struct {
+		Changes []struct {
+			Section string `json:"section"`
+			Name    string `json:"name"`
+			Value   string `json:"value"`
+			Force   bool   `json:"force"`
+		} `json:"changes"`
+	}
+	if err := decodeBody(r, &request); err != nil {
+		fail(w, http.StatusBadRequest, "%s", err)
+		return
+	}
+
+	path := filepath.Join(activeProfile().ModsDir, factorio.ModSettingsFile)
+	current, err := os.ReadFile(path)
+	if err != nil {
+		fail(w, http.StatusNotFound, "there is no %s in this profile to write to", factorio.ModSettingsFile)
+		return
+	}
+
+	settings, err := factorio.ParseModSettings(current)
+	if err != nil {
+		fail(w, http.StatusInternalServerError, "cannot read %s: %s", factorio.ModSettingsFile, err)
+		return
+	}
+
+	declarations := settingsReferenceResponse().SettingDeclarations()
+	for _, change := range request.Changes {
+		declaration, known := declarations[change.Name]
+		if !known && !change.Force {
+			fail(w, http.StatusConflict, "%s is not declared by any installed mod", change.Name)
+			return
+		}
+		if err := factorio.ApplySettingChange(settings, declaration, known, change.Section, change.Name, change.Value); err != nil {
+			fail(w, http.StatusBadRequest, "%s", err)
+			return
+		}
+	}
+
+	encoded, err := factorio.EncodeModSettings(settings)
+	if err != nil {
+		fail(w, http.StatusInternalServerError, "cannot encode the settings: %s", err)
+		return
+	}
+
+	backupGameSettings()
+	canonical.Game = encoded
+	storeCanonical()
+	WriteResponse(w, map[string]any{"written": len(request.Changes), "path": path})
+}
+
+// backupGameSettings keeps the previous file beside the new one.
+func backupGameSettings() {
+	path := filepath.Join(activeProfile().ModsDir, factorio.ModSettingsFile)
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return
+	}
+	_ = os.WriteFile(path+".bak", raw, 0o644)
+}
+
+// FleetLogsHandler is the manager's log and one tail per server. The interface reads it as
+// a source list rather than a grid of panels.
 func FleetLogsHandler(w http.ResponseWriter, r *http.Request) {
-	out := map[string][]string{}
+	servers := map[string][]string{}
 
 	for _, node := range registry.Hosted() {
 		var lines []string
 		if err := registry.Read(node, "/log/tail", &lines); err != nil {
-			out[node.ID] = []string{fmt.Sprintf("(no log: %s)", err)}
+			servers[node.ID] = []string{fmt.Sprintf("(no log: %s)", err)}
 			continue
 		}
-		if len(lines) > 60 {
-			lines = lines[len(lines)-60:]
+		if len(lines) > 200 {
+			lines = lines[len(lines)-200:]
 		}
-		out[node.ID] = lines
+		servers[node.ID] = lines
 	}
 
-	WriteResponse(w, out)
+	WriteResponse(w, map[string]any{
+		"manager": ManagerLogLines(200),
+		"servers": servers,
+	})
 }
 
 // FleetLuaHandler runs raw Lua on one server through the node's /lua endpoint.

@@ -167,6 +167,7 @@ func (m *Master) instanceConfig(record *instanceRecord) Config {
 	cfg.RCONPort = record.RCONPort
 	cfg.APIAddr = fmt.Sprintf("0.0.0.0:%d", record.APIPort)
 	cfg.FactorioDir = filepath.Join(m.root, record.ID)
+	cfg.ProfileRoot = m.base.ProfileRoot
 	cfg.StateDir = filepath.Join(cfg.FactorioDir, "state")
 	// The manager starts instances; a master that started six games on boot would be six
 	// games nobody asked for.
@@ -178,10 +179,9 @@ func (m *Master) instanceConfig(record *instanceRecord) Config {
 func (m *Master) startInstance(record *instanceRecord) {
 	cfg := m.instanceConfig(record)
 
-	for _, dir := range []string{cfg.FactorioDir, cfg.StateDir,
-		filepath.Join(cfg.FactorioDir, "saves"),
-		filepath.Join(cfg.FactorioDir, "config"),
-		filepath.Join(cfg.FactorioDir, "mods")} {
+	// Only the install and the node's own state live here. Saves, mods, config and
+	// settings belong to the active profile, which is shared by every instance.
+	for _, dir := range []string{cfg.FactorioDir, cfg.StateDir} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			log.Printf("master: could not create %s: %v", dir, err)
 			return
