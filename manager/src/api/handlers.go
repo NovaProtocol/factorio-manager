@@ -49,9 +49,11 @@ func ListSaves(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The saves directory is shared by the whole profile. This endpoint names one server,
+	// so it reports that server's own live save -- the only one it will start from.
 	saves := []Save{}
 	for _, entry := range entries {
-		if entry.IsDir {
+		if entry.IsDir || entry.Name != node.ID+".zip" {
 			continue
 		}
 		saves = append(saves, Save{Name: entry.Name, LastMod: entry.ModTime, Size: entry.Size})

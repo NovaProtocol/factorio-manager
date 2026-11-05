@@ -13,26 +13,25 @@ const Overview = () => {
     const {active} = useProfile();
     const [saveState, setSaveState] = useState(null);
     const [research, setResearch] = useState(null);
-    const [platforms, setPlatforms] = useState([]);
+    const [platforms, setPlatforms] = useState(null);
 
     useEffect(() => {
         const poll = async () => {
-            const [status, tech, platformViews] = await Promise.all([
+            const [status, tech, livePlatforms] = await Promise.all([
                 fleetResource.saveStatus().catch(() => null),
                 nodesResource.research().catch(() => null),
-                platformsResource.detail().catch(() => []),
+                platformsResource.list().catch(() => null),
             ]);
             setSaveState(status);
             setResearch(tech);
-            setPlatforms(Array.isArray(platformViews) ? platformViews : []);
+            setPlatforms(livePlatforms);
         };
         poll();
         const timer = setInterval(poll, 5000);
         return () => clearInterval(timer);
     }, []);
 
-    const platformCount = platforms.reduce((total, view) => total + (view.platforms || []).length, 0);
-    const staleViews = platforms.filter(view => view.stale).length;
+    const platformCount = (platforms?.platforms || []).length;
     const progress = Math.round((research?.progress || 0) * 100);
 
     return (
@@ -63,8 +62,7 @@ const Overview = () => {
                     <>
                         <p className="text-sm text-gray-light">Known platforms</p>
                         <p className="text-lg text-dirty-white mb-3">{platformCount}</p>
-                        <p className="text-sm text-gray-light">Stale copies</p>
-                        <p className={staleViews > 0 ? "text-orange" : "text-dirty-white"}>{staleViews}</p>
+                        <p className="hint">Read live from the space server.</p>
                     </>
                 }/>
             </div>
