@@ -42,16 +42,14 @@ func NodeMiddleware(next http.Handler) http.Handler {
 
 		node, known := registry.Get(id)
 		if !known {
-			WriteResponse(w, fmt.Sprintf("no server %q in the topology", id))
-			w.WriteHeader(http.StatusNotFound)
+			fail(w, http.StatusNotFound, "no server %q in the topology", id)
 			return
 		}
 
 		// An external instance has no node behind it. Every node-scoped call -- start, stop,
 		// logs, saves, mods, console -- is a call this manager cannot make.
 		if node.External {
-			WriteResponse(w, fmt.Sprintf("%s is an external instance; this manager does not control it", id))
-			w.WriteHeader(http.StatusConflict)
+			fail(w, http.StatusConflict, "%s is an external instance; this manager does not control it", id)
 			return
 		}
 
@@ -69,8 +67,7 @@ func ServerOffMiddleware(next http.Handler) http.Handler {
 		node, ok := nodeFrom(r)
 		if ok {
 			if health, err := registry.Health(node); err == nil && health.Running {
-				WriteResponse(w, "this server is still running")
-				w.WriteHeader(http.StatusLocked)
+				fail(w, http.StatusLocked, "this server is still running")
 				return
 			}
 		}
@@ -91,8 +88,7 @@ func mustNode(w http.ResponseWriter, r *http.Request) (nodes.Node, bool) {
 	node, ok := nodeFrom(r)
 	if !ok {
 		log.Printf("handler %s was routed without a node", r.URL.Path)
-		WriteResponse(w, "this call needs a server")
-		w.WriteHeader(http.StatusInternalServerError)
+		fail(w, http.StatusInternalServerError, "this call needs a server")
 		return nodes.Node{}, false
 	}
 	return node, true
