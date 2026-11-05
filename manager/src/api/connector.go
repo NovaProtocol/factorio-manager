@@ -1010,6 +1010,13 @@ func pullConnector(node nodes.Node, planet string) *connectorState {
 
 // reconcileConnectors is the one sweep: pause the fleet, read every connector on both sides,
 // apply the canonical state, then resume. It runs once after a fleet start.
+var reconcileMu sync.Mutex
+
 func reconcileConnectors() {
+	// One sweep at a time: the startup barrier, a request edit and the manual button can
+	// all ask for it, and two writes racing over the same groups is how a request lands
+	// on one planet and not the other.
+	reconcileMu.Lock()
+	defer reconcileMu.Unlock()
 	runStartupSync("")
 }

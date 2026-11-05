@@ -448,6 +448,10 @@ func handlePlatformUDP(raw []byte) {
 		if payload.Requests != nil {
 			safeGo("platform requests", func() {
 				applyRequestsToCopies(instance, payload.Name, payload.Index, payload.Requests, payload.Bays)
+				// The copy write is only half the contract. Recalculate the connector
+				// groups from the real sources so every planet receives the edit even when
+				// the mod's own demand write was missed.
+				queueRequestRecalc("platform request edit")
 			})
 		} else {
 			requestAutoResync(instance)
@@ -907,18 +911,7 @@ func PlatformsResyncHandler(w http.ResponseWriter, r *http.Request) {
 	WriteResponse(w, map[string]any{"queued": true, "reason": reason})
 }
 
-// resyncFleet pulls a fresh picture from the space server and every planet, computes the
-// differences, and sends each planet only what it is missing or over. It never writes to
-// the space server: the real platforms are the source. A manual endpoint and the
-// audit-driven repair share this, so a UDP mismatch is fixed by the same code.
-func resyncFleet(reason string) (map[string]any, error) {
-	// Retired. The fleet-wide picture is replaced by reconcileConnectors, which reads and
-	// applies one planet at a time and verifies the two hub weights.
-	return nil, fmt.Errorf("the fleet-wide platform resync is retired; use the connector reconcile")
-}
-
 var (
-	resyncRunMu  sync.Mutex
 	autoResyncMu sync.Mutex
 	autoResyncAt time.Time
 
@@ -1047,9 +1040,8 @@ func requestAutoResync(instance string) {
 	autoResyncMu.Unlock()
 
 	go func() {
-		if _, err := resyncFleet("manager data mismatch"); err != nil {
-			log.Printf("[%s]: fleet resync failed: %v", instance, err)
-		}
+		log.Printf("[%s]: platform data mismatch; recalculating from sources", instance)
+		reconcileConnectors()
 	}()
 }
 

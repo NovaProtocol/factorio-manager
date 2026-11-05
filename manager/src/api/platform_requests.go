@@ -24,6 +24,30 @@ import (
 // The old path (a full resync) is still the fallback when the event carries no list, which is
 // what an older mod build sends.
 
+// queueRequestRecalc runs the manager's source -> derived sync after a real platform's
+// requests change. The mod's demand loop normally does this itself; when its event is lost
+// or its write is refused, this is the repair that still recalculates every planet's
+// incoming/outgoing groups instead of leaving the edit only on the space side.
+func queueRequestRecalc(reason string) {
+	requestRecalcMu.Lock()
+	if time.Since(requestRecalcAt) < 5*time.Second {
+		requestRecalcMu.Unlock()
+		return
+	}
+	requestRecalcAt = time.Now()
+	requestRecalcMu.Unlock()
+
+	safeGo("request recalc", func() {
+		log.Printf("platform requests: recalculating from sources (%s)", reason)
+		reconcileConnectors()
+	})
+}
+
+var (
+	requestRecalcMu sync.Mutex
+	requestRecalcAt time.Time
+)
+
 func applyRequestsToCopies(source, name string, index uint32, requests []platformRequest, bays *int) {
 	space, known := spaceInstance()
 	if !known {
@@ -59,11 +83,16 @@ func applyRequestsToCopies(source, name string, index uint32, requests []platfor
 		return
 	}
 
+	wroteCopy := false
 	for _, node := range registry.Hosted() {
 		// Only a planet holds copies. A custom instance is its own world and has no
-		// platform with this name; calling it produced a "no such platform" failure on
-		// every edit.
+		// platform with this name; skip it without an error. Some connector builds no
+		// longer keep real-platform copies at all -- the connector hub is the planet copy --
+		// so a missing copy is a normal state, not a failed request.
 		if node.ID == space.ID || node.Kind != "planet" {
+			continue
+		}
+		if _, ok := copyIndexFor(node, name, ordinal); !ok {
 			continue
 		}
 		payload := map[string]any{
@@ -79,6 +108,7 @@ func applyRequestsToCopies(source, name string, index uint32, requests []platfor
 			log.Printf("[%s]: requests for %s failed: %v", node.ID, name, err)
 			continue
 		}
+		wroteCopy = true
 		log.Printf("[%s]: requests for %s: %s", node.ID, name, strings.TrimSpace(string(answer)))
 	}
 
@@ -86,7 +116,9 @@ func applyRequestsToCopies(source, name string, index uint32, requests []platfor
 	// the platform is about to launch for these requests, and a landing pad can only be
 	// served from what the copy actually holds. The full resync does this too, but it
 	// reads every platform on every server and took over ten minutes here.
-	syncPlatformCargo(space, name, index, ordinal, bays)
+	if wroteCopy {
+		syncPlatformCargo(space, name, index, ordinal, bays)
+	}
 }
 
 // dumpPlatform reads one platform's full hub, one page at a time.
