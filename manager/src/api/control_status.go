@@ -170,6 +170,14 @@ func buildControlStatus() ControlStatus {
 		states[server.State] = true
 	}
 
+	allRunning := len(status.Servers) > 0
+	for _, server := range status.Servers {
+		if !server.Running {
+			allRunning = false
+			break
+		}
+	}
+
 	switch {
 	case conversionRunning:
 		status.State = "converting"
@@ -183,14 +191,14 @@ func buildControlStatus() ControlStatus {
 		status.State = "stopping"
 		status.Label = "Stopping"
 		status.Detail = "Some servers are still finishing their stop."
+	case allRunning:
+		status.State = "working"
+		status.Label = "Working"
+		status.Detail = "Every hosted server is running. Identity is still settling on any server marked starting."
 	case states["starting"]:
 		status.State = "starting"
 		status.Label = "Starting"
-		status.Detail = "The fleet is coming up and has not identified every server yet."
-	case len(status.Servers) > 0 && allServersState(status.Servers, "working"):
-		status.State = "working"
-		status.Label = "Working"
-		status.Detail = "Every hosted server is running and identified."
+		status.Detail = "The fleet is coming up and has not started every server yet."
 	case len(status.Servers) == 0 || allServersState(status.Servers, "stopped"):
 		status.State = "stopped"
 		status.Label = "Stopped"
