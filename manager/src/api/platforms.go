@@ -905,10 +905,11 @@ func PlatformsResyncHandler(w http.ResponseWriter, r *http.Request) {
 		reason = "manual request"
 	}
 
-	// The fleet-wide mirror was retired with the connector model. A manual resync now runs
-	// the same connector reconcile the fleet uses at startup, which is the live path.
-	reconcileConnectors()
-	WriteResponse(w, map[string]any{"queued": true, "reason": reason})
+	// Request resync is deliberately request-only: recalculate the real sources and write
+	// incoming/outgoing. The full connector sweep also copies cargo and can take minutes on
+	// a busy hub, which is not what a request edit needs.
+	syncRequestGroups(reason)
+	WriteResponse(w, map[string]any{"synced": true, "reason": reason})
 }
 
 var (
@@ -1040,8 +1041,8 @@ func requestAutoResync(instance string) {
 	autoResyncMu.Unlock()
 
 	go func() {
-		log.Printf("[%s]: platform data mismatch; recalculating from sources", instance)
-		reconcileConnectors()
+		log.Printf("[%s]: platform data mismatch; recalculating requests from sources", instance)
+		syncRequestGroups("platform data mismatch")
 	}()
 }
 

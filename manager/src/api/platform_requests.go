@@ -39,8 +39,65 @@ func queueRequestRecalc(reason string) {
 
 	safeGo("request recalc", func() {
 		log.Printf("platform requests: recalculating from sources (%s)", reason)
-		reconcileConnectors()
+		syncRequestGroups(reason)
 	})
+}
+
+var requestSyncMu sync.Mutex
+
+// syncRequestGroups recalculates only the request groups, from the real sources.
+//
+// The full startup reconcile also copies cargo and layouts, and on a busy hub that is both
+// slow and the wrong tool for a request edit. A platform request belongs to the space side's
+// Outgoing group; a pad request belongs to the planet's Incoming group. Read each source,
+// write the derived list to the other side, and leave cargo and layout alone.
+func syncRequestGroups(reason string) {
+	requestSyncMu.Lock()
+	defer requestSyncMu.Unlock()
+
+	space, known := spaceInstance()
+	if !known {
+		return
+	}
+
+	written := 0
+	spaceSources, err := syncReadSources(space)
+	if err != nil {
+		log.Printf("platform requests: space sources failed (%s): %v", reason, err)
+	} else {
+		for planet, list := range spaceSources.Derived {
+			node, ok := registry.Get(planet)
+			if !ok || node.Kind != "planet" {
+				continue
+			}
+			if _, err := syncApplyGroups(node, planet, map[string]any{"outgoing": sendList(list)}); err != nil {
+				log.Printf("platform requests: %s outgoing failed: %v", planet, err)
+				continue
+			}
+			written++
+		}
+	}
+
+	for _, node := range registry.Hosted() {
+		if node.Kind != "planet" {
+			continue
+		}
+		sources, err := syncReadSources(node)
+		if err != nil {
+			log.Printf("platform requests: %s sources failed: %v", node.ID, err)
+			continue
+		}
+		list, ok := sources.Derived[node.ID]
+		if !ok {
+			continue
+		}
+		if _, err := syncApplyGroups(space, node.ID, map[string]any{"incoming": sendList(list)}); err != nil {
+			log.Printf("platform requests: %s incoming failed: %v", node.ID, err)
+			continue
+		}
+		written++
+	}
+	log.Printf("platform requests: recalculated %d group(s) (%s)", written, reason)
 }
 
 var (
