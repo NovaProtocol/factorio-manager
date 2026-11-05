@@ -35,30 +35,27 @@ func applyRequestsToCopies(source, name string, index uint32, requests []platfor
 	}
 
 	// The ordinal of the real platform within its name group, sorted by index. The mod
-	// applies by name + ordinal because a name is not unique.
-	ordinal := 0
-	platformState.mu.RLock()
-	group := make([]*platformCopy, 0, 4)
-	for _, copy := range platformState.instances[space.ID] {
-		if copy.Meta.Name == name {
-			group = append(group, copy)
-		}
-	}
-	platformState.mu.RUnlock()
-	if len(group) == 0 {
-		// The store has not seen it yet; the full resync is the safe answer.
-		requestAutoResync(source)
+	// applies by name + ordinal because a name is not unique. Read it live from the space
+	// server: the UDP store is empty when one oversized platform dump is refused by the
+	// socket, and a request edit then found no ordinal and silently did nothing.
+	live, err := livePlatforms(space)
+	if err != nil {
+		log.Printf("[space]: request copies could not list platforms: %v", err)
 		return
 	}
-	sort.Slice(group, func(i, j int) bool { return group[i].Meta.Index < group[j].Meta.Index })
-	for i, copy := range group {
-		if copy.Meta.Index == index {
+	group := groupPlatforms(live)[name]
+	ordinal := 0
+	for i, platform := range group {
+		if platform.Index == index {
 			ordinal = i + 1
+			if bays == nil {
+				bays = platform.Bays
+			}
 			break
 		}
 	}
 	if ordinal == 0 {
-		requestAutoResync(source)
+		log.Printf("[space]: requests for %s index %d have no real platform", name, index)
 		return
 	}
 
