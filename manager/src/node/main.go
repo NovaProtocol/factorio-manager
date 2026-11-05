@@ -282,12 +282,11 @@ func registerProcess(mux *http.ServeMux, node *Node, cfg Config) {
 		writeJSON(w, http.StatusOK, node.health())
 	})
 
-	// Killing takes no save: that is the whole difference between it and a stop, and
-	// the reason the interface offers both.
+	// Neither a stop nor a kill speaks to the game, and both end without saving. They must
+	// act directly rather than wait behind the RCON job queue: a stop queued behind a slow
+	// read is a server that keeps running after the interface says it is stopping.
 	mux.HandleFunc("POST /kill", func(w http.ResponseWriter, r *http.Request) {
-		if _, err := node.submit("kill", time.Minute, func() (any, error) {
-			return nil, node.kill()
-		}); err != nil {
+		if err := node.kill(); err != nil {
 			errorJSON(w, http.StatusConflict, err)
 			return
 		}
@@ -295,9 +294,7 @@ func registerProcess(mux *http.ServeMux, node *Node, cfg Config) {
 	})
 
 	mux.HandleFunc("POST /stop", func(w http.ResponseWriter, r *http.Request) {
-		if _, err := node.submit("stop", 2*time.Minute, func() (any, error) {
-			return nil, node.stop()
-		}); err != nil {
+		if err := node.stop(); err != nil {
 			errorJSON(w, http.StatusConflict, err)
 			return
 		}
