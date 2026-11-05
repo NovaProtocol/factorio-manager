@@ -109,7 +109,7 @@ const Control = () => {
 
                         <div className="flex flex-wrap items-center gap-3">
                             {!running && (
-                                <Button type="success" isLoading={busy === "start"}
+                                <Button type={canStart ? "success" : undefined} isLoading={busy === "start"}
                                         isDisabled={!canStart}
                                         onClick={() => act("start", () => controlResource.start(active?.name))}>
                                     Start
@@ -118,7 +118,7 @@ const Control = () => {
                             {!active && (
                                 <span className="hint">Select a profile in the header before starting.</span>
                             )}
-                            {running && (
+                            {running && isAdmin && (
                                 <>
                                     <Button isLoading={busy === "save"}
                                             onClick={() => act("manual save", () => controlResource.save())}>

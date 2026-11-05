@@ -119,8 +119,17 @@ func consumeDeleteChallenge(name, code string) bool {
 	if !found {
 		return false
 	}
+	if time.Now().After(challenge.expiresAt) {
+		delete(deleteChallenges, name)
+		return false
+	}
+	// A wrong attempt must not burn the code: the modal keeps the same code and the user
+	// can correct a typo without reopening it.
+	if challenge.code != code {
+		return false
+	}
 	delete(deleteChallenges, name)
-	return challenge.code == code && time.Now().Before(challenge.expiresAt)
+	return true
 }
 
 // DeleteProfileHandler removes a profile after the challenge. The active profile is allowed

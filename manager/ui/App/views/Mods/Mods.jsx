@@ -9,7 +9,7 @@ import ModPack from "./components/ModPack";
 import ModList from "./components/ModList";
 import ConnectorPanel from "./components/ConnectorPanel";
 
-const Mods = ({serverStatus, currentUser}) => {
+const Mods = ({currentUser}) => {
 
     // The `user` role may read the mod list but not change it. Mutating controls
     // are hidden and the API refuses them anyway.
@@ -114,13 +114,14 @@ const Mods = ({serverStatus, currentUser}) => {
                 }
                 actions={
                     <>
-                        {
-                            !controlsDisabled &&
-                            <Button size="sm" className="mr-2" type="danger" isLoading={isDeletingAllMods}
-                                    onClick={deleteAllMods}>Delete all Mods</Button> &&
-                            <Button size="sm" className="mr-2" isLoading={isUpdatingAllMods}
-                                    onClick={updateAllMods}>Update all Mods</Button>
-                        }
+                        {!controlsDisabled && (
+                            <>
+                                <Button size="sm" className="mr-2" type="danger" isLoading={isDeletingAllMods}
+                                        onClick={deleteAllMods}>Delete all Mods</Button>
+                                <Button size="sm" className="mr-2" isLoading={isUpdatingAllMods}
+                                        onClick={updateAllMods}>Update all Mods</Button>
+                            </>
+                        )}
                         <a className="bg-gray-light py-1 px-2 hover:glow-orange hover:bg-orange inline-block accentuated text-black font-bold"
                            href={modsResource.downloadAllURL}>Download all Mods</a>
                     </>
@@ -140,7 +141,7 @@ const Mods = ({serverStatus, currentUser}) => {
                                      modPack={pack}
                                      reloadMods={fetchInstalledMods}
                                      reloadModPacks={fetchModPacks}
-                                     disabled={disabled}
+                                     disabled={controlsDisabled}
                                      readOnly={readOnly}
                             />
                     )

@@ -54,12 +54,14 @@ const Research = () => {
             }/>
 
             <Panel title="Completed research" description={state.history_note} flush={true} content={
-                <DataTable
-                    columns={[{key: "name", label: "Technology"}]}
-                    rows={(state.researched || []).map(item => ({name: item}))}
-                    rowKey={row => row.name}
-                    empty="No technologies completed yet."
-                />
+                <div className="max-h-[28rem] overflow-y-auto">
+                    <DataTable
+                        columns={[{key: "name", label: "Technology"}]}
+                        rows={(state.researched || []).map(item => ({name: item}))}
+                        rowKey={row => row.name}
+                        empty="No technologies completed yet."
+                    />
+                </div>
             }/>
         </>
     );

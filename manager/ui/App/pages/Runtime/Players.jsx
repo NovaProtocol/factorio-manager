@@ -5,6 +5,19 @@ import StatusBadge from "../../components/StatusBadge";
 import {Loading} from "../../components/Feedback";
 import profileRuntime from "../../../api/resources/profileRuntime";
 
+const aggregate = entries => {
+    const totals = new Map();
+    for (const entry of entries || []) {
+        const key = `${entry.item}|${entry.quality}`;
+        const current = totals.get(key);
+        totals.set(key, {
+            ...entry,
+            count: (current?.count || 0) + (Number(entry.count) || 0),
+        });
+    }
+    return Array.from(totals.values());
+};
+
 const Item = ({name, count}) => (
     <span className="inline-flex items-center gap-2 bg-gray-dark px-2 py-1 mr-1 mb-1">
         <img src={profileRuntime.iconURL(name)} alt="" className="w-5 h-5"
@@ -62,7 +75,7 @@ const Players = () => {
                             <p className="text-sm text-gray-light mt-3">Inventory</p>
                             <div className="mt-1">
                                 {(player.inventory || []).length
-                                    ? player.inventory.map(item => (
+                                    ? aggregate(player.inventory).map(item => (
                                         <Item key={`${item.item}-${item.quality}`}
                                               name={item.item} count={item.count}/>
                                     ))
