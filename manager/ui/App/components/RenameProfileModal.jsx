@@ -1,4 +1,4 @@
-import React, {useState} from "react";
+import React, {useEffect, useState} from "react";
 import Modal from "./Modal";
 import Button from "./Button";
 import Field from "./Field";
@@ -8,6 +8,11 @@ const RenameProfileModal = ({profile, close, onRenamed}) => {
     const [name, setName] = useState(profile || "");
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState(null);
+
+    useEffect(() => {
+        setName(profile || "");
+        setError(null);
+    }, [profile]);
 
     const submit = async () => {
         if (!name.trim()) {
