@@ -1,12 +1,12 @@
 package api
 
 import (
-	"strconv"
 	"bytes"
 	"encoding/json"
 	"log"
 	"math"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -771,7 +771,6 @@ func ensureConnector(planet string) {
 	}
 }
 
-
 // connectorDiagTotal is the diagnostic total: every cargo stack counted once. It is only
 // used by the instrumented logs, never by a decision.
 func connectorDiagTotal(st *connectorState) int64 {
@@ -792,6 +791,7 @@ func connectorDiagSide(st *connectorState, side string) string {
 	}
 	return side + ":clock=" + strconv.FormatUint(st.Clock, 10)
 }
+
 // connectorResyncEnabled switches the absolute-cargo sweep off. The mirror is meant to run
 // on pod events only: the sweep rewrote both hubs from a canonical state, which reset the
 // hub the game uses to decide whether to launch, so every cycle produced another full
@@ -895,8 +895,18 @@ func reconcileConnector(planet string, preferPlanet bool) {
 	}
 	log.Printf("connector diag: planet=%s after_sweep planet_total=%d space_total=%d planet_weight=%s space_weight=%s",
 		planet, connectorDiagTotal(after), connectorDiagTotal(other),
-		func() string { if after != nil && after.Weight != nil { return strconv.FormatFloat(*after.Weight, 'f', 0, 64) }; return "n/a" }(),
-		func() string { if other != nil && other.Weight != nil { return strconv.FormatFloat(*other.Weight, 'f', 0, 64) }; return "n/a" }())
+		func() string {
+			if after != nil && after.Weight != nil {
+				return strconv.FormatFloat(*after.Weight, 'f', 0, 64)
+			}
+			return "n/a"
+		}(),
+		func() string {
+			if other != nil && other.Weight != nil {
+				return strconv.FormatFloat(*other.Weight, 'f', 0, 64)
+			}
+			return "n/a"
+		}())
 	if preferPlanet {
 		log.Printf("connector: %s pre-sync done (planet -> space)", planet)
 	} else {

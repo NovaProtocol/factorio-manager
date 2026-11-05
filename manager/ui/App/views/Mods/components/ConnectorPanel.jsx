@@ -32,8 +32,8 @@ const ConnectorPanel = ({installedMods, serverRunning}) => {
             title="Server Connector"
             className="mb-6"
             content={
-                <div className="flex items-center justify-between">
-                    <div className="flex flex-wrap items-center">
+                <div className="flex flex-wrap items-start justify-between gap-4">
+                    <div className="flex flex-wrap items-center min-w-0 flex-1">
                         <FontAwesomeIcon className={state.className} icon={enabled ? faCheck : faTimes}/>
                         <span className={`ml-2 whitespace-nowrap font-bold ${state.className}`}>{state.text}</span>
                         {installed &&
@@ -44,7 +44,7 @@ const ConnectorPanel = ({installedMods, serverRunning}) => {
                         }
                         <span className="ml-2 whitespace-nowrap text-gray-light">from the GitHub release</span>
                     </div>
-                    <div className="ml-6 shrink-0 text-right">
+                    <div className="text-right max-w-sm">
                         <div className="flex items-center">
                             <a className="mr-2 bg-gray-light py-1 px-2 hover:glow-orange hover:bg-orange inline-block accentuated text-black font-bold"
                                href={release}>Download</a>

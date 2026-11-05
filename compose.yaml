@@ -32,6 +32,7 @@ services:
       NODE_MASTER: http://127.0.0.1:8080
       COOKIE_SECURE: ${COOKIE_SECURE:-false}
       POLL_SECONDS: ${POLL_SECONDS:-5}
+      PROFILE_ROOT: /data/profile
 
       # Node master
       MAP_SEED: ${MAP_SEED:-123456789}
@@ -57,6 +58,7 @@ services:
     volumes:
       - ${FMP_ROOT:?FMP_ROOT is required}/manager:/opt/fsm-data
       - ${FMP_ROOT:?FMP_ROOT is required}:/fleet
+      - ${FMP_ROOT:?FMP_ROOT is required}/data:/data
       - ${FMP_ROOT:?FMP_ROOT is required}/master-state:/opt/node-state
       - ${FMP_ROOT:?FMP_ROOT is required}/cache:/cache
 

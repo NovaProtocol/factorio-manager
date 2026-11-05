@@ -875,7 +875,7 @@ func SaveGameSettingsHandler(w http.ResponseWriter, r *http.Request) {
 // A file that is already there is never replaced: those are settings somebody has chosen, and
 // the point of the dump is to know what can be chosen, not to reset it.
 func handSettingsFileTo(node nodes.Node) bool {
-	raw, err := os.ReadFile(filepath.Join(statePath("mods"), factorio.ModSettingsFile))
+	raw, err := os.ReadFile(filepath.Join(activeProfile().ModsDir, factorio.ModSettingsFile))
 	if err != nil {
 		return false
 	}

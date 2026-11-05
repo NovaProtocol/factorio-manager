@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -35,6 +36,7 @@ const saveScheduleFile = "save-schedule.json"
 // a world that was just opened has not been unsaved for a day.
 type saveSchedule struct {
 	IntervalMinutes  int       `json:"interval_minutes"`
+	Retention        int       `json:"retention"`
 	LastSavedAt      time.Time `json:"last_saved_at"`
 	LastArchive      string    `json:"last_archive,omitempty"`
 	SessionStartedAt time.Time `json:"session_started_at,omitempty"`
@@ -48,7 +50,7 @@ var (
 )
 
 func loadSaveSchedule() saveSchedule {
-	raw, err := os.ReadFile(statePath(saveScheduleFile))
+	raw, err := os.ReadFile(profileMetaPath(saveScheduleFile))
 	if err != nil {
 		return saveSchedule{}
 	}
@@ -66,7 +68,10 @@ func storeSaveSchedule(schedule saveSchedule) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(statePath(saveScheduleFile), encoded, 0o644)
+	if err := os.MkdirAll(activeProfile().MetaDir, 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(profileMetaPath(saveScheduleFile), encoded, 0o644)
 }
 
 // FleetSaveStatusHandler answers when the world was last saved, how often it is saved, and whether
@@ -88,6 +93,7 @@ func FleetSaveStatusHandler(w http.ResponseWriter, r *http.Request) {
 
 	WriteResponse(w, map[string]any{
 		"interval_minutes":   schedule.IntervalMinutes,
+		"retention":          effectiveRetention(schedule.Retention),
 		"last_saved_at":      schedule.LastSavedAt,
 		"last_archive":       schedule.LastArchive,
 		"session_started_at": schedule.SessionStartedAt,
@@ -132,7 +138,8 @@ func secondsSinceSave(schedule saveSchedule, started bool) int {
 // off is a legitimate choice: the buttons on Controls save the world when somebody presses them.
 func FleetSaveScheduleHandler(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		IntervalMinutes int `json:"interval_minutes"`
+		IntervalMinutes int  `json:"interval_minutes"`
+		Retention       *int `json:"retention"`
 	}
 	if err := decodeBody(r, &body); err != nil {
 		fail(w, http.StatusBadRequest, "%s", err)
@@ -142,9 +149,16 @@ func FleetSaveScheduleHandler(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, "an interval cannot be negative")
 		return
 	}
+	if body.Retention != nil && *body.Retention < 1 {
+		fail(w, http.StatusBadRequest, "retention must keep at least one autosave")
+		return
+	}
 
 	schedule := loadSaveSchedule()
 	schedule.IntervalMinutes = body.IntervalMinutes
+	if body.Retention != nil {
+		schedule.Retention = *body.Retention
+	}
 
 	// Switching it on counts from now rather than from whenever the last save happened, so
 	// turning the schedule on does not immediately fire a save on a fleet that was just saved
@@ -159,12 +173,15 @@ func FleetSaveScheduleHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	log.Printf("save schedule: every %d minutes (0 is off)", schedule.IntervalMinutes)
-	WriteResponse(w, map[string]any{"interval_minutes": schedule.IntervalMinutes})
+	WriteResponse(w, map[string]any{
+		"interval_minutes": schedule.IntervalMinutes,
+		"retention":        effectiveRetention(schedule.Retention),
+	})
 }
 
 // FleetSaveNowHandler saves the world and keeps it running: the manual save.
 func FleetSaveNowHandler(w http.ResponseWriter, r *http.Request) {
-	schedule, err := saveWorld("")
+	schedule, err := saveWorld("manual")
 	if err != nil {
 		fail(w, http.StatusBadGateway, "%s", err)
 		return
@@ -187,7 +204,7 @@ func FleetSaveAndStopHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = decodeBody(r, &body)
 
-	schedule, err := saveWorld(body.Name)
+	schedule, err := saveWorld("manual")
 	if err != nil {
 		fail(w, http.StatusBadGateway, "%s", err)
 		return
@@ -210,7 +227,7 @@ func FleetSaveAndStopHandler(w http.ResponseWriter, r *http.Request) {
 // either, and the pause is what makes the six saves the same state rather than six neighbouring
 // ones. Unpaused on the way out whatever happened, because a save that failed must not leave a
 // fleet nobody can play.
-func saveWorld(name string) (saveSchedule, error) {
+func saveWorld(kind string) (saveSchedule, error) {
 	saveMu.Lock()
 	if saveRunning {
 		saveMu.Unlock()
@@ -228,45 +245,35 @@ func saveWorld(name string) (saveSchedule, error) {
 	servers := registry.Hosted()
 
 	running := 0
+	stopped := []string{}
 	for _, node := range servers {
 		if isRunning(node.ID) {
 			running++
+		} else {
+			stopped = append(stopped, node.ID)
 		}
 	}
 	if running == 0 {
 		return saveSchedule{}, fmt.Errorf("no server is running, so there is nothing to save")
 	}
-
-	name = strings.TrimSpace(name)
-	if name == "" {
-		name = time.Now().UTC().Format("2006-01-02_150405")
+	if len(stopped) > 0 {
+		sort.Strings(stopped)
+		return saveSchedule{}, fmt.Errorf("the world cannot be saved while %s stopped", strings.Join(stopped, ", "))
 	}
-	name = strings.TrimSuffix(filepath.Base(name), ".zip")
+
+	kind = strings.TrimSpace(kind)
+	if kind == "" {
+		kind = "manual"
+	}
+	name := fmt.Sprintf("%s-%s", filepath.Base(kind), time.Now().UTC().Format("20060102-150405"))
 
 	fleetAction("/pause", map[string]bool{"paused": true}, nodes.WriteTimeout, true)
-
 	err := takeFleetSave(name)
-
 	unpaused := fleetAction("/pause", map[string]bool{"paused": false}, nodes.WriteTimeout, true)
 	log.Printf("save: unpaused %v", unpaused)
 
 	if err != nil {
 		return saveSchedule{}, fmt.Errorf("the world could not be written: %w", err)
-	}
-
-	path := filepath.Join(fleetSavesDir(), name+".zip")
-
-	// Every server that was up has to be in it. An archive missing a planet looks exactly like a
-	// complete one, and loading it would put five planets back and leave the sixth where it was.
-	expected := []string{"fleet.json"}
-	for _, node := range servers {
-		if isRunning(node.ID) {
-			expected = append(expected, node.ID+".zip")
-		}
-	}
-
-	if err := verifyArchive(path, expected); err != nil {
-		return saveSchedule{}, err
 	}
 
 	schedule := loadSaveSchedule()
@@ -276,8 +283,49 @@ func saveWorld(name string) (saveSchedule, error) {
 		return schedule, err
 	}
 
+	rotateAutosaves(effectiveRetention(schedule.Retention))
 	log.Printf("save: %s is written and reads back whole (%d servers)", name, running)
 	return schedule, nil
+}
+
+// effectiveRetention is how many scheduled bundles a profile keeps. Manual and import
+// bundles are never rotated.
+func effectiveRetention(value int) int {
+	if value <= 0 {
+		return 10
+	}
+	return value
+}
+
+// rotateAutosaves keeps the newest scheduled bundles and deletes the rest.
+func rotateAutosaves(keep int) {
+	entries, err := os.ReadDir(fleetSavesDir())
+	if err != nil {
+		return
+	}
+
+	type bundle struct {
+		name string
+		at   time.Time
+	}
+	bundles := []bundle{}
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasPrefix(entry.Name(), "auto-") || !strings.HasSuffix(entry.Name(), ".zip") {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil {
+			continue
+		}
+		bundles = append(bundles, bundle{name: entry.Name(), at: info.ModTime()})
+	}
+
+	sort.Slice(bundles, func(i, j int) bool { return bundles[i].at.After(bundles[j].at) })
+	for i := keep; i < len(bundles); i++ {
+		if err := os.Remove(filepath.Join(fleetSavesDir(), bundles[i].name)); err != nil {
+			log.Printf("save: could not remove old autosave %s: %v", bundles[i].name, err)
+		}
+	}
 }
 
 // verifyArchive reads an archive back and fails if it is not whole.
@@ -323,26 +371,23 @@ func verifyArchive(path string, expected []string) error {
 // it answers -- but the file is on another machine's disk, and an archive built from a file that is
 // a moment behind is an archive with one planet in the past. So the file itself is what is waited
 // for, not the reply.
-func waitForSaves(started time.Time, servers []nodes.Node) {
+func waitForSaves(started time.Time, servers []nodes.Node) error {
 	deadline := time.Now().Add(3 * time.Minute)
 
 	for _, node := range servers {
-		if !isRunning(node.ID) {
-			continue
-		}
-
+		live := filepath.Join(profileSavesDir(), node.ID+".zip")
 		for {
-			entry, err := newestSave(node)
-			if err == nil && entry.ModTime.After(started) {
+			info, err := os.Stat(live)
+			if err == nil && info.ModTime().After(started) {
 				break
 			}
 			if time.Now().After(deadline) {
-				log.Printf("save: %s has not written a newer save than %s", node.ID, started.Format(time.RFC3339))
-				break
+				return fmt.Errorf("%s has not written a newer %s than the save started", node.ID, filepath.Base(live))
 			}
 			time.Sleep(time.Second)
 		}
 	}
+	return nil
 }
 
 // StartSaveSchedule runs the manager's own autosave.
@@ -380,7 +425,7 @@ func checkSaveSchedule() {
 	log.Printf("save schedule: %s since the last save, saving the world",
 		time.Since(schedule.LastSavedAt).Round(time.Minute))
 
-	if _, err := saveWorld(""); err != nil {
+	if _, err := saveWorld("auto"); err != nil {
 		log.Printf("save schedule: %v", err)
 	}
 }

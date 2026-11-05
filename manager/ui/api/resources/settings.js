@@ -21,15 +21,15 @@ export default {
     },
     game: {
         list: async () => {
-            const response = await client.get('/api/config');
+            const response = await client.get('/api/fleet/config');
             return response.data;
         },
         modSettings: async () => {
-            const response = await client.get('/api/game-settings');
+            const response = await client.get('/api/fleet/game-settings');
             return response.data;
         },
         saveModSettings: async changes => {
-            const response = await client.post('/api/game-settings', {changes});
+            const response = await client.post('/api/fleet/game-settings', {changes});
             return response.data;
         }
     },

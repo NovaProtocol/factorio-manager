@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -87,11 +89,6 @@ type ServerState struct {
 func SetRegistry(list *nodes.Registry) {
 	registry = list
 	interval = bootstrap.GetConfig().PollEvery()
-
-	// Before anything is pushed anywhere: a manager with no set of its own runs the
-	// connector mod from its release.
-	ensureModSet()
-
 
 	// A node master owns its instances' API ports. Taking them from it means the seed does
 	// not have to repeat them, and an instance created at runtime is adopted on a restart.
@@ -578,6 +575,27 @@ var research = researchMerger{
 	allGiven:       map[string]bool{},
 }
 
+// resetResearch forgets every reading and every pushed value. It is called when the active
+// profile changes: another world's technology tree is not this world's progress.
+func resetResearch() {
+	research.mu.Lock()
+	defer research.mu.Unlock()
+
+	research.current = ""
+	research.shared = map[string]float64{}
+	research.pushed = map[string]map[string]float64{}
+	research.known = map[string]map[string]bool{}
+	research.done = map[string]bool{}
+	research.chosenAt = 0
+	research.level = map[string]int{}
+	research.switchAttempts = map[string]int{}
+	research.copied = map[string]bool{}
+	research.allGiven = map[string]bool{}
+	research.last = map[string]nodes.Research{}
+	research.written = map[string]string{}
+	pendingSelection = nil
+}
+
 // selection is a research a server has moved onto, as the game reported it.
 type selection struct {
 	tech string
@@ -1039,31 +1057,12 @@ func bundle(w io.Writer) error {
 	defer archive.Close()
 
 	for _, node := range registry.Hosted() {
-		// Ask the game to write its save now, so the bundle is current rather than
-		// as old as the last autosave. A server that is down is skipped: bundling
-		// five of six beats refusing to bundle at all.
-		if isRunning(node.ID) {
-			if err := registry.Post(node, "/save", map[string]string{}, nil, nodes.WriteTimeout); err != nil {
-				log.Printf("bundle: %s did not take a save request: %v", node.ID, err)
-			}
-		}
-
-		save, err := newestSave(node)
+		// The live save in the profile is the current world. This is a copy, not a save:
+		// starting a game to make a backup is what the manager owns and refuses to do in a
+		// read-only request.
+		data, err := os.ReadFile(filepath.Join(profileSavesDir(), node.ID+".zip"))
 		if err != nil {
 			log.Printf("bundle: %s: %v", node.ID, err)
-			continue
-		}
-
-		response, err := registry.Stream(node, "/saves/"+save.Name, nodes.ReadTimeout)
-		if err != nil {
-			log.Printf("bundle: %s unreachable: %v", node.ID, err)
-			continue
-		}
-
-		data, err := io.ReadAll(response.Body)
-		response.Body.Close()
-		if err != nil {
-			log.Printf("bundle: reading %s failed: %v", node.ID, err)
 			continue
 		}
 
@@ -1127,26 +1126,13 @@ func restore(source io.Reader) ([]string, error) {
 	return restored, nil
 }
 
-// newestSave is the save a node would load if it started now, which is the one worth
-// bundling.
+// newestSave is this instance's live profile save. The shared saves directory means a
+// directory scan would find another server's world, so the name is the instance's own.
 func newestSave(node nodes.Node) (nodes.FileEntry, error) {
-	var entries []nodes.FileEntry
-	if err := registry.Read(node, "/saves", &entries); err != nil {
+	path := filepath.Join(profileSavesDir(), node.ID+".zip")
+	info, err := os.Stat(path)
+	if err != nil {
 		return nodes.FileEntry{}, err
 	}
-
-	newest := nodes.FileEntry{}
-	for _, entry := range entries {
-		if entry.IsDir {
-			continue
-		}
-		if entry.ModTime.After(newest.ModTime) {
-			newest = entry
-		}
-	}
-
-	if newest.Name == "" {
-		return nodes.FileEntry{}, fmt.Errorf("no save on this server yet")
-	}
-	return newest, nil
+	return nodes.FileEntry{Name: filepath.Base(path), Size: info.Size(), ModTime: info.ModTime()}, nil
 }

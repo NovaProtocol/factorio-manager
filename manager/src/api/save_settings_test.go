@@ -45,10 +45,10 @@ func TestManagerModURLPrefersTheLocalArchive(t *testing.T) {
 	withStateDir(t)
 
 	name := "some-mod_1.2.3.zip"
-	if err := os.MkdirAll(statePath("mods"), 0o755); err != nil {
+	if err := os.MkdirAll(activeProfile().ModsDir, 0o755); err != nil {
 		t.Fatalf("could not make the mods directory: %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(statePath("mods"), name), []byte("zip"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(activeProfile().ModsDir, name), []byte("zip"), 0o644); err != nil {
 		t.Fatalf("could not write the mod: %v", err)
 	}
 
@@ -61,10 +61,10 @@ func TestManagerModURLPrefersTheLocalArchive(t *testing.T) {
 func TestInternalModFileServesOnlyZipFiles(t *testing.T) {
 	withStateDir(t)
 
-	if err := os.MkdirAll(statePath("mods"), 0o755); err != nil {
+	if err := os.MkdirAll(activeProfile().ModsDir, 0o755); err != nil {
 		t.Fatalf("could not make the mods directory: %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(statePath("mods"), "some-mod_1.2.3.zip"), []byte("the mod"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(activeProfile().ModsDir, "some-mod_1.2.3.zip"), []byte("the mod"), 0o644); err != nil {
 		t.Fatalf("could not write the mod: %v", err)
 	}
 

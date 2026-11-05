@@ -34,9 +34,12 @@ set is missing: opening the world without it is a world with missing content, or
 With `FLEET_ROOT` (or `INSTANCES_JSON`) set, the package is a master and runs many instances
 inside the manager process:
 
-- each instance lives at `<FLEET_ROOT>/<id>/`, with its own `saves`, `config`, `mods` and
-  `state`, and its own game, RCON and API ports. The directories are the same ones the
-  six-container layout used, so the master takes over an existing fleet without moving it;
+- each instance keeps its Factorio install and node state at `<FLEET_ROOT>/<id>/`, and its
+  game, RCON and API ports. Its **progress files are not here**: saves, mods, config and
+  settings come from the active profile (`/data/profile/<name>/`), shared by every instance.
+  A node starts with `runtime/<id>/config.ini`, `runtime/<id>/server-settings.json` and
+  `--mod-directory profile/mods`, and `runtime/<id>/saves` is a symlink to the profile's
+  `saves/`;
 - `GET /instances` lists them, `POST /instances` creates one (`{id,name,game_port?,rcon_port?,api_port?}`),
   and `DELETE /instances/{id}?force=true&purge=true` removes one;
 - each instance keeps every endpoint in the table below, on its own API port. Nothing inside
@@ -71,9 +74,9 @@ chunk its reports at 4096 bytes for the same reason.
 
 | Group | Endpoints |
 |---|---|
-| Process | `GET /health`, `GET /state`, `GET /version`, `POST /version`, `POST /start`, `POST /stop`, `POST /restart`, `POST /kill`, `POST /save`, `POST /save/create` |
+| Process | `GET /health`, `GET /state`, `GET /version`, `POST /version`, `POST /start`, `POST /stop`, `POST /restart`, `POST /kill`, `POST /save`, `POST /save/create`. `POST /stop` and `/restart` never save; saving is the manager's. |
 | Mod interface | `GET /events`, `GET /research`, `POST /research`, `POST /call`, `POST /body`, `POST /topology`, `POST /command` |
-| Files | `GET /files/{root}`, `GET/PUT/DELETE /files/{root}/{path}` over four roots: `saves`, `mods`, `config`, `data` |
+| Files | `GET /files/{root}`, `GET/PUT/DELETE /files/{root}/{path}` over four roots: `saves` and `mods` under the active profile, `config` at the profile root, `data` in the instance install |
 | Saves | `GET /saves`, `GET/PUT/DELETE /saves/{save}`, `POST /saves/{save}/restore`, `GET /saves/{save}/level` |
 | Mods | `GET /mods`, `POST /mods`, `POST /mods/toggle`, `DELETE /mods/{name}`, `GET /mods/archive` |
 | Settings | `GET /config`, `GET/PUT /settings`, `GET/PUT /game-settings`, `GET /settings/defaults`, `GET/PUT /adminlist` |

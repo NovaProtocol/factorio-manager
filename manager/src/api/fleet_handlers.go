@@ -125,6 +125,13 @@ func NodeRestartHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if firstRunningHosted() != "" {
+		if _, err := saveWorld("before-restart"); err != nil {
+			fail(w, http.StatusConflict, "the world could not be saved before the restart: %s", err)
+			return
+		}
+	}
+
 	pushFleetMods()
 
 	if err := registry.Post(node, "/restart", map[string]string{}, nil, nodes.LifecycleTimeout); err != nil {
@@ -164,6 +171,13 @@ func NodeVersionHandler(w http.ResponseWriter, r *http.Request) {
 	if err := decodeBody(r, &body); err != nil || strings.TrimSpace(body.Version) == "" {
 		fail(w, http.StatusBadRequest, "a version is required")
 		return
+	}
+
+	if isRunning(node.ID) {
+		if _, err := saveWorld("before-version"); err != nil {
+			fail(w, http.StatusConflict, "the world could not be saved before the version change: %s", err)
+			return
+		}
 	}
 
 	var result map[string]string

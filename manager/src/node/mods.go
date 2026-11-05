@@ -48,20 +48,25 @@ type modListFile struct {
 	Mods []modListEntry `json:"mods"`
 }
 
-func (n *Node) modsDir() string { return filepath.Join(n.dir, "mods") }
+func (n *Node) modsDir() string {
+	if paths, ok := n.activeProfile(); ok {
+		return paths.ModsDir
+	}
+	return filepath.Join(n.dir, "mods")
+}
 func (n *Node) modList() string { return filepath.Join(n.modsDir(), "mod-list.json") }
 
 // loadDesired reads the set this node was last told to run, so a node that
 // restarts on its own still comes up with the mods the fleet is running.
 func (n *Node) loadDesired() {
-	raw, err := os.ReadFile(n.desiredPath)
+	raw, err := os.ReadFile(n.desiredPath())
 	if err != nil {
 		return
 	}
 
 	var mods []Mod
 	if err := json.Unmarshal(raw, &mods); err != nil {
-		log.Printf("[%s] %s is not a usable mod set: %v", n.instance, n.desiredPath, err)
+		log.Printf("[%s] %s is not a usable mod set: %v", n.instance, n.desiredPath(), err)
 		return
 	}
 
@@ -77,7 +82,10 @@ func (n *Node) saveDesired(mods []Mod) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(n.desiredPath, encoded, 0o644)
+	if err := os.MkdirAll(filepath.Dir(n.desiredPath()), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(n.desiredPath(), encoded, 0o644)
 }
 
 // setMods records the fleet's set and applies it. Must be called from the loop.

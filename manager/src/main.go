@@ -16,6 +16,9 @@ func main() {
 	// get the all configs based on the flags
 	config := bootstrap.NewConfig(os.Args[1:])
 
+	// The interface reads the manager's log beside every server's.
+	api.InstallManagerLog()
+
 	// The node master is part of this process now. It owns the Factorio instances and
 	// their APIs; the manager is the only client. Starting it before the registry means the
 	// master and every instance are bound before the first poll.
@@ -27,6 +30,12 @@ func main() {
 	// asks the node that owns one, over HTTP.
 	// The fleet is data: SERVERS_JSON seeds it once, servers.json is the source afterwards.
 	api.SetRegistry(nodes.NewRegistry(api.InstancesFromSeed(config.Nodes)))
+
+	// The active profile and its defaults have to exist before any page or server asks for
+	// a save, a mod set or a settings file.
+	if err := api.EnsureProfile(); err != nil {
+		log.Fatalf("profile: %v", err)
+	}
 
 	// Initialize authentication system
 	api.SetupAuth()

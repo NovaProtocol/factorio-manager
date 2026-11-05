@@ -1,4 +1,5 @@
 import Panel from "../../components/Panel";
+import Page from "../../components/Page";
 import React, {useCallback, useEffect, useState} from "react";
 import user from "../../../api/resources/user";
 import CreateUserForm from "./components/CreateUserForm";
@@ -27,7 +28,7 @@ const UserManagement = () => {
     }, []);
 
     return (
-        <>
+        <Page title="Users" description="Accounts that may use the manager.">
             <Panel
                 title="List of Users"
                 content={
@@ -66,7 +67,7 @@ const UserManagement = () => {
                 content={<CreateUserForm updateUserList={updateList}/>}
                 className="mb-4"
             />
-        </>
+        </Page>
     )
 }
 

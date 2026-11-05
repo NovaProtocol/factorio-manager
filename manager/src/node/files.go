@@ -27,6 +27,14 @@ import (
 var rootNames = []string{"saves", "mods", "config", "data"}
 
 func (n *Node) roots() map[string]string {
+	if paths, ok := n.activeProfile(); ok {
+		return map[string]string{
+			"saves":  paths.SavesDir,
+			"mods":   paths.ModsDir,
+			"config": paths.Dir,
+			"data":   filepath.Join(n.dir, "data"),
+		}
+	}
 	return map[string]string{
 		"saves":  filepath.Join(n.dir, "saves"),
 		"mods":   filepath.Join(n.dir, "mods"),

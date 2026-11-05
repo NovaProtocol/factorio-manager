@@ -1,0 +1,243 @@
+package api
+
+import (
+	"encoding/json"
+	"fmt"
+	"log"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/OpenFactorioServerManager/factorio-server-manager/bootstrap"
+	"github.com/OpenFactorioServerManager/factorio-server-manager/nodes"
+	"github.com/OpenFactorioServerManager/factorio-server-manager/profile"
+)
+
+// The active profile is the manager's single unit of world state. Every progress path is
+// derived from it; fleet identity (users, topology, addresses, the Factorio cache) stays in
+// the state directory.
+var (
+	profileMu      sync.RWMutex
+	currentProfile profile.Paths
+)
+
+func setCurrentProfile(paths profile.Paths) {
+	profileMu.Lock()
+	currentProfile = paths
+	profileMu.Unlock()
+}
+
+func activeProfile() profile.Paths {
+	profileMu.RLock()
+	paths := currentProfile
+	profileMu.RUnlock()
+	if paths.Dir != "" {
+		return paths
+	}
+	return profile.PathsFor("default")
+}
+
+func profilePath(name string) string { return filepath.Join(activeProfile().Dir, name) }
+func profileMetaPath(name string) string {
+	return filepath.Join(activeProfile().MetaDir, name)
+}
+func profileModsDir() string     { return activeProfile().ModsDir }
+func profileSavesDir() string    { return activeProfile().SavesDir }
+func profileAutosaveDir() string { return activeProfile().AutosaveDir }
+
+// EnsureProfile creates or adopts a profile before the manager serves anything. It also
+// seeds the connector, because a fleet without it routes nobody.
+func EnsureProfile() error {
+	profile.SetRoot(bootstrap.GetConfig().ProfileRoot)
+
+	paths, err := profile.EnsureActive(profileDefaults())
+	if err != nil {
+		return err
+	}
+	setCurrentProfile(paths)
+
+	LoadCanonical()
+	ensureModSet()
+	log.Printf("profile: %s at %s", paths.Name, paths.Dir)
+	return nil
+}
+
+// profileDefaults is what a new profile starts with: Factorio's own example settings, the
+// fleet's seed, and a connector archive if the manager already holds one. The connector is
+// fetched again into the active profile by refreshConnector, so a missing archive here is
+// not fatal.
+func profileDefaults() profile.Defaults {
+	defaults := profile.Defaults{
+		Config: []byte("[general]\nlocale=en\n"),
+	}
+
+	if raw, err := os.ReadFile(filepath.Join(bundledFactorioDir, "data", "server-settings.example.json")); err == nil {
+		defaults.ServerSettings = withoutUnsafeSettings(raw)
+	}
+
+	if raw, err := os.ReadFile(filepath.Join(bundledFactorioDir, "data", "map-gen-settings.example.json")); err == nil {
+		var settings map[string]any
+		if json.Unmarshal(raw, &settings) == nil {
+			if seed, err := strconv.ParseUint(os.Getenv("MAP_SEED"), 10, 32); err == nil {
+				settings["seed"] = seed
+			}
+			if encoded, err := json.MarshalIndent(settings, "", "  "); err == nil {
+				defaults.MapGen = encoded
+			}
+		}
+	}
+
+	archive := filepath.Join(statePath("mods"), fmt.Sprintf("%s_%s.zip", connectorMod, connectorVersion))
+	if raw, err := os.ReadFile(archive); err == nil {
+		defaults.ConnectorName = connectorMod
+		defaults.ConnectorVersion = connectorVersion
+		defaults.ConnectorZip = raw
+	}
+
+	return defaults
+}
+
+// resetForProfile drops the runtime caches that describe a world. Platform copies, bodies,
+// expected states and pushed signatures all belong to the profile that was active.
+func resetForProfile() {
+	setMu.Lock()
+	modSeen = map[string]string{}
+	setMu.Unlock()
+
+	topologyMu.Lock()
+	topologySeen = map[string]string{}
+	wasUp = map[string]bool{}
+	topologyBusy = map[string]bool{}
+	topologyMu.Unlock()
+
+	boardMu.Lock()
+	board = map[string]ServerState{}
+	boardMu.Unlock()
+
+	expectedMu.Lock()
+	expected = map[string]string{}
+	expectedMu.Unlock()
+
+	bodyMu.Lock()
+	body = map[string]string{}
+	bodyMu.Unlock()
+	bodiesOnce = sync.Once{}
+
+	statusMu.Lock()
+	heartbeats = map[string]*serverHeartbeat{}
+	statusSig = map[string]string{}
+	statusAt = map[string]time.Time{}
+	statusInFlight = map[string]bool{}
+	statusMu.Unlock()
+
+	resetResearch()
+	resetPlatformState()
+	LoadCanonical()
+}
+
+// ProfilesHandler lists every profile and marks the active one.
+func ProfilesHandler(w http.ResponseWriter, r *http.Request) {
+	list, err := profile.List()
+	if err != nil {
+		fail(w, http.StatusInternalServerError, "%s", err)
+		return
+	}
+	WriteResponse(w, list)
+}
+
+// ActiveProfileHandler is the active profile and its on-disk facts.
+func ActiveProfileHandler(w http.ResponseWriter, r *http.Request) {
+	paths, err := profile.Active()
+	if err != nil {
+		fail(w, http.StatusNotFound, "%s", err)
+		return
+	}
+	meta, _ := profile.LoadMeta(paths)
+
+	WriteResponse(w, map[string]any{
+		"name":             paths.Name,
+		"dir":              paths.Dir,
+		"created_at":       meta.CreatedAt,
+		"factorio_version": meta.FactorioVersion,
+		"live_saves":       countZips(paths.SavesDir),
+		"autosaves":        countZips(paths.AutosaveDir),
+		"mods":             countZips(paths.ModsDir),
+	})
+}
+
+// CreateProfileHandler creates a profile with defaults; it does not activate it.
+func CreateProfileHandler(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Name string `json:"name"`
+	}
+	if err := decodeBody(r, &body); err != nil {
+		fail(w, http.StatusBadRequest, "%s", err)
+		return
+	}
+
+	paths, err := profile.Create(body.Name, profileDefaults())
+	if err != nil {
+		fail(w, http.StatusConflict, "%s", err)
+		return
+	}
+	WriteResponse(w, map[string]string{"name": paths.Name, "dir": paths.Dir})
+}
+
+// ActivateProfileHandler saves and stops the fleet, then switches the pointer. A failed
+// save aborts the switch, because it would lose the world being left behind.
+func ActivateProfileHandler(w http.ResponseWriter, r *http.Request) {
+	name := muxVar(r, "profile")
+
+	if firstRunningHosted() != "" {
+		if _, err := saveWorld("before-switch"); err != nil {
+			fail(w, http.StatusConflict, "the current world could not be saved, so it was not switched: %s", err)
+			return
+		}
+		fleetAction("/kill", map[string]string{}, nodes.WriteTimeout, true)
+	}
+
+	if err := profile.Activate(name); err != nil {
+		fail(w, http.StatusNotFound, "%s", err)
+		return
+	}
+
+	paths, err := profile.Active()
+	if err != nil {
+		fail(w, http.StatusInternalServerError, "%s", err)
+		return
+	}
+	setCurrentProfile(paths)
+	resetForProfile()
+	ensureModSet()
+	LoadCanonical()
+
+	log.Printf("profile: switched to %s", paths.Name)
+	WriteResponse(w, map[string]string{"active": paths.Name, "dir": paths.Dir})
+}
+
+// DeleteProfileHandler removes an inactive profile.
+func DeleteProfileHandler(w http.ResponseWriter, r *http.Request) {
+	name := muxVar(r, "profile")
+	if err := profile.Delete(name); err != nil {
+		fail(w, http.StatusConflict, "%s", err)
+		return
+	}
+	WriteResponse(w, map[string]string{"removed": name})
+}
+
+func countZips(dir string) int {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return 0
+	}
+	count := 0
+	for _, entry := range entries {
+		if !entry.IsDir() && filepath.Ext(entry.Name()) == ".zip" {
+			count++
+		}
+	}
+	return count
+}

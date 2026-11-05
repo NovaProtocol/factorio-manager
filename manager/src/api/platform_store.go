@@ -203,8 +203,33 @@ func (s *platformStore) save() {
 	}
 }
 
+// resetPlatformState drops every cached copy, audit and timestamp. A profile switch is a
+// different world: its platforms may share names with the old ones but none of the cargo,
+// requests or audit figures are the same.
+func resetPlatformState() {
+	platformState.mu.Lock()
+	defer platformState.mu.Unlock()
+
+	platformState.instances = map[string]map[string]*platformCopy{}
+	platformState.audits = map[string]map[string]int64{}
+	platformState.auditDiff = map[string]map[string]int64{}
+	platformState.auditAt = map[string]time.Time{}
+	platformState.auditParts = map[string]map[int]map[string]int64{}
+	platformState.updated = map[string]time.Time{}
+	platformState.epoch = map[string]string{}
+	platformState.seq = map[string]uint64{}
+	platformState.assembling = map[string]*hubAssembly{}
+	platformState.dirty = false
+
+	if platformState.db != nil {
+		platformState.db.Where("1 = 1").Delete(&platformInstanceRow{})
+		platformState.db.Where("1 = 1").Delete(&platformInventoryRow{})
+		platformState.db.Where("1 = 1").Delete(&platformAuditRow{})
+	}
+}
+
 func (s *platformStore) loadLegacyJSON() {
-	raw, err := os.ReadFile(statePath("platforms.json"))
+	raw, err := os.ReadFile(profileMetaPath("platforms.json"))
 	if err != nil {
 		return
 	}

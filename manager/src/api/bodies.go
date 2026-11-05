@@ -18,7 +18,7 @@ var bodiesOnce sync.Once
 // the fleet simply starts with no bodies recorded and the join default takes over.
 func ensureBodies() {
 	bodiesOnce.Do(func() {
-		raw, err := os.ReadFile(statePath(bodiesFile))
+		raw, err := os.ReadFile(profileMetaPath(bodiesFile))
 		if err != nil {
 			return
 		}
@@ -53,7 +53,7 @@ func saveBodies() {
 		return
 	}
 
-	path := statePath(bodiesFile)
+	path := profileMetaPath(bodiesFile)
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return
 	}

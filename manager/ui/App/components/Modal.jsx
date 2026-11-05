@@ -13,7 +13,7 @@ const Modal = ({title, content, isOpen, actions = null}) => {
             <div className="bg-black bg-opacity-75 fixed top-0 left-0 z-10 w-full h-full overflow-y-auto">
                 <Panel
                     title={title}
-                    className="w-1/3 mx-auto mt-6 mb-10"
+                    className="w-full md:w-1/2 xl:w-1/3 mx-auto mt-6 mb-10"
                     content={content}
                     actions={actions}
                 />

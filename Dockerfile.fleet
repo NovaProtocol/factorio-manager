@@ -42,7 +42,7 @@ COPY manager/docker-entrypoint.sh /opt/docker-entrypoint.sh
 COPY manager/src/node/docker/fetch.sh /opt/fetch.sh
 COPY entrypoint-fleet.sh /opt/entrypoint-fleet.sh
 RUN chmod 0755 /opt/docker-entrypoint.sh /opt/entrypoint-fleet.sh /opt/fetch.sh \
-    && mkdir -p /opt/node-state /fleet
+    && mkdir -p /opt/node-state /fleet /data/profile
 
 # The manager runs the conversion in its own Factorio, so a conversion starts with
 # everything it needs already there.
