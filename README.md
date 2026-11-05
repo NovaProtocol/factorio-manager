@@ -63,10 +63,14 @@ with the profile's runtime files and writes its own save into `saves/`. The game
 stays off: the manager pauses the fleet, asks every server to write its live save, bundles them
 into `autosave/`, verifies the archive, and unpauses. A stop on its own writes nothing.
 
-The interface has four sidebar groups: **Control** (start, force stop, manual save, save and
-stop), **Profile** (mods, server/game settings, autosaves and advanced controls), **Logs**
-(manager and every server in one reading pane), and **Runtime** (overview, planets, platforms
-and research, with a single "Server not running" panel while the fleet is down).
+The interface has four sidebar groups. **Control** is the only start surface: world status,
+start, manual save, save and stop, force stop, and overall host memory. **Profile** is the
+profile index and the per-profile management pages (`/profile/<name>/status|mods|settings|
+game-settings|autosaves|advanced`), including import, rename and the eight-digit-code delete
+flow. **Logs** is the manager and every server in one reading pane. **Runtime** is a gate:
+when the fleet is stopped it says "Server not running"; when it is running it redirects to
+`/profile/<active>/runtime/research`, with read-only research, planets, platforms and players
+pages. The profile selector lives in the header; no selected profile means Start is disabled.
 
 ## What it does that one server cannot
 
@@ -250,9 +254,13 @@ was loaded with **13 mods** and the request-group sync fixes were deployed.
   `compressed-biter-squads 0.2.0`, `flib 0.17.2`, `migratus-orchestrus 1.1.0`,
   `mining-patch-planner 1.7.21`, `server-connector-mod 0.39.3`, `squeak-through-2 0.2.1`,
   `ups-fps 1.0.0`
-- Manager image commit: `367c04d` (`fix(manager): resync request groups without touching cargo`)
+- Manager image commit at backup time: `367c04d`
 - Image: `factorio-fleet:local`
-- Fleet is left **running** on this baseline.
+- Fleet was stopped for the archive, then restarted and left stopped for the UI review.
+- The backup is the **pre-UI baseline**. Its connector is 0.39.3. The live profile now uses
+  connector **0.39.4**, which adds the read-only platform/player detail calls; loading the
+  baseline archive will therefore report a connector-version conflict. The backup directory
+  remains the exact restore point for the pre-UI world.
 
 Backup directory:
 
@@ -268,6 +276,10 @@ profile was quiescent. **Do not overwrite this directory**; it is the test basel
 Full restore steps are in that directory's `MANIFEST.txt`. In short: restore `profile.tar.gz`
 into `/data`, `manager-state.tar.gz` into `/opt`, deploy commit `367c04d`, keep `autosave45`
 active, and start the fleet.
+
+The UI redesign screenshots are in `manager/screenshots/ui-redesign-2026-11-05/`: login,
+control stopped/working/no-profile, profiles, new-profile modal, delete challenge, profile
+status and tabs, runtime gate/research/planets/platforms/players, logs, users and credentials.
 
 ## Layout
 
