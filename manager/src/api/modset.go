@@ -1008,16 +1008,11 @@ func ModPackDeleteHandler(w http.ResponseWriter, r *http.Request) {
 
 // ModPackDownloadHandler streams a pack as zips.
 //
-// The pack's entries are a set, not a folder of files, so the archive comes from a
-// server that already has them installed -- which is also the archive a person
-// means when they download "the mods".
+// The pack's entries are a set, not a folder of files, so the archive is built from the
+// exact builds the pack names in the active profile.
 func ModPackDownloadHandler(w http.ResponseWriter, r *http.Request) {
-	node, ok := archiveNode(w, r)
-	if !ok {
-		return
-	}
-
-	if _, found := findPack(muxVar(r, "modpack")); !found {
+	pack, found := findPack(muxVar(r, "modpack"))
+	if !found {
 		fail(w, http.StatusNotFound, "no such pack")
 		return
 	}
@@ -1025,15 +1020,40 @@ func ModPackDownloadHandler(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/zip")
 	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=\"%s.zip\"", muxVar(r, "modpack")))
 
-	response, err := registry.Stream(node, "/mods/archive", nodes.ReadTimeout)
-	if err != nil {
-		fail(w, http.StatusBadGateway, "cannot build the archive: %s", err)
-		return
+	// A pack is its archives, and they are in the active profile. It must download with
+	// every server stopped; asking a node would make the pack depend on a game.
+	dir := activeProfile().ModsDir
+	archive := zip.NewWriter(w)
+	for _, mod := range pack.Contents.Mods {
+		name := fmt.Sprintf("%s_%s.zip", mod.Name, mod.Version)
+		source, err := os.Open(filepath.Join(dir, name))
+		if err != nil {
+			log.Printf("mods: pack %s is missing %s: %v", pack.Name, name, err)
+			continue
+		}
+		info, err := source.Stat()
+		if err != nil {
+			source.Close()
+			continue
+		}
+		header, err := zip.FileInfoHeader(info)
+		if err != nil {
+			source.Close()
+			continue
+		}
+		header.Name = name
+		header.Method = zip.Deflate
+		writer, err := archive.CreateHeader(header)
+		if err == nil {
+			_, err = io.Copy(writer, source)
+		}
+		source.Close()
+		if err != nil {
+			log.Printf("mods: pack %s could not add %s: %v", pack.Name, name, err)
+		}
 	}
-	defer response.Body.Close()
-
-	if _, err := io.Copy(w, response.Body); err != nil {
-		log.Printf("streaming the pack archive failed: %v", err)
+	if err := archive.Close(); err != nil {
+		log.Printf("mods: pack %s could not finish the archive: %v", pack.Name, err)
 	}
 }
 
@@ -1223,27 +1243,6 @@ func ModPackModPortalInstallMultipleHandler(w http.ResponseWriter, r *http.Reque
 		}
 		return nil
 	})
-}
-
-// archiveNode picks the server an archive comes from: the one the interface names,
-// and otherwise any running one. The fleet runs one mod set, so any of them holds
-// the same files, and requiring a choice would make a download link need a page
-// around it.
-func archiveNode(w http.ResponseWriter, r *http.Request) (nodes.Node, bool) {
-	if id := r.URL.Query().Get("node"); id != "" {
-		if node, known := registry.Get(id); known {
-			return node, true
-		}
-	}
-
-	for _, node := range registry.Hosted() {
-		if isRunning(node.ID) {
-			return node, true
-		}
-	}
-
-	fail(w, http.StatusBadGateway, "no running server to take the archive from")
-	return nodes.Node{}, false
 }
 
 func findPack(name string) (ModPack, bool) {

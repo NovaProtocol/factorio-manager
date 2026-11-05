@@ -303,7 +303,15 @@ func Delete(name string) error {
 	if active, err := ActiveName(); err == nil && active == name {
 		return fmt.Errorf("profile %q is active; switch to another profile before deleting it", name)
 	}
-	return os.RemoveAll(PathsFor(name).Dir)
+	paths := PathsFor(name)
+	info, err := os.Stat(paths.Dir)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("%q is not a profile directory", name)
+	}
+	return os.RemoveAll(paths.Dir)
 }
 
 // List returns every profile, including the active flag and the sizes the page shows.
