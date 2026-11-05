@@ -183,6 +183,10 @@ func CreateProfileHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if !profile.ValidName(body.Name) {
+		fail(w, http.StatusBadRequest, "a profile name is lowercase letters, digits and hyphens, up to 63 characters")
+		return
+	}
 	paths, err := profile.Create(body.Name, profileDefaults())
 	if err != nil {
 		fail(w, http.StatusConflict, "%s", err)
@@ -227,7 +231,11 @@ func ActivateProfileHandler(w http.ResponseWriter, r *http.Request) {
 func DeleteProfileHandler(w http.ResponseWriter, r *http.Request) {
 	name := muxVar(r, "profile")
 	if err := profile.Delete(name); err != nil {
-		fail(w, http.StatusConflict, "%s", err)
+		status := http.StatusConflict
+		if os.IsNotExist(err) {
+			status = http.StatusNotFound
+		}
+		fail(w, status, "%s", err)
 		return
 	}
 	WriteResponse(w, map[string]string{"removed": name})
