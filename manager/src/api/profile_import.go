@@ -173,6 +173,18 @@ func copyModSet(from, to profile.Paths) error {
 			return err
 		}
 	}
+
+	// These two are part of the mod install, not of the manager manifest: the game
+	// settings and the enabled list. An imported world should start with the same ones.
+	for _, name := range []string{"mod-list.json", "mod-settings.dat", "mod-settings.dat.bak"} {
+		source := filepath.Join(from.ModsDir, name)
+		if _, err := os.Stat(source); err != nil {
+			continue
+		}
+		if err := copyFile(source, filepath.Join(to.ModsDir, name)); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
