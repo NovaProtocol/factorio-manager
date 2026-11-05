@@ -394,42 +394,16 @@ func (n *Node) start(version, save string) error {
 	return nil
 }
 
-// stop asks the game to save and quit, and kills it if that does not take.
-// It must be called from the loop.
+// stop ends the process without saving. It must be called from the loop.
+//
+// Factorio's own /quit writes the map ("Quitting: remote-quit. Saving map as ..."), so a
+// graceful quit is a self-save and cannot be used here. Saving is the manager's, one moment
+// across the fleet; save-and-stop asks the manager first and then kills.
 func (n *Node) stop() error {
 	if !n.processRunning() {
 		return fmt.Errorf("not running")
 	}
-
-	// A stop writes nothing. Saving is the manager's, one moment across the fleet, and an
-	// instance that saves on its way out is a planet from a different moment than the
-	// others. Save-and-stop asks the manager to save first, then kills.
-	if _, err := n.rconCommand("/quit"); err == nil {
-		if n.waitForExit(30 * time.Second) {
-			return nil
-		}
-	}
-
-	log.Printf("[%s] quit did not take, killing", n.instance)
-
-	n.mu.Lock()
-	cmd := n.cmd
-	n.mu.Unlock()
-
-	if cmd == nil || cmd.Process == nil {
-		return nil
-	}
-	if err := cmd.Process.Kill(); err != nil {
-		return err
-	}
-
-	// Wait for the reaper to clear the process before returning. start() refuses
-	// to run while one is still recorded, so returning early made a restart fail
-	// with "already running" the moment it was called.
-	if !n.waitForExit(10 * time.Second) {
-		return fmt.Errorf("process did not exit")
-	}
-	return nil
+	return n.kill()
 }
 
 // restart is stop then start, and it goes through the loop as one job so nothing
