@@ -21,7 +21,8 @@ const RuntimeGate = () => {
         return <Page title="Runtime" description="Live state from the running world."><Panel title="Runtime" content={<Loading/>}/></Page>;
     }
 
-    if (status.state === "working" && active) {
+    const running = (status.servers || []).length > 0 && (status.servers || []).every(server => server.running);
+    if (running && active) {
         return <Navigate to={`/profile/${active.name}/runtime/research`} replace/>;
     }
 

@@ -26,7 +26,8 @@ const RuntimeLayout = () => {
         return <Panel title="Runtime" content={<Loading/>}/>;
     }
 
-    if (status.state !== "working") {
+    const running = (status.servers || []).length > 0 && (status.servers || []).every(server => server.running);
+    if (!running) {
         return (
             <Panel
                 title="Server not running"
