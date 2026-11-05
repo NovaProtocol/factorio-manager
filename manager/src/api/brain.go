@@ -75,6 +75,9 @@ type ServerState struct {
 	Players    []nodes.Player `json:"players,omitempty"`
 	Tick       *uint64        `json:"tick,omitempty"`
 	UPS        *float64       `json:"ups,omitempty"`
+	// The Factorio process's resident memory, from the node's /proc sample. Zero when the
+	// server is stopped or the node has not polled yet.
+	RAMMiB float64 `json:"ram_mib"`
 	// What the world is running at, as the game itself reports it. The dial address is the
 	// one a player is told to use, which the owner may have chosen on the settings page
 	// rather than the one the topology was configured with.
@@ -175,6 +178,7 @@ func runPoll() {
 					// mod reports only its UPS target, which is game.speed * 60, so that is
 					// divided back out rather than left as the speed.
 					state.UPS = cached.Telemetry.UPS
+					state.RAMMiB = cached.Telemetry.RSSMiB
 					if cached.Telemetry.Speed != nil {
 						state.Speed = cached.Telemetry.Speed
 					} else if cached.Telemetry.UPSTarget > 0 {

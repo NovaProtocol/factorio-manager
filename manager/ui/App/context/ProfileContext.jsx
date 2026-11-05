@@ -37,9 +37,15 @@ export const ProfileProvider = ({children}) => {
         return answer;
     }, [refresh]);
 
-    const remove = useCallback(async name => {
-        await profilesResource.remove(name);
+    const remove = useCallback(async (name, code) => {
+        await profilesResource.remove(name, code);
         await refresh();
+    }, [refresh]);
+
+    const rename = useCallback(async (name, next) => {
+        const answer = await profilesResource.rename(name, next);
+        await refresh();
+        return answer;
     }, [refresh]);
 
     const importProfile = useCallback(async (name, file, onProgress) => {
@@ -49,8 +55,8 @@ export const ProfileProvider = ({children}) => {
     }, [refresh]);
 
     const value = useMemo(() => ({
-        profiles, active, refresh, create, activate, remove, importProfile,
-    }), [profiles, active, refresh, create, activate, remove, importProfile]);
+        profiles, active, refresh, create, activate, remove, rename, importProfile,
+    }), [profiles, active, refresh, create, activate, remove, rename, importProfile]);
 
     return <ProfileContext.Provider value={value}>{children}</ProfileContext.Provider>;
 };

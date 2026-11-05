@@ -183,9 +183,7 @@ func dumpPlatform(node nodes.Node, index uint32) (platformDump, error) {
 	var all platformDump
 	cursor := 0
 	for pages := 0; pages < 2000; pages++ {
-		raw, err := callMod(node, "platform_hub_dump", map[string]any{
-			"index": index, "cursor": cursor, "limit": 200,
-		})
+		raw, err := callMod(node, "platform_hub_dump", index, cursor, 200)
 		if err != nil {
 			return all, err
 		}

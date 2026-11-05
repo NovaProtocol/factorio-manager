@@ -34,10 +34,13 @@ func activeProfile() profile.Paths {
 	profileMu.RLock()
 	paths := currentProfile
 	profileMu.RUnlock()
-	if paths.Dir != "" {
-		return paths
-	}
-	return profile.PathsFor("default")
+	return paths
+}
+
+// hasActiveProfile is the guard for every route that needs a world. A manager with no profile
+// is a valid state: the profile index is the way back, and start is disabled.
+func hasActiveProfile() bool {
+	return activeProfile().Dir != ""
 }
 
 func profilePath(name string) string { return filepath.Join(activeProfile().Dir, name) }
@@ -53,11 +56,27 @@ func profileAutosaveDir() string { return activeProfile().AutosaveDir }
 func EnsureProfile() error {
 	profile.SetRoot(bootstrap.GetConfig().ProfileRoot)
 
-	paths, err := profile.EnsureActive(profileDefaults())
+	paths, err := profile.Active()
 	if err != nil {
-		return err
+		// Do not invent a default profile: a fresh manager with no profiles must show the
+		// "no profile selected" state, and the profile index is where one is created.
+		list, listErr := profile.List()
+		if listErr == nil && len(list) > 0 {
+			if activateErr := profile.Activate(list[0].Name); activateErr != nil {
+				return activateErr
+			}
+			paths, err = profile.Active()
+		}
+		if err != nil {
+			setCurrentProfile(profile.Paths{})
+			canonical.Server = nil
+			canonical.Game = nil
+			log.Printf("profile: none selected")
+			return nil
+		}
 	}
 	setCurrentProfile(paths)
+	loadExpected()
 
 	LoadCanonical()
 	ensureModSet()
@@ -140,6 +159,7 @@ func resetForProfile() {
 	// in-memory copy first, the previous profile's settings would be served as its own.
 	canonical.Server = nil
 	canonical.Game = nil
+	loadExpected()
 	LoadCanonical()
 }
 
@@ -157,7 +177,7 @@ func ProfilesHandler(w http.ResponseWriter, r *http.Request) {
 func ActiveProfileHandler(w http.ResponseWriter, r *http.Request) {
 	paths, err := profile.Active()
 	if err != nil {
-		fail(w, http.StatusNotFound, "%s", err)
+		WriteResponse(w, nil)
 		return
 	}
 	meta, _ := profile.LoadMeta(paths)
@@ -225,20 +245,6 @@ func ActivateProfileHandler(w http.ResponseWriter, r *http.Request) {
 
 	log.Printf("profile: switched to %s", paths.Name)
 	WriteResponse(w, map[string]string{"active": paths.Name, "dir": paths.Dir})
-}
-
-// DeleteProfileHandler removes an inactive profile.
-func DeleteProfileHandler(w http.ResponseWriter, r *http.Request) {
-	name := muxVar(r, "profile")
-	if err := profile.Delete(name); err != nil {
-		status := http.StatusConflict
-		if os.IsNotExist(err) {
-			status = http.StatusNotFound
-		}
-		fail(w, status, "%s", err)
-		return
-	}
-	WriteResponse(w, map[string]string{"removed": name})
 }
 
 func countZips(dir string) int {

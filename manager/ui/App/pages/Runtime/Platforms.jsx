@@ -1,95 +1,143 @@
 import React, {useEffect, useState} from "react";
+import {useParams} from "react-router-dom";
 import Panel from "../../components/Panel";
 import DataTable from "../../components/DataTable";
-import EmptyState from "../../components/EmptyState";
 import {Loading} from "../../components/Feedback";
-import Button from "../../components/Button";
-import platformsResource from "../../../api/resources/platforms";
+import profileRuntime from "../../../api/resources/profileRuntime";
+
+const Item = ({name}) => (
+    <span className="inline-flex items-center gap-2">
+        <img src={profileRuntime.iconURL(name)} alt="" className="w-6 h-6"
+             onError={event => { event.currentTarget.style.visibility = "hidden"; }}/>
+        <span>{name}</span>
+    </span>
+);
 
 const Platforms = () => {
-    const [state, setState] = useState(null);
-    const [planet, setPlanet] = useState("");
+    const {name} = useParams();
+    const [list, setList] = useState(null);
+    const [selected, setSelected] = useState("");
+    const [detail, setDetail] = useState(null);
     const [error, setError] = useState(null);
-    const [resyncing, setResyncing] = useState(false);
-    const [note, setNote] = useState("");
 
     useEffect(() => {
-        let timer = null;
-        const load = async () => {
-            try {
-                const answer = await platformsResource.hub(planet || undefined);
-                setState(answer);
-                setError(null);
-                if (!planet && answer.selected) {
-                    setPlanet(answer.selected);
+        let live = true;
+        profileRuntime.platforms(name)
+            .then(answer => {
+                if (!live) return;
+                setList(answer);
+                if (answer.platforms?.length) {
+                    setSelected(String(answer.platforms[0].index));
                 }
-            } catch (err) {
-                setError(err?.response?.data || "Could not read the platform board.");
-            } finally {
-                timer = setTimeout(load, 5000);
-            }
-        };
-        load();
-        return () => timer && clearTimeout(timer);
-    }, [planet]);
+            })
+            .catch(err => live && setError(err?.response?.data || "Could not read platforms."));
+        return () => { live = false; };
+    }, [name]);
 
-    const resync = async () => {
-        setResyncing(true);
-        setNote("");
-        try {
-            await platformsResource.resync();
-            setNote("Requests recalculated and synced from the real platform sources.");
-        } catch (err) {
-            setNote(err?.response?.data || "Could not resynchronize the requests.");
-        } finally {
-            setResyncing(false);
+    useEffect(() => {
+        if (!selected) {
+            setDetail(null);
+            return;
         }
-    };
+        let live = true;
+        setDetail(null);
+        profileRuntime.platform(name, selected)
+            .then(answer => live && setDetail(answer))
+            .catch(err => live && setError(err?.response?.data || "Could not read the platform."));
+        return () => { live = false; };
+    }, [name, selected]);
 
-    const columns = [
-        {key: "item", label: "Item"},
-        {key: "quality", label: "Quality"},
-        {
-            key: "group", label: "Group",
-            render: row => [row.incoming && "in", row.outgoing && "out", row.buffer && "buf"].filter(Boolean).join("/") || "—",
-        },
-        {key: "count", label: "In hub", align: "right"},
-        {key: "requested", label: "Requested", align: "right"},
-    ];
+    if (error) {
+        return <Panel title="Platforms" content={<p className="text-red-light">{error}</p>}/>;
+    }
+    if (!list) {
+        return <Panel title="Platforms" content={<Loading/>}/>;
+    }
+
+    const requests = (detail?.requests || []).map(entry => ({
+        item: entry.item || entry.name,
+        quality: entry.quality || "normal",
+        count: entry.count ?? entry.min,
+        from: entry.import_from || entry.request_from || "—",
+    }));
+    const cargo = detail?.cargo || [];
+    const schedule = detail?.schedule || {available: false, stops: []};
 
     return (
-        <Panel
-            title="Platform hub"
-            description="What each planet's connector hub holds and what its requests ask for."
-            actions={<Button size="sm" isLoading={resyncing} onClick={resync}>Recalculate requests</Button>}
-            content={
-                <>
-                    {error && <p className="mb-3 text-red-light">{error}</p>}
-                    {!state && !error && <Loading/>}
-                    {state && (
-                        <>
-                            <div className="flex flex-wrap gap-1 mb-3">
-                                {(state.planets || []).map(name => (
-                                    <button key={name}
-                                            className={`tab ${name === state.selected ? "tab-active" : ""}`}
-                                            onClick={() => setPlanet(name)}>
-                                        {name}
-                                    </button>
-                                ))}
-                            </div>
-                            <p className="hint mb-3">
-                                {state.totals?.items || 0} item types · {state.totals?.in_hub || 0} in hub ·{" "}
-                                {state.totals?.requested || 0} requested · {state.totals?.over || 0} over the request
+        <>
+            <Panel
+                title="Platform"
+                description="Real platforms on the space server. Read only."
+                content={
+                    <>
+                        <label className="label" htmlFor="platform-select">Platform</label>
+                        <select id="platform-select" className="form-control max-w-lg"
+                                value={selected} onChange={event => setSelected(event.target.value)}>
+                            {(list.platforms || []).map(platform => (
+                                <option key={platform.index} value={platform.index}>
+                                    {platform.name} {platform.location ? `— ${platform.location}` : ""}
+                                </option>
+                            ))}
+                        </select>
+                        {detail && (
+                            <p className="hint mt-3">
+                                {detail.location || "in transit"} · {detail.paused ? "paused" : "active"} ·{" "}
+                                {detail.bays ?? "—"} bays
                             </p>
-                            {note && <p className="hint mb-3">{note}</p>}
-                            <DataTable columns={columns} rows={state.rows || []} rowKey={row => `${row.item}|${row.quality}`}
-                                       empty="This hub has nothing in it and no requests."/>
-                        </>
-                    )}
-                    {!state && error && <EmptyState title="No platform board" description="The space server has not reported yet."/>}
+                        )}
+                    </>
+                }
+            />
+
+            {!detail && selected && <Panel title="Platform detail" content={<Loading/>}/>}
+
+            {detail && (
+                <>
+                    <Panel title="Requests" description="What this platform asks its source planets for." flush={true} content={
+                        <DataTable
+                            columns={[
+                                {key: "item", label: "Item", render: row => <Item name={row.item}/>},
+                                {key: "quality", label: "Quality"},
+                                {key: "count", label: "Requested", align: "right"},
+                                {key: "from", label: "From"},
+                            ]}
+                            rows={requests}
+                            rowKey={row => `${row.item}|${row.quality}|${row.from}`}
+                            empty="No requests on this platform."
+                        />
+                    }/>
+
+                    <Panel title="Contents" description="Current hub inventory." flush={true} content={
+                        <DataTable
+                            columns={[
+                                {key: "item", label: "Item", render: row => <Item name={row.item}/>},
+                                {key: "quality", label: "Quality"},
+                                {key: "count", label: "Amount", align: "right"},
+                            ]}
+                            rows={cargo}
+                            rowKey={row => `${row.item}|${row.quality}`}
+                            empty="This hub is empty."
+                        />
+                    }/>
+
+                    <Panel title="Schedule" description="Stops and interrupts, when this Factorio build exposes them." content={
+                        schedule.available ? (
+                            schedule.stops?.length ? (
+                                <ol className="space-y-2">
+                                    {schedule.stops.map((stop, index) => (
+                                        <li key={`${stop.name}-${index}`} className="text-dirty-white">
+                                            {index + 1}. {stop.name}
+                                        </li>
+                                    ))}
+                                </ol>
+                            ) : <p className="hint">The schedule has no stops.</p>
+                        ) : (
+                            <p className="hint">{schedule.reason || "The schedule is not exposed by this build."}</p>
+                        )
+                    }/>
                 </>
-            }
-        />
+            )}
+        </>
     );
 };
 

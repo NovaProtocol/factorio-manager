@@ -218,6 +218,9 @@ func LoadCanonical() {
 
 func loadCanonical() {
 	paths := activeProfile()
+	if paths.Dir == "" {
+		return
+	}
 	if raw, err := os.ReadFile(paths.Settings); err == nil {
 		canonical.Server = raw
 	}

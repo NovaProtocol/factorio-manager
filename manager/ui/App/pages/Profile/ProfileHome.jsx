@@ -1,0 +1,114 @@
+import React, {useEffect, useState} from "react";
+import {useNavigate} from "react-router-dom";
+import Page from "../../components/Page";
+import Panel from "../../components/Panel";
+import Button from "../../components/Button";
+import DataTable from "../../components/DataTable";
+import StatusBadge from "../../components/StatusBadge";
+import NewProfileModal from "../../components/NewProfileModal";
+import DeleteProfileModal from "../../components/DeleteProfileModal";
+import RenameProfileModal from "../../components/RenameProfileModal";
+import {useProfile} from "../../context/ProfileContext";
+import {useAuth} from "../../context/AuthContext";
+
+const size = bytes => {
+    if (!bytes) return "—";
+    if (bytes > 1 << 30) return `${(bytes / (1 << 30)).toFixed(1)} GB`;
+    if (bytes > 1 << 20) return `${(bytes / (1 << 20)).toFixed(1)} MB`;
+    return `${Math.round(bytes / 1024)} KB`;
+};
+
+const when = value => value ? new Date(value).toLocaleString() : "Never";
+
+const ProfileHome = () => {
+    const {profiles, refresh} = useProfile();
+    const {user} = useAuth();
+    const isAdmin = user?.role === "admin";
+    const navigate = useNavigate();
+    const [creating, setCreating] = useState(false);
+    const [deleting, setDeleting] = useState(null);
+    const [renaming, setRenaming] = useState(null);
+
+    useEffect(() => {
+        refresh();
+    }, [refresh]);
+
+    return (
+        <Page title="Profiles" description="Worlds managed by this manager. Open one to play or manage it.">
+            <Panel
+                title="All profiles"
+                description="Each profile is a complete world: mods, settings, live saves and autosave history."
+                flush={true}
+                actions={isAdmin && <Button size="sm" type="success" onClick={() => setCreating(true)}>New profile</Button>}
+                content={
+                    <DataTable
+                        columns={[
+                            {
+                                key: "name", label: "Profile", render: profile => (
+                                    <span className={profile.active ? "text-orange" : "text-dirty-white"}>
+                                        {profile.name}
+                                    </span>
+                                ),
+                            },
+                            {
+                                key: "active", label: "State", render: profile => (
+                                    <StatusBadge tone={profile.active ? "working" : "stopped"}>
+                                        {profile.active ? "Active" : "Inactive"}
+                                    </StatusBadge>
+                                ),
+                            },
+                            {key: "last_played_at", label: "Last played", render: profile => when(profile.last_played_at)},
+                            {key: "mods", label: "Mods", align: "right"},
+                            {key: "live_saves", label: "Live saves", align: "right"},
+                            {key: "autosaves", label: "Autosaves", align: "right"},
+                            {key: "size_bytes", label: "Size", align: "right", render: profile => size(profile.size_bytes)},
+                            {
+                                key: "actions", label: "", align: "right", render: profile => (
+                                    <div className="flex justify-end gap-3">
+                                        <button className="text-orange hover:text-dirty-white"
+                                                onClick={() => navigate(`/profile/${profile.name}/status`)}>
+                                            Open
+                                        </button>
+                                        {isAdmin && (
+                                            <>
+                                                <button className="text-gray-light hover:text-orange"
+                                                        onClick={() => setRenaming(profile.name)}>
+                                                    Rename
+                                                </button>
+                                                <button className="text-red hover:text-red-light"
+                                                        onClick={() => setDeleting(profile.name)}>
+                                                    Delete
+                                                </button>
+                                            </>
+                                        )}
+                                    </div>
+                                ),
+                            },
+                        ]}
+                        rows={profiles}
+                        rowKey={profile => profile.name}
+                        empty="No profiles yet. Import a save to create the first one."
+                    />
+                }
+            />
+
+            <NewProfileModal isOpen={creating}
+                             close={() => setCreating(false)}
+                             onCreated={name => navigate(`/profile/${name}/status`)}/>
+            <DeleteProfileModal profile={deleting}
+                                close={() => setDeleting(null)}
+                                onDeleted={() => {
+                                    refresh();
+                                    navigate("/profile");
+                                }}/>
+            <RenameProfileModal profile={renaming}
+                                close={() => setRenaming(null)}
+                                onRenamed={name => {
+                                    refresh();
+                                    navigate(`/profile/${name}/status`);
+                                }}/>
+        </Page>
+    );
+};
+
+export default ProfileHome;
