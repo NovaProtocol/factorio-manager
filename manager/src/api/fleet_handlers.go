@@ -125,9 +125,9 @@ func NodeRestartHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if firstRunningHosted() != "" {
-		if _, err := saveWorld("before-restart"); err != nil {
-			fail(w, http.StatusConflict, "the world could not be saved before the restart: %s", err)
+	if isRunning(node.ID) {
+		if err := saveNodeLive(node); err != nil {
+			fail(w, http.StatusConflict, "the server could not be saved before the restart: %s", err)
 			return
 		}
 	}
@@ -174,8 +174,8 @@ func NodeVersionHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if isRunning(node.ID) {
-		if _, err := saveWorld("before-version"); err != nil {
-			fail(w, http.StatusConflict, "the world could not be saved before the version change: %s", err)
+		if err := saveNodeLive(node); err != nil {
+			fail(w, http.StatusConflict, "the server could not be saved before the version change: %s", err)
 			return
 		}
 	}
