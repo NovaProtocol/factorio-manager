@@ -150,6 +150,11 @@ html {
   @apply text-lg;
 }
 
+.table-large .table-head:first-child,
+.table-large .table-cell:first-child {
+  @apply pl-4;
+}
+
 .tab {
   @apply px-3 py-2 text-sm font-bold bg-gray-light text-black cursor-pointer;
 }
