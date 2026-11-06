@@ -246,7 +246,9 @@ saving and settings are its own machine's business.
 This is the starting point for the current test cycle. It is the state after the restored world
 was loaded with **13 mods** and the request-group sync fixes were deployed.
 
-- Active profile: **`autosave45`**
+- Active profile at backup time: **`autosave45`**
+- The same profile was later renamed **`main`** in the manager (`created_at` and
+  `imported_from` unchanged); the backup and named archive still use `autosave45`.
 - Live saves: `aquilo`, `blueprint-world`, `fulgora`, `gleba`, `nauvis`, `space`, `vulcanus`
 - Named fleet save: **`test-baseline-2026-11-05`** (7 worlds + `fleet.json`)
 - Mods: `ArtilleryShellStack 1.1.0`, `Delete-Chunk-Tool 1.0.3`, `FactorySearch 1.15.0`,
@@ -275,7 +277,7 @@ profile was quiescent. **Do not overwrite this directory**; it is the test basel
 
 Full restore steps are in that directory's `MANIFEST.txt`. In short: restore `profile.tar.gz`
 into `/data`, `manager-state.tar.gz` into `/opt`, deploy commit `367c04d`, keep `autosave45`
-active, and start the fleet.
+active, and start the fleet. Rename it to `main` after restore if you want the current name.
 
 The UI redesign screenshots are in `manager/screenshots/ui-redesign-2026-11-05/`: login,
 control stopped/working/no-profile, profiles, new-profile modal, delete challenge, profile
