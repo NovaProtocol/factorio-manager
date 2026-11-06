@@ -59,9 +59,11 @@ runtime/<instance>/     generated config, settings and the saves symlink
 ```
 
 `/data/profile/active` names the active profile. The manager is the only writer; a node starts
-with the profile's runtime files and writes its own save into `saves/`. The game's own autosave
-stays off: the manager pauses the fleet, asks every server to write its live save, bundles them
-into `autosave/`, verifies the archive, and unpauses. A stop on its own writes nothing.
+with the profile's runtime files and writes its own save into `saves/`. For a Multi Server
+profile the game's own autosave stays off: the manager pauses the fleet, asks every server to
+write its live save, bundles them into `autosave/`, verifies the archive, and unpauses. A stop on
+its own writes nothing. A Single Server profile keeps Factorio's own autosave and auto-pause
+settings, which are editable on **Profile → Server settings**.
 
 **Profile types.** A profile is either **Multi Server** (`"type":"multi"`, the existing fleet
 behaviour) or **Single Server** (`"type":"single"`). Both are created from the same New profile
@@ -100,12 +102,14 @@ selected profile means Start is disabled.
   the instances, their custom surfaces, the build, the mod set and the settings — and an
   internal custom instance's own save travels unchanged. Loading one checks it against the
   current settings and warns before a custom world or surface is left behind.
-* **The manager owns saving** — the game's own autosave is forced off and the manager takes the
-  save instead: pause the fleet, ask each server for its save, wait for the writes, collect them
-  into one archive, read that archive back to be sure it is whole, and unpause. The live save per
-  server is `saves/<instance>.zip`; the history is `autosave/*.zip` under the active profile.
-  The schedule and retention are the manager's, because independent autosaves are different
-  moments of one world. A stop on its own never writes a save; save-and-stop saves first.
+* **The manager owns saving on a fleet** — for a Multi Server profile the game's own autosave is
+  forced off and the manager takes the save instead: pause the fleet, ask each server for its
+  save, wait for the writes, collect them into one archive, read that archive back to be sure it
+  is whole, and unpause. The live save per server is `saves/<instance>.zip`; the history is
+  `autosave/*.zip` under the active profile. The schedule and retention are the manager's,
+  because independent autosaves are different moments of one world. A stop on its own never
+  writes a save; save-and-stop saves first. A Single Server profile is not forced: its own
+  autosave interval, auto-pause and pause permissions are owner settings.
 * **One world, loaded as one thing** — a save taken from the fleet is one archive holding all
   hosted servers' saves, written at the same moment. Loading it puts the whole world back the
   same way; **Profile → Autosaves** lists the history, and **Control** starts each server on

@@ -3,6 +3,7 @@ import React, {useEffect, useState} from "react";
 import settingsResource from "../../api/resources/settings";
 import Button from "../components/Button";
 import {CheckboxField, Dropdown, NumberField, SettingGroup, SettingRow, TextField} from "../components/SettingsControls";
+import {useProfile} from "../context/ProfileContext";
 
 // The same shape as the game settings page: a label, one control, and the game's
 // own explanation behind a question mark. Booleans are checkboxes, numbers take
@@ -25,6 +26,10 @@ const CATEGORIES = [
                'only_admins_can_pause_the_game', 'afk_autokick_interval'],
     },
     {
+        title: 'Autosave',
+        keys: ['autosave_interval', 'autosave_slots', 'autosave_only_on_server', 'non_blocking_saving'],
+    },
+    {
         title: 'Networking',
         keys: ['max_upload_in_kilobytes_per_second', 'max_upload_slots',
                'minimum_latency_in_ticks', 'max_heartbeats_per_second'],
@@ -35,17 +40,15 @@ const CATEGORIES = [
                'minimum_segment_size', 'minimum_segment_size_peer_count'],
     },
     {
-        // Autosave is not a server setting here: the manager saves the world, on its own interval
-        // (the Autosave panel above), and it forces the game's own timer off on every write. A
-        // field for it would be a control that does nothing.
         title: 'Authentication',
         keys: ['username', 'password', 'token', 'game_password'],
     },
 ];
 
-// The manager owns the names; the game must not own autosave or auto-pause; the fleet
-// enforces the pause permission itself. None of those are editable here.
-const HIDDEN_KEYS = new Set([
+// A fleet owns autosave, auto-pause and the pause permission itself: six independent game
+// timers are six moments of one world, and pausing can stall the connector. A solo world is
+// ordinary Factorio, so those fields stay on the page and remain the owner's to change.
+const FLEET_HIDDEN_KEYS = new Set([
     'name', 'description',
     'auto_pause', 'auto_pause_when_players_connect',
     'autosave_interval', 'autosave_slots', 'autosave_only_on_server', 'non_blocking_saving',
@@ -58,6 +61,9 @@ const ALLOW_COMMANDS = [
 ];
 
 const ServerSettings = () => {
+    const {active} = useProfile();
+    const single = active?.type === "single";
+    const hiddenKeys = single ? new Set() : FLEET_HIDDEN_KEYS;
 
     const [settings, setSettings] = useState();
     const [defaults, setDefaults] = useState({});
@@ -72,7 +78,9 @@ const ServerSettings = () => {
         })
         .catch(err => {
             setSettings({});
-            setLoadError(err.response?.data?.error || "Could not read the fleet's settings.");
+            setLoadError(err.response?.data?.error || (single
+                ? "Could not read this profile's settings."
+                : "Could not read the fleet's settings."));
         });
 
     useEffect(() => {
@@ -110,7 +118,7 @@ const ServerSettings = () => {
 
     if (settings) {
         Object.keys(settings).forEach(key => {
-            if (key.startsWith('_comment_') || HIDDEN_KEYS.has(key)) {
+            if (key.startsWith('_comment_') || hiddenKeys.has(key)) {
                 return;
             }
 
@@ -129,8 +137,9 @@ const ServerSettings = () => {
             }
 
             // The fleet decides who may pause; showing it enabled would suggest the page can
-            // turn the rule off. The manager also forces it true in every file it writes.
-            if (key === 'only_admins_can_pause_the_game') {
+            // turn the rule off. A solo world has no other server to protect, so it stays a
+            // normal checkbox.
+            if (!single && key === 'only_admins_can_pause_the_game') {
                 rows.push(
                     <SettingRow key={key} label={prettify(key)} note="enforced by the fleet" description={description}>
                         <CheckboxField checked={true} disabled={true} onChange={() => undefined}/>
@@ -209,8 +218,10 @@ const ServerSettings = () => {
     ) : (
         <p className="text-gray-light">
             {loadError || (settings
-                ? "The fleet has no server-settings.json yet. Start a server once, or add the file to a node."
-                : "Loading the fleet's settings…")}
+                ? (single
+                    ? "This profile has no server-settings.json yet."
+                    : "The fleet has no server-settings.json yet. Start a server once, or add the file to a node.")
+                : (single ? "Loading the profile's settings…" : "Loading the fleet's settings…"))}
         </p>
     );
 
@@ -218,6 +229,9 @@ const ServerSettings = () => {
         <form className="mb-4" onSubmit={event => { event.preventDefault(); save(); }}>
             <Panel
                 title="Server Settings"
+                description={single
+                    ? "All Factorio server settings for this world. Pause-on-join, autosave and pause permissions apply to this one server."
+                    : "Fleet settings. Autosave, auto-pause and pause permissions are managed by the manager."}
                 content={content}
                 actions={
                     <Button size="sm" type="success" isLoading={isSaving} isDisabled={!hasRows}
