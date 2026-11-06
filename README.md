@@ -283,7 +283,7 @@ was loaded with **13 mods** and the request-group sync fixes were deployed.
 - Image: `factorio-fleet:local`
 - Fleet was stopped for the archive, then restarted and left stopped for the UI review.
 - The backup is the **pre-UI baseline**. Its connector is 0.39.3. The live profiles use
-  connector **0.39.7**, which adds solo mode, tilde-prefixed generated names and the cargo/stack verification fix;
+  connector **0.39.8**, which adds solo mode, tilde-prefixed generated names, the cargo/stack verification fix and the locked connector material provision;
   loading the baseline archive will therefore report a connector-version conflict. The backup
   directory remains the exact restore point for the pre-UI world.
 
@@ -330,3 +330,6 @@ and `documentation/node/README.md` for the node master.
 ## Debug page
 
 `/profile/<name>/debug` (admin) runs the same reads and plan as a fleet start. It exposes **Check** and **Check and fix** for the full connector sweep, request parity, inventory parity and bay layout, plus read-only audits for request loops, unfiltered platform requests, server health, telemetry and solo mode. Loop and unfiltered-request checks are check-only: deleting or re-sourcing a player's request is not automatic. Generated connector platforms and request groups use a leading `~` so they sort below player-created items.
+
+
+**Material provision.** Generated connector hubs are kept at `providing_to_other_platforms = true` by the mod, checked every second. The value is visible in `connector_state`.
