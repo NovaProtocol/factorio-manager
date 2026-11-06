@@ -62,10 +62,18 @@ func ControlSaveAndStopHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func ControlStopHandler(w http.ResponseWriter, r *http.Request) {
+	if activeProfileIsSingle() {
+		stopSingleProfile(w, false)
+		return
+	}
 	FleetStopHandler(w, r)
 }
 
 func ControlKillHandler(w http.ResponseWriter, r *http.Request) {
+	if activeProfileIsSingle() {
+		stopSingleProfile(w, true)
+		return
+	}
 	FleetKillHandler(w, r)
 }
 
