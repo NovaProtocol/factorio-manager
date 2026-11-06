@@ -35,8 +35,15 @@ func startSingleProfile(w http.ResponseWriter) {
 		payload["version"] = version
 	}
 
-	// Deliberately no pushFleetMods, topology push or fleet unpause: there is no fleet
-	// here and the profile carries no connector.
+	// The node remembers the last set it was told to run. After a switch from a fleet
+	// profile that is the fleet's set, and starting the single world with it fails on
+	// missing archives. Push this profile's own set first -- usually empty.
+	if err := pushSingleMods(node); err != nil {
+		fail(w, http.StatusConflict, "the profile's mods could not be applied before start: %s", err)
+		return
+	}
+
+	// Deliberately no topology push or fleet unpause: there is no fleet here.
 	if err := registry.Post(node, "/start", payload, nil, nodes.LifecycleTimeout); err != nil {
 		fail(w, http.StatusConflict, "could not start %s: %s", node.ID, err)
 		return
@@ -46,6 +53,34 @@ func startSingleProfile(w http.ResponseWriter) {
 	markStarted(node.ID)
 	noteSessionStart()
 	WriteResponse(w, map[string]any{"started": map[string]string{node.ID: "ok"}})
+}
+
+// pushSingleMods gives the one node exactly the mods in this profile. It is the
+// single-server form of pushFleetMods, with the answer checked so a start cannot
+// proceed on the fleet set the node happened to remember.
+func pushSingleMods(node nodes.Node) error {
+	set := loadModSet()
+	enabled := []nodes.Mod{}
+	disabled := []string{}
+	for _, mod := range set.Mods {
+		if mod.Enabled {
+			enabled = append(enabled, nodes.Mod{
+				Name:    mod.Name,
+				Version: mod.Version,
+				URL:     managerModURL(mod),
+			})
+		} else {
+			disabled = append(disabled, mod.Name)
+		}
+	}
+
+	if err := registry.Post(node, "/mods", map[string]any{"mods": enabled}, nil, nodes.WriteTimeout); err != nil {
+		return err
+	}
+	for _, name := range disabled {
+		_ = registry.Post(node, "/mods/toggle", map[string]any{"name": name, "enabled": false}, nil, nodes.WriteTimeout)
+	}
+	return nil
 }
 
 // stopSingleProfile stops the one world. FleetStop's all-slot answer is misleading here:
