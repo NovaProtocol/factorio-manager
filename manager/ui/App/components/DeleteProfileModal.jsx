@@ -62,7 +62,8 @@ const DeleteProfileModal = ({profile, close, onDeleted}) => {
                                 {challenge.code}
                             </p>
                             <Field label="Confirmation code">
-                                <input className="form-control" inputMode="numeric"
+                                <input className="form-control" inputMode="numeric" maxLength={8}
+                                       placeholder="8 digits"
                                        value={typed}
                                        onChange={event => setTyped(digits(event.target.value))}/>
                             </Field>

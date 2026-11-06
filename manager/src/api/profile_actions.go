@@ -31,12 +31,14 @@ var (
 const deleteChallengeLifetime = 10 * time.Minute
 
 func newDeleteCode() (string, error) {
-	limit := big.NewInt(1_000_000_000)
+	// Exactly eight digits. The old bound allowed 1,000,000,000, which is ten digits
+	// wide, while the confirm field accepts eight; %08d padded but never clamped it.
+	limit := big.NewInt(90_000_000)
 	value, err := rand.Int(rand.Reader, limit)
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("%08d", value.Int64()), nil
+	return fmt.Sprintf("%08d", value.Int64()+10_000_000), nil
 }
 
 // RenameProfileHandler changes a profile's directory name and keeps the active pointer and
