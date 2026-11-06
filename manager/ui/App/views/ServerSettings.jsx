@@ -230,7 +230,7 @@ const ServerSettings = () => {
             <Panel
                 title="Server Settings"
                 description={single
-                    ? "All Factorio server settings for this world. Pause-on-join, autosave and pause permissions apply to this one server."
+                    ? "All Factorio server settings for this world. Pause-on-join, autosave and pause permissions apply to this one server. Changes take effect when the world next starts."
                     : "Fleet settings. Autosave, auto-pause and pause permissions are managed by the manager."}
                 content={content}
                 actions={
