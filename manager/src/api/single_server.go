@@ -45,7 +45,34 @@ func startSingleProfile(w http.ResponseWriter) {
 	setExpected(node.ID, "running")
 	markStarted(node.ID)
 	noteSessionStart()
-	WriteResponse(w, map[string]string{"started": node.ID})
+	WriteResponse(w, map[string]any{"started": map[string]string{node.ID: "ok"}})
+}
+
+// stopSingleProfile stops the one world. FleetStop's all-slot answer is misleading here:
+// the other slots are not part of this profile.
+func stopSingleProfile(w http.ResponseWriter, kill bool) {
+	node, ok := singleNode()
+	if !ok {
+		fail(w, http.StatusConflict, "the single-server slot %q is not configured", singleNodeID)
+		return
+	}
+	if !isRunning(node.ID) {
+		WriteResponse(w, map[string]any{"stopped": map[string]string{node.ID: "not running"}})
+		return
+	}
+
+	action := "/stop"
+	if kill {
+		action = "/kill"
+	}
+	said := "ok"
+	if err := registry.Post(node, action, map[string]string{}, nil, nodes.LifecycleTimeout); err != nil {
+		said = err.Error()
+	}
+	if action == "/kill" || said == "ok" {
+		setExpected(node.ID, "stopped")
+	}
+	WriteResponse(w, map[string]any{"stopped": map[string]string{node.ID: said}})
 }
 
 // saveSingleProfile saves the one live world. With stop set it then kills the instance,
@@ -87,6 +114,6 @@ func saveSingleProfile(w http.ResponseWriter, stop bool) {
 	WriteResponse(w, map[string]any{
 		"saved":         singleNodeID + ".zip",
 		"last_saved_at": schedule.LastSavedAt,
-		"stopped":       []string{node.ID},
+		"stopped":       map[string]string{node.ID: "ok"},
 	})
 }

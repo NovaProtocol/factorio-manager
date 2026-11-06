@@ -46,7 +46,7 @@ Progress is one directory: `/data/profile/<profile-name>/`. Everything that belo
 world lives under it, and switching the active profile switches all of it at once:
 
 ```
-profile.json            name, created, build, import source
+profile.json            name, created, build, import source, type
 config.ini              canonical Factorio config
 server-settings.json    canonical fleet settings
 map-gen-settings.json   seed/presets for a fresh world
@@ -63,14 +63,27 @@ with the profile's runtime files and writes its own save into `saves/`. The game
 stays off: the manager pauses the fleet, asks every server to write its live save, bundles them
 into `autosave/`, verifies the archive, and unpauses. A stop on its own writes nothing.
 
+**Profile types.** A profile is either **Multi Server** (`"type":"multi"`, the existing fleet
+behaviour) or **Single Server** (`"type":"single"`). Both are created from the same New profile
+form, which asks for the type and still requires an imported save; the planned “Make new save”
+option is disabled. A Single Server import does **no conversion**: it keeps the uploaded archive
+as `original_save.zip` and writes it unchanged to `saves/nauvis.zip`. The profile starts with an
+empty mod set, no connector and no fleet topology, and Control starts only the `nauvis` slot.
+Manual save and save-and-stop operate on that one instance. Runtime pages are unavailable and
+the Autosaves tab is hidden. A modded save needs its mods added to the profile's `mods/`
+directory before it will open; a vanilla save works immediately. Existing profiles with no
+`type` in `profile.json` are treated as Multi Server.
+
 The interface has four sidebar groups. **Control** is the only start surface: world status,
 start, manual save, save and stop, force stop, and overall host memory. **Profile** is the
-profile index and the per-profile management pages (`/profile/<name>/status|mods|settings|
-game-settings|autosaves|advanced`), including import, rename and the eight-digit-code delete
-flow. **Logs** is the manager and every server in one reading pane. **Runtime** is a gate:
+profile index (including the Type column) and the per-profile management pages
+(`/profile/<name>/status|mods|settings|game-settings|autosaves|advanced`), including import,
+rename and the eight-digit-code delete flow. A Single Server profile omits the Autosaves tab.
+**Logs** is the manager and every server in one reading pane. **Runtime** is a gate:
 when the fleet is stopped it says "Server not running"; when it is running it redirects to
 `/profile/<active>/runtime/research`, with read-only research, planets, platforms and players
-pages. The profile selector lives in the header; no selected profile means Start is disabled.
+pages. A Single Server profile gets an explicit "Runtime unavailable" page instead. The profile
+selector lives in the header; no selected profile means Start is disabled.
 
 ## What it does that one server cannot
 
