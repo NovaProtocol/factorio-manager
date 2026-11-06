@@ -38,11 +38,21 @@ type syncPlanetInfo struct {
 }
 
 type syncSourceEntry struct {
-	Kind    string            `json:"kind"`
-	ID      any               `json:"id"`
-	Name    string            `json:"name"`
-	Planet  string            `json:"planet"`
-	Entries []platformRequest `json:"entries"`
+	Kind    string              `json:"kind"`
+	ID      any                 `json:"id"`
+	Name    string              `json:"name"`
+	Planet  string              `json:"planet"`
+	Entries platformRequestList `json:"entries"`
+}
+
+type syncSourceEntryList []syncSourceEntry
+
+func (list *syncSourceEntryList) UnmarshalJSON(raw []byte) error {
+	if len(raw) == 0 || string(raw) == "{}" || string(raw) == "null" {
+		*list = nil
+		return nil
+	}
+	return json.Unmarshal(raw, (*[]syncSourceEntry)(list))
 }
 
 type syncSourcesReply struct {
@@ -50,7 +60,7 @@ type syncSourcesReply struct {
 	Role     string                         `json:"role"`
 	Instance string                         `json:"instance"`
 	Derived  map[string]platformRequestList `json:"derived"`
-	Sources  []syncSourceEntry              `json:"sources"`
+	Sources  syncSourceEntryList            `json:"sources"`
 	Skipped  []string                       `json:"skipped"`
 	Error    string                         `json:"error"`
 }
