@@ -16,6 +16,11 @@ const profiles = {
         form.append("savefile", file);
 
         const response = await client.post("/api/profiles/import", form, {
+            headers: {
+                // The client defaults to application/json. A FormData body must override
+                // that, or the manager receives no multipart boundary and rejects it.
+                "Content-Type": "multipart/form-data",
+            },
             onUploadProgress: event => {
                 if (onProgress && event.total) {
                     onProgress(Math.round((event.loaded / event.total) * 100));
