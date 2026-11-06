@@ -94,7 +94,7 @@ const ProfileLayout = () => {
     return (
         <Page title={name}
               description={single
-                  ? "One ordinary Factorio world. No fleet conversion, connector or runtime pages."
+                  ? "One ordinary Factorio world. No fleet conversion or runtime pages; the connector runs in solo mode for telemetry and speed control."
                   : "The mods, settings, saves and runtime state of this profile."}>
             <Tabs items={tabs}/>
             <Outlet/>
