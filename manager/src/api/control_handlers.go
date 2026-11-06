@@ -30,6 +30,10 @@ func ControlStartHandler(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusConflict, "the fleet is already running")
 		return
 	}
+	if activeProfileIsSingle() {
+		startSingleProfile(w)
+		return
+	}
 	FleetStartHandler(w, r)
 }
 
@@ -38,12 +42,20 @@ func ControlSaveHandler(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusConflict, "no profile is selected")
 		return
 	}
+	if activeProfileIsSingle() {
+		saveSingleProfile(w, false)
+		return
+	}
 	FleetSaveNowHandler(w, r)
 }
 
 func ControlSaveAndStopHandler(w http.ResponseWriter, r *http.Request) {
 	if !hasActiveProfile() {
 		fail(w, http.StatusConflict, "no profile is selected")
+		return
+	}
+	if activeProfileIsSingle() {
+		saveSingleProfile(w, true)
 		return
 	}
 	FleetSaveAndStopHandler(w, r)

@@ -48,8 +48,8 @@ export const ProfileProvider = ({children}) => {
         return answer;
     }, [refresh]);
 
-    const importProfile = useCallback(async (name, file, onProgress) => {
-        const answer = await profilesResource.import(name, file, onProgress);
+    const importProfile = useCallback(async (name, file, type, onProgress) => {
+        const answer = await profilesResource.import(name, file, type, onProgress);
         await refresh();
         return answer;
     }, [refresh]);

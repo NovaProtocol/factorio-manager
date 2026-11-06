@@ -32,6 +32,7 @@ const (
 // Defaults are what a new profile is seeded with. The manager supplies them because the
 // bundled Factorio install and the connector archive are its business, not this package's.
 type Defaults struct {
+	Type             string
 	Config           []byte
 	ServerSettings   []byte
 	MapGen           []byte
@@ -40,13 +41,28 @@ type Defaults struct {
 	ConnectorZip     []byte
 }
 
+// Profile kinds. Existing profiles have no type in profile.json and are multi-server.
+const (
+	TypeMulti  = "multi"
+	TypeSingle = "single"
+)
+
 // Meta is profile.json.
 type Meta struct {
 	Name            string    `json:"name"`
 	CreatedAt       time.Time `json:"created_at"`
 	Format          int       `json:"format"`
+	Type            string    `json:"type,omitempty"`
 	FactorioVersion string    `json:"factorio_version,omitempty"`
 	ImportedFrom    string    `json:"imported_from,omitempty"`
+}
+
+// Kind normalises a missing old type to multi.
+func (m Meta) Kind() string {
+	if m.Type == TypeSingle {
+		return TypeSingle
+	}
+	return TypeMulti
 }
 
 // Paths is every path inside one profile. It is a value, not a handle: nothing here opens
@@ -73,6 +89,7 @@ type Summary struct {
 	CreatedAt       time.Time `json:"created_at"`
 	LastPlayedAt    time.Time `json:"last_played_at,omitempty"`
 	SizeBytes       int64     `json:"size_bytes"`
+	Type            string    `json:"type"`
 	LiveSaves       int       `json:"live_saves"`
 	Autosaves       int       `json:"autosaves"`
 	Mods            int       `json:"mods"`
@@ -260,10 +277,15 @@ func Create(name string, defaults Defaults) (Paths, error) {
 		return Paths{}, err
 	}
 
+	kind := defaults.Type
+	if kind != TypeSingle {
+		kind = TypeMulti
+	}
 	if err := SaveMeta(paths, Meta{
 		Name:      name,
 		CreatedAt: time.Now().UTC(),
 		Format:    FormatVersion,
+		Type:      kind,
 	}); err != nil {
 		return Paths{}, err
 	}
@@ -343,6 +365,7 @@ func List() ([]Summary, error) {
 			Name:            entry.Name(),
 			Active:          entry.Name() == active,
 			CreatedAt:       meta.CreatedAt,
+			Type:            meta.Kind(),
 			LastPlayedAt:    lastPlayedAt(paths, meta.CreatedAt),
 			SizeBytes:       size,
 			LiveSaves:       countFiles(paths.SavesDir, ".zip"),

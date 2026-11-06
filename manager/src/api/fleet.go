@@ -268,6 +268,10 @@ func FleetStartHandler(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusConflict, "no profile is selected; import or select one in Profile first")
 		return
 	}
+	if activeProfileIsSingle() {
+		fail(w, http.StatusConflict, "this is a Single Server profile; start it from Control")
+		return
+	}
 	// The whole fleet only starts if the planet saves it is holding are expected to fit. Six
 	// servers each holding a planet is more than this host has, and starting them anyway is
 	// an OOM kill rather than a fleet.

@@ -440,6 +440,10 @@ func StartSaveSchedule() {
 }
 
 func checkSaveSchedule() {
+	if activeProfileIsSingle() {
+		// Plain Factorio owns its own autosave. There is no fleet bundle to write here.
+		return
+	}
 	schedule := loadSaveSchedule()
 	if schedule.IntervalMinutes <= 0 || schedule.LastSavedAt.IsZero() {
 		return

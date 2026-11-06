@@ -63,7 +63,13 @@ const ProfileStatus = () => {
                             </StatusBadge>
                             <span className="hint">{state.detail}</span>
                         </div>
-                        <div className="grid gap-4 md:grid-cols-4">
+                        <div className="grid gap-4 md:grid-cols-5">
+                            <div>
+                                <p className="text-sm text-gray-light">Type</p>
+                                <p className="text-dirty-white">
+                                    {profile?.type === "single" ? "Single Server" : "Multi Server"}
+                                </p>
+                            </div>
                             <div>
                                 <p className="text-sm text-gray-light">Last played</p>
                                 <p className="text-dirty-white">

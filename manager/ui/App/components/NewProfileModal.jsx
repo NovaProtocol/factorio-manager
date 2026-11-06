@@ -8,6 +8,7 @@ import {useProfile} from "../context/ProfileContext";
 const NewProfileModal = ({isOpen, close, onCreated}) => {
     const {importProfile} = useProfile();
     const [mode, setMode] = useState("import");
+    const [kind, setKind] = useState("multi");
     const [name, setName] = useState("");
     const [file, setFile] = useState(null);
     const [busy, setBusy] = useState(false);
@@ -16,6 +17,7 @@ const NewProfileModal = ({isOpen, close, onCreated}) => {
 
     const reset = () => {
         setMode("import");
+        setKind("multi");
         setName("");
         setFile(null);
         setBusy(false);
@@ -38,7 +40,7 @@ const NewProfileModal = ({isOpen, close, onCreated}) => {
         setBusy(true);
         setError(null);
         try {
-            await importProfile(name.trim(), file, setProgress);
+            await importProfile(name.trim(), file, kind, setProgress);
             const created = name.trim();
             reset();
             close();
@@ -73,13 +75,40 @@ const NewProfileModal = ({isOpen, close, onCreated}) => {
 
                     {mode === "import" ? (
                         <div className="mt-4">
-                            <Field label="Profile name" hint="Lowercase letters, digits and hyphens.">
-                                <input className="form-control" value={name}
-                                       placeholder="my-world"
-                                       onChange={event => setName(event.target.value)}/>
-                            </Field>
+                            <p className="text-dirty-white font-bold mb-2">Profile type</p>
+                            <div className="grid gap-3 md:grid-cols-2">
+                                <button type="button"
+                                        className={`text-left p-4 border ${kind === "multi" ? "border-orange" : "border-gray-light"}`}
+                                        onClick={() => setKind("multi")}>
+                                    <p className="text-dirty-white font-bold">Multi Server</p>
+                                    <p className="hint mt-1">
+                                        The save is split into a fleet. Includes the connector, runtime
+                                        pages and shared research.
+                                    </p>
+                                </button>
+                                <button type="button"
+                                        className={`text-left p-4 border ${kind === "single" ? "border-orange" : "border-gray-light"}`}
+                                        onClick={() => setKind("single")}>
+                                    <p className="text-dirty-white font-bold">Single Server</p>
+                                    <p className="hint mt-1">
+                                        One ordinary Factorio instance, no conversion and no connector.
+                                        Runtime pages are not available.
+                                    </p>
+                                </button>
+                            </div>
+                            <div className="mt-4">
+                                <Field label="Profile name" hint="Lowercase letters, digits and hyphens.">
+                                    <input className="form-control" value={name}
+                                           placeholder="my-world"
+                                           onChange={event => setName(event.target.value)}/>
+                                </Field>
+                            </div>
                             <Dropzone file={file} onFile={setFile} disabled={busy}/>
-                            {busy && <p className="hint mt-2">Uploading and converting… {progress}%</p>}
+                            {busy && (
+                                <p className="hint mt-2">
+                                    {kind === "single" ? "Uploading the world…" : "Uploading and converting…"} {progress}%
+                                </p>
+                            )}
                         </div>
                     ) : (
                         <div className="mt-4 border border-gray-light p-4">

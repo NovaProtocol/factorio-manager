@@ -125,6 +125,9 @@ func conversionModSet() ModSet {
 // means what the fleet runs is what the release says, rather than whatever happened to be on
 // disk from last time.
 func refreshConnector() {
+	if activeProfileIsSingle() {
+		return
+	}
 	if _, err := profile.Active(); err != nil {
 		log.Printf("mods: no active profile to draw %s into", connectorMod)
 		return
@@ -173,7 +176,7 @@ func refreshConnector() {
 }
 
 func ensureModSet() {
-	if _, err := profile.Active(); err != nil {
+	if _, err := profile.Active(); err != nil || activeProfileIsSingle() {
 		return
 	}
 	refreshConnector()

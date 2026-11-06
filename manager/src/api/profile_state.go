@@ -88,6 +88,18 @@ func EnsureProfile() error {
 // fleet's seed, and a connector archive if the manager already holds one. The connector is
 // fetched again into the active profile by refreshConnector, so a missing archive here is
 // not fatal.
+func profileDefaultsOfKind(kind string) profile.Defaults {
+	defaults := profileDefaults()
+	defaults.Type = kind
+	if kind == profile.TypeSingle {
+		// A single-server profile is plain Factorio: no connector, no fleet routing.
+		defaults.ConnectorName = ""
+		defaults.ConnectorVersion = ""
+		defaults.ConnectorZip = nil
+	}
+	return defaults
+}
+
 func profileDefaults() profile.Defaults {
 	defaults := profile.Defaults{
 		Config: []byte("[general]\nlocale=en\n"),
@@ -185,6 +197,7 @@ func ActiveProfileHandler(w http.ResponseWriter, r *http.Request) {
 	WriteResponse(w, map[string]any{
 		"name":             paths.Name,
 		"dir":              paths.Dir,
+		"type":             meta.Kind(),
 		"created_at":       meta.CreatedAt,
 		"factorio_version": meta.FactorioVersion,
 		"live_saves":       countZips(paths.SavesDir),

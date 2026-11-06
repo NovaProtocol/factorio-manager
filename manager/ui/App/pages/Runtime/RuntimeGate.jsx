@@ -17,6 +17,28 @@ const RuntimeGate = () => {
         return () => { live = false; };
     }, []);
 
+    if (active?.type === "single") {
+        return (
+            <Page title="Runtime" description="Runtime pages belong to Multi Server profiles.">
+                <Panel
+                    title="Runtime unavailable"
+                    content={
+                        <>
+                            <p className="text-gray-light">
+                                This is a Single Server profile. It runs one ordinary Factorio instance,
+                                without the connector, shared research or fleet runtime pages.
+                            </p>
+                            <p className="mt-3">
+                                Open the world from <Link className="text-orange" to="/control">Control</Link>,
+                                or manage this profile from <Link className="text-orange" to={`/profile/${active.name}/status`}>Profile</Link>.
+                            </p>
+                        </>
+                    }
+                />
+            </Page>
+        );
+    }
+
     if (!status) {
         return <Page title="Runtime" description="Live state from the running world."><Panel title="Runtime" content={<Loading/>}/></Page>;
     }
