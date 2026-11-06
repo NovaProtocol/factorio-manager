@@ -269,6 +269,17 @@ func saveHeaderFromBytes(raw []byte) (factorio.SaveHeader, error) {
 	return header, firstErr
 }
 
+// archiveVersion is the form a mod file is named with. Save headers carry four components,
+// while mod zips are named with the three-component version; stripping a trailing zero from
+// the fourth keeps flib 0.17.2.0 and flib_0.17.2.zip the same mod.
+func archiveVersion(version factorio.Version) string {
+	parts := strings.Split(version.String(), ".")
+	for len(parts) > 3 && parts[len(parts)-1] == "0" {
+		parts = parts[:len(parts)-1]
+	}
+	return strings.Join(parts, ".")
+}
+
 // copySaveMods copies the exact archives a save names from the active profile, except the
 // fleet connector. It also writes a mod-list.json containing the built-in mods and the
 // copies, so Factorio does not start with a fleet's list pointing at files this profile
@@ -295,7 +306,7 @@ func copySaveMods(from, to profile.Paths, required []factorio.Mod) ModSet {
 	seen := map[string]bool{}
 	for _, mod := range required {
 		name := mod.Name
-		version := mod.Version.String()
+		version := archiveVersion(mod.Version)
 		if name == "" || builtin[name] || name == connectorMod || seen[name] {
 			continue
 		}
