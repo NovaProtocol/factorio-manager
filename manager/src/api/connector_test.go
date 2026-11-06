@@ -1,6 +1,10 @@
 package api
 
 import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -45,6 +49,82 @@ func TestConnectorStartupBarrierTimesOut(t *testing.T) {
 	awaitConnectorStartup(60 * time.Millisecond)
 	if elapsed := time.Since(start); elapsed < 40*time.Millisecond {
 		t.Fatalf("barrier returned before its timeout: %s", elapsed)
+	}
+}
+
+func TestPlanetPadStateMirrorsIncomingDespiteOlderClock(t *testing.T) {
+	resetConnectorStartup(t)
+
+	type call struct {
+		Function string
+		Planet   string
+		Groups   map[string]any
+	}
+	calls := make(chan call, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/call" {
+			http.NotFound(w, r)
+			return
+		}
+		raw, _ := io.ReadAll(r.Body)
+		var body struct {
+			Fn   string `json:"fn"`
+			Args []any  `json:"args"`
+		}
+		_ = json.Unmarshal(raw, &body)
+		groups, _ := body.Args[1].(map[string]any)
+		calls <- call{Function: body.Fn, Planet: body.Args[0].(string), Groups: groups}
+		_ = json.NewEncoder(w).Encode(map[string]string{"output": `{"ok":true,"verified":true}`})
+	}))
+	defer server.Close()
+
+	previousRegistry := registry
+	previousStates := connectorStates
+	previousIncoming := connectorIncoming
+	previousOutgoing := connectorOutgoing
+	previousBufferP := connectorBufferP
+	previousBufferS := connectorBufferS
+	t.Cleanup(func() {
+		registry = previousRegistry
+		connectorStates = previousStates
+		connectorIncoming = previousIncoming
+		connectorOutgoing = previousOutgoing
+		connectorBufferP = previousBufferP
+		connectorBufferS = previousBufferS
+	})
+
+	registry = nodes.NewRegistry([]nodes.Node{
+		{ID: "space", Name: "Space", API: server.URL, Kind: "space"},
+	})
+	connectorStates = map[string]*connectorRecord{}
+	connectorIncoming = map[string]platformRequestList{}
+	connectorOutgoing = map[string]platformRequestList{}
+	connectorBufferP = map[string]bufferRecord{}
+	connectorBufferS = map[string]bufferRecord{}
+
+	// The space side has advanced its own clock; the planet pad edit is older. The old
+	// whole-state clock check dropped this push, so the space incoming group never changed.
+	connectorStates["gleba"] = &connectorRecord{Planet: "gleba", Role: "space", Clock: 5000}
+	handleConnectorState(connectorState{
+		Planet:   "gleba",
+		Role:     "planet",
+		Exists:   true,
+		Hub:      true,
+		Clock:    17,
+		Incoming: platformRequestList{{Item: "landfill", Quality: "normal", Count: 10}},
+	})
+
+	select {
+	case got := <-calls:
+		if got.Function != "sync_apply_groups" || got.Planet != "gleba" {
+			t.Fatalf("wrong mirror call: %+v", got)
+		}
+		incoming, ok := got.Groups["incoming"].([]any)
+		if !ok || len(incoming) != 1 {
+			t.Fatalf("planet incoming was not mirrored to space: %#v", got.Groups)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("the planet pad state was not mirrored")
 	}
 }
 

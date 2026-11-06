@@ -584,19 +584,6 @@ func handleConnectorState(state connectorState) {
 	}
 
 	connectorMu.Lock()
-	record := connectorStates[state.Planet]
-	if record != nil {
-		// A lower clock is an older edit that arrived late.
-		if state.Clock < record.Clock {
-			connectorMu.Unlock()
-			return
-		}
-		// Equal clock is a genuine conflict: the planet side wins, whichever arrived last.
-		if state.Clock == record.Clock && record.Role == "planet" && state.Role == "space" {
-			connectorMu.Unlock()
-			return
-		}
-	}
 	connectorStates[state.Planet] = &connectorRecord{
 		Planet:  state.Planet,
 		Clock:   state.Clock,
@@ -606,27 +593,17 @@ func handleConnectorState(state connectorState) {
 	}
 	connectorMu.Unlock()
 
-	target, known := connectorTarget(state.Role, state.Planet)
-	if !known {
-		log.Printf("connector: %s from %s has no counterpart", state.Planet, state.Role)
-		return
-	}
-	// Apply off the UDP reader: an RCON round trip must not stall the queue that the pod
-	// and research events also use. The per-planet lock keeps two edits to one connector in
-	// order; different planets still run in parallel.
+	// Live edits are owner-aware: the planet owns incoming, the space side owns outgoing.
+	// Comparing one global clock dropped planet pad edits whenever the space side had bumped
+	// its own clock further ahead, so a landing-pad change never reached its space copy.
+	// mirrorConnectorState sends only the owner's list to the counterpart and corrects drift
+	// on the owner's own side, without letting either side overwrite the other's list.
 	stored := state
-	safeGo("connector state apply", func() {
+	safeGo("connector state mirror", func() {
 		lock := connectorLock(stored.Planet)
 		lock.Lock()
 		defer lock.Unlock()
-
-		connectorMu.Lock()
-		record := connectorStates[stored.Planet]
-		connectorMu.Unlock()
-		if record == nil || record.Clock != stored.Clock || record.Role != stored.Role {
-			return // a newer edit won while this one was queued
-		}
-		applyConnector(target, stored, false)
+		mirrorConnectorState(stored)
 	})
 }
 
