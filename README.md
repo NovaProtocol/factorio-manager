@@ -283,7 +283,7 @@ was loaded with **13 mods** and the request-group sync fixes were deployed.
 - Image: `factorio-fleet:local`
 - Fleet was stopped for the archive, then restarted and left stopped for the UI review.
 - The backup is the **pre-UI baseline**. Its connector is 0.39.3. The live profiles use
-  connector **0.39.5**, which adds solo mode plus the read-only platform/player detail calls;
+  connector **0.39.7**, which adds solo mode, tilde-prefixed generated names and the cargo/stack verification fix;
   loading the baseline archive will therefore report a connector-version conflict. The backup
   directory remains the exact restore point for the pre-UI world.
 
