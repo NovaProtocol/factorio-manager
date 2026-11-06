@@ -247,7 +247,7 @@ func saveHeaderFromBytes(raw []byte) (factorio.SaveHeader, error) {
 	var firstErr error
 	for _, member := range []string{"level.dat", "level-init.dat"} {
 		for _, file := range reader.File {
-			if file.Name != member {
+			if file.Name != member && !strings.HasSuffix(file.Name, "/"+member) {
 				continue
 			}
 			handle, err := file.Open()
@@ -320,6 +320,7 @@ func copySaveMods(from, to profile.Paths, required []factorio.Mod) ModSet {
 			continue
 		}
 
+		fleet.Version = version
 		fleet.Enabled = true
 		copied.Mods = append(copied.Mods, fleet)
 	}
