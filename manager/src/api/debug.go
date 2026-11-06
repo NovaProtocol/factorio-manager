@@ -269,7 +269,9 @@ func debugHealth(kind string) debugResult {
 		if !server.Running || server.State == "crashed" || server.State == "starting" {
 			bad++
 		}
-		if kind == "telemetry" && server.Running && server.UPS == nil {
+		// A paused server has no UPS reading by definition. Space can legitimately be paused
+		// while a planet is playing, so it must not make the telemetry check fail.
+		if kind == "telemetry" && server.Running && !server.Paused && server.UPS == nil {
 			bad++
 			result.Details = append(result.Details, fmt.Sprintf("%s: no UPS telemetry", server.Name))
 		}
