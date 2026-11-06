@@ -50,6 +50,7 @@ const ProfileStatus = () => {
 
     const conversion = state.conversion;
     const rows = state.servers || [];
+    const single = profile?.type === "single";
 
     return (
         <>
@@ -118,14 +119,19 @@ const ProfileStatus = () => {
             )}
 
             <Panel
-                title="Servers"
-                description="State and memory for this profile. Servers are started only from Control."
+                title={single ? "Server" : "Servers"}
+                description={single
+                    ? "The one Factorio process for this world. Start it from Control."
+                    : "State and memory for this profile. Servers are started only from Control."}
                 flush={true}
                 content={
                     <DataTable
                         size="large"
                         columns={[
-                            {key: "id", label: "Server", className: "w-[14%]"},
+                            {
+                                key: "id", label: single ? "Instance" : "Server", className: "w-[14%]",
+                                render: server => single ? "World" : server.id,
+                            },
                             {
                                 key: "state", label: "State", className: "w-[12%]", render: server => (
                                     <StatusBadge tone={toneFor(server.state)}>{server.state}</StatusBadge>
