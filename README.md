@@ -67,12 +67,14 @@ into `autosave/`, verifies the archive, and unpauses. A stop on its own writes n
 behaviour) or **Single Server** (`"type":"single"`). Both are created from the same New profile
 form, which asks for the type and still requires an imported save; the planned “Make new save”
 option is disabled. A Single Server import does **no conversion**: it keeps the uploaded archive
-as `original_save.zip` and writes it unchanged to `saves/nauvis.zip`. The profile starts with an
-empty mod set, no connector and no fleet topology, and Control starts only the `nauvis` slot.
-Manual save and save-and-stop operate on that one instance. Runtime pages are unavailable and
-the Autosaves tab is hidden. A modded save needs its mods added to the profile's `mods/`
-directory before it will open; a vanilla save works immediately. Existing profiles with no
-`type` in `profile.json` are treated as Multi Server.
+as `original_save.zip` and writes it unchanged to `saves/nauvis.zip`. The manager reads the
+save's own mod list and copies the exact builds held by the active profile, except the fleet
+connector; it writes a matching `mod-list.json` for the built-in and copied mods. No connector,
+fleet topology or conversion is involved. Control starts only the `nauvis` slot; manual save and
+save-and-stop operate on that one instance. Runtime pages are unavailable and the Autosaves tab
+is hidden. A modded save whose exact builds are not held by the active profile needs those mods
+added to the profile's `mods/` directory before it will open; a vanilla save works immediately.
+Existing profiles with no `type` in `profile.json` are treated as Multi Server.
 
 The interface has four sidebar groups. **Control** is the only start surface: world status,
 start, manual save, save and stop, force stop, and overall host memory. **Profile** is the
