@@ -145,7 +145,23 @@ func migrationBuffer(read syncRead) platformRequestList {
 		excess(read.SpaceGroups.Incoming, read.Incoming)
 		excess(read.SpaceGroups.Outgoing, read.Outgoing)
 	}
-	return out
+
+	// Never migrate an item that is already a live canonical request. Doing so put the
+	// same item in Buffer and Incoming, which is a request loop, not a useful archive.
+	live := map[string]bool{}
+	for _, entry := range read.Incoming {
+		live[entry.Item+"|"+entry.Quality] = true
+	}
+	for _, entry := range read.Outgoing {
+		live[entry.Item+"|"+entry.Quality] = true
+	}
+	kept := out[:0]
+	for _, entry := range out {
+		if !live[entry.Item+"|"+entry.Quality] {
+			kept = append(kept, entry)
+		}
+	}
+	return kept
 }
 
 // planSync is pure: no servers, no globals except the passed data. It returns the actions

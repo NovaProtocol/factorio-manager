@@ -96,7 +96,7 @@ func TestPlanSyncMigrationOnce(t *testing.T) {
 	read := readFor("nauvis",
 		groups(list(req("a", 10)), nil, nil),
 		groups(nil, nil, nil),
-		list(req("a", 4)), nil)
+		nil, nil)
 	read.PlanetCargo = &syncCargoReply{Cargo: platformItemList{}}
 	read.SpaceCargo = &syncCargoReply{Cargo: platformItemList{}}
 	read.PlanetLayout = &syncLayoutReply{Layout: ""}
@@ -108,7 +108,7 @@ func TestPlanSyncMigrationOnce(t *testing.T) {
 	}
 	for _, action := range actions {
 		buffer, ok := action.Groups["buffer"].([]platformRequest)
-		if !ok || len(buffer) != 1 || buffer[0].Count != 6 {
+		if !ok || len(buffer) != 1 || buffer[0].Count != 10 {
 			t.Fatalf("excess was not migrated: %#v", action.Groups["buffer"])
 		}
 		if action.Groups["mark_buffer_migrated"] != true {
