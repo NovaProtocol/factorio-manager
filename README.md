@@ -75,10 +75,11 @@ in solo mode. It writes a matching `mod-list.json` for the built-in and copied m
 withholds the fleet topology from a solo profile; the connector then reports UPS/RAM and accepts
 speed changes, but creates no planet connectors, server selector, custom surfaces or fleet
 research. Control starts only the `nauvis` slot; manual save and save-and-stop operate on that
-one instance. Runtime pages are unavailable and the Autosaves tab is hidden. A modded save whose
-exact builds are not held by the active profile needs those mods added to the profile's `mods/`
-directory before it will open; a vanilla save works immediately. Existing profiles with no
-`type` in `profile.json` are treated as Multi Server.
+one instance. Runtime pages are unavailable and the Autosaves tab is hidden. **Advanced** for a
+solo profile shows one `World` speed row and one `Server Instance`, with custom servers hidden.
+A modded save whose exact builds are not held by the active profile needs those mods added to
+the profile's `mods/` directory before it will open; a vanilla save works immediately. Existing
+profiles with no `type` in `profile.json` are treated as Multi Server.
 
 The interface has four sidebar groups. **Control** is the only start surface: world status,
 start, manual save, save and stop, force stop, and overall host memory. **Profile** is the
@@ -281,10 +282,10 @@ was loaded with **13 mods** and the request-group sync fixes were deployed.
 - Manager image commit at backup time: `367c04d`
 - Image: `factorio-fleet:local`
 - Fleet was stopped for the archive, then restarted and left stopped for the UI review.
-- The backup is the **pre-UI baseline**. Its connector is 0.39.3. The live profile now uses
-  connector **0.39.4**, which adds the read-only platform/player detail calls; loading the
-  baseline archive will therefore report a connector-version conflict. The backup directory
-  remains the exact restore point for the pre-UI world.
+- The backup is the **pre-UI baseline**. Its connector is 0.39.3. The live profiles use
+  connector **0.39.5**, which adds solo mode plus the read-only platform/player detail calls;
+  loading the baseline archive will therefore report a connector-version conflict. The backup
+  directory remains the exact restore point for the pre-UI world.
 
 Backup directory:
 
