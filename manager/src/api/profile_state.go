@@ -92,10 +92,13 @@ func profileDefaultsOfKind(kind string) profile.Defaults {
 	defaults := profileDefaults()
 	defaults.Type = kind
 	if kind == profile.TypeSingle {
-		// A single-server profile is plain Factorio: no connector, no fleet routing.
+		// A single-server profile is plain Factorio: no connector, no fleet routing,
+		// and no fleet-forced pause/autosave rules.
 		defaults.ConnectorName = ""
 		defaults.ConnectorVersion = ""
 		defaults.ConnectorZip = nil
+	} else {
+		defaults.ServerSettings = applyFleetServerSettings(defaults.ServerSettings)
 	}
 	return defaults
 }
@@ -106,7 +109,7 @@ func profileDefaults() profile.Defaults {
 	}
 
 	if raw, err := os.ReadFile(filepath.Join(bundledFactorioDir, "data", "server-settings.example.json")); err == nil {
-		defaults.ServerSettings = withoutUnsafeSettings(raw)
+		defaults.ServerSettings = raw
 	}
 
 	if raw, err := os.ReadFile(filepath.Join(bundledFactorioDir, "data", "map-gen-settings.example.json")); err == nil {
@@ -220,7 +223,7 @@ func CreateProfileHandler(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, "a profile name is lowercase letters, digits and hyphens, up to 63 characters")
 		return
 	}
-	paths, err := profile.Create(body.Name, profileDefaults())
+	paths, err := profile.Create(body.Name, profileDefaultsOfKind(profile.TypeMulti))
 	if err != nil {
 		fail(w, http.StatusConflict, "%s", err)
 		return

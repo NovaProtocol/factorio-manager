@@ -32,17 +32,28 @@ type canonicalSettings struct {
 // on a fleet that is already in step, any of them is the fleet's settings.
 var canonical = &canonicalSettings{}
 
-// withoutUnsafeSettings forces the settings the manager owns, wherever a server-settings.json
-// comes from.
+// withoutUnsafeSettings applies the fleet's rules only to a multi-server profile.
+//
+// A solo world is ordinary Factorio: its pause-on-join, autosave and pause permission are the
+// owner's settings and must survive an edit. A fleet is different: six independent game timers
+// are six moments of one world, and a connector can be paused out from under the other servers.
+func withoutUnsafeSettings(raw json.RawMessage) json.RawMessage {
+	if activeProfileIsSingle() {
+		return raw
+	}
+	return applyFleetServerSettings(raw)
+}
+
+// applyFleetServerSettings forces the settings the manager owns, wherever a fleet's
+// server-settings.json comes from.
 //
 //   - The game's own autosave is off: the manager saves the world on its own timer, and six
 //     game timers are six different moments of one world (see savecycle.go).
 //   - Auto-pause is off: pausing is the manager's decision, not the game's.
 //   - Only admins may pause: a non-admin must not be able to stop the world from the console.
 //
-// Name and description are left alone. They are the manager's, not the settings page's, so the
-// page does not offer them; changing them here would overwrite whatever the manager wrote.
-func withoutUnsafeSettings(raw json.RawMessage) json.RawMessage {
+// Name and description are left alone; a fleet names each node itself in settingsForNode.
+func applyFleetServerSettings(raw json.RawMessage) json.RawMessage {
 	if len(raw) == 0 {
 		return raw
 	}
@@ -129,7 +140,11 @@ func settingsForNode(raw []byte, node nodes.Node) []byte {
 	if err := json.Unmarshal(raw, &settings); err != nil {
 		return raw
 	}
-	settings["name"] = node.Name
+	// A fleet names every node for itself. A solo world is one server, so its configured
+	// listing name and description belong to the owner and are used as written.
+	if !activeProfileIsSingle() {
+		settings["name"] = node.Name
+	}
 
 	encoded, err := json.Marshal(settings)
 	if err != nil {
