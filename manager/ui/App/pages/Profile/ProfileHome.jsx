@@ -42,6 +42,7 @@ const ProfileHome = () => {
                 actions={isAdmin && <Button size="sm" type="success" onClick={() => setCreating(true)}>New profile</Button>}
                 content={
                     <DataTable
+                        size="large"
                         columns={[
                             {
                                 key: "name", label: "Profile", render: profile => (

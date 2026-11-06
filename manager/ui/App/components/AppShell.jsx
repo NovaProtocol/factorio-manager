@@ -16,7 +16,7 @@ const AppShell = () => {
                     user={user}
                     onLogout={logout}/>
             <main className="md:ml-88 px-4 md:px-8 py-8">
-                <div className="mx-auto w-full max-w-screen-2xl">
+                <div className="mx-auto w-full max-w-none">
                     <Outlet/>
                 </div>
                 <Flash/>

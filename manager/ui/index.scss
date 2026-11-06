@@ -133,6 +133,19 @@ html {
   @apply py-2 pr-4 text-sm;
 }
 
+/* The profile pages have few rows and the host has screen space to spare. */
+.table-large .table-head {
+  @apply py-4 pr-6 text-sm font-bold whitespace-nowrap;
+}
+
+.table-large .table-cell {
+  @apply py-5 pr-6 text-base;
+}
+
+.table-large .table-cell:first-child {
+  @apply text-lg;
+}
+
 .tab {
   @apply px-3 py-2 text-sm font-bold bg-gray-light text-black cursor-pointer;
 }

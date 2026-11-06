@@ -2,9 +2,9 @@ import React from "react";
 
 // One table shape for every page: the same header treatment, the same cell spacing, and
 // numbers aligned to the right where a column says so.
-const DataTable = ({columns, rows, rowKey, empty = "Nothing to show yet.", className = ""}) => (
+const DataTable = ({columns, rows, rowKey, empty = "Nothing to show yet.", className = "", size = "normal"}) => (
     <div className={`overflow-x-auto w-full ${className}`}>
-        <table className="w-full">
+        <table className={`w-full ${size === "large" ? "table-large" : ""}`}>
             <thead>
             <tr>
                 {columns.map(column => (
