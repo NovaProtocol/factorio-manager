@@ -45,27 +45,27 @@ const ProfileHome = () => {
                         size="large"
                         columns={[
                             {
-                                key: "name", label: "Profile", render: profile => (
+                                key: "name", label: "Profile", className: "w-[16%]", render: profile => (
                                     <span className={profile.active ? "text-orange" : "text-dirty-white"}>
                                         {profile.name}
                                     </span>
                                 ),
                             },
                             {
-                                key: "active", label: "State", render: profile => (
+                                key: "active", label: "State", className: "w-[10%]", render: profile => (
                                     <StatusBadge tone={profile.active ? "working" : "stopped"}>
                                         {profile.active ? "Active" : "Inactive"}
                                     </StatusBadge>
                                 ),
                             },
-                            {key: "last_played_at", label: "Last played", render: profile => when(profile.last_played_at)},
-                            {key: "mods", label: "Mods", align: "right"},
-                            {key: "live_saves", label: "Live saves", align: "right"},
-                            {key: "autosaves", label: "Autosaves", align: "right"},
-                            {key: "size_bytes", label: "Size", align: "right", render: profile => size(profile.size_bytes)},
+                            {key: "last_played_at", label: "Last played", className: "w-[18%]", render: profile => when(profile.last_played_at)},
+                            {key: "mods", label: "Mods", align: "right", className: "w-[8%]"},
+                            {key: "live_saves", label: "Live saves", align: "right", className: "w-[10%]"},
+                            {key: "autosaves", label: "Autosaves", align: "right", className: "w-[10%]"},
+                            {key: "size_bytes", label: "Size", align: "right", className: "w-[8%]", render: profile => size(profile.size_bytes)},
                             {
-                                key: "actions", label: "", align: "right", render: profile => (
-                                    <div className="flex justify-end gap-3">
+                                key: "actions", label: "", align: "right", className: "w-[20%]", render: profile => (
+                                    <div className="flex flex-wrap justify-end gap-2">
                                         <button className="text-orange hover:text-dirty-white"
                                                 onClick={() => navigate(`/profile/${profile.name}/status`)}>
                                             Open
