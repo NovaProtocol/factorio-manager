@@ -283,6 +283,8 @@ var fleetRoutes = Routes{
 	// game, so it is a fleet route: no node is asked, and none has to exist.
 	{"FleetSettingsReference", "GET", "/fleet/settings/reference", RequireAdmin(FleetSettingsReferenceHandler), false},
 	{"FleetSettingsReferenceGenerate", "POST", "/fleet/settings/reference", RequireAdmin(FleetSettingsReferenceHandler), false},
+	{"FleetDebugChecks", "GET", "/fleet/debug", RequireAdmin(DebugChecksHandler), false},
+	{"FleetDebugRun", "POST", "/fleet/debug/{check}", RequireAdmin(DebugRunHandler), false},
 	// The Fleet's Factorio version: read it, set it (installing it in the manager and telling
 	// every hosted server), and check a typed version for the interface.
 	{"FleetVersion", "GET", "/fleet/version", RequireAdmin(FleetVersionHandler), false},

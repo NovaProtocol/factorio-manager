@@ -14,6 +14,7 @@ import ProfileServerSettings from "./pages/Profile/ProfileServerSettings";
 import ProfileGameSettings from "./pages/Profile/ProfileGameSettings";
 import Autosaves from "./pages/Profile/Autosaves";
 import Advanced from "./pages/Profile/Advanced";
+import Debug from "./pages/Profile/Debug";
 import Logs from "./pages/Logs";
 import RuntimeGate from "./pages/Runtime/RuntimeGate";
 import RuntimeLayout from "./pages/Runtime/RuntimeLayout";
@@ -77,6 +78,7 @@ const App = () => (
                                 <Route path="game-settings" element={<ProfileGameSettings/>}/>
                                 <Route path="autosaves" element={<Autosaves/>}/>
                                 <Route path="advanced" element={<Advanced/>}/>
+                                <Route path="debug" element={<Debug/>}/>
                                 <Route path="runtime" element={<RuntimeLayout/>}>
                                     <Route index element={<Navigate to="research" replace/>}/>
                                     <Route path="research" element={<Research/>}/>
