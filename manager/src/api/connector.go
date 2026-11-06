@@ -209,7 +209,7 @@ func handleConnectorReady(instance, role, version string, protocol int, epoch st
 	if !s.active {
 		s.mu.Unlock()
 		// A restart (or a late first boot) runs the same sync scoped to its planet.
-		safeGo("connector ready resync", func() { runStartupSync(scopeForInstance(instance)) })
+		safeGo("connector ready resync", func() { runStartupSync(scopeForInstance(instance), true, "") })
 		return
 	}
 	if protocol != 2 {
@@ -995,5 +995,5 @@ func reconcileConnectors() {
 	// on one planet and not the other.
 	reconcileMu.Lock()
 	defer reconcileMu.Unlock()
-	runStartupSync("")
+	runStartupSync("", true, "")
 }

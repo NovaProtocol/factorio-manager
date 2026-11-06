@@ -46,7 +46,19 @@ type syncReport struct {
 	Failed    int
 	Conflicts []string
 	Failures  []string
+	Details   []string
 	LastAt    time.Time
+}
+
+func (action syncAction) kind() string {
+	switch {
+	case action.Groups != nil:
+		return "groups"
+	case action.CargoSet:
+		return "cargo"
+	default:
+		return "layout"
+	}
 }
 
 var (
@@ -268,9 +280,9 @@ func executeSyncAction(action syncAction) error {
 	return last
 }
 
-func runStartupSync(scopePlanet string) {
+func runStartupSync(scopePlanet string, fix bool, only string) syncReport {
 	if registry == nil {
-		return
+		return syncReport{LastAt: time.Now().UTC()}
 	}
 	hosted := registry.Hosted()
 	planets := []string{}
@@ -399,11 +411,30 @@ func runStartupSync(scopePlanet string) {
 	}
 
 	actions, conflicts := planSync(reads, migrated)
+	if only != "" {
+		filtered := actions[:0]
+		for _, action := range actions {
+			if action.kind() == only {
+				filtered = append(filtered, action)
+			}
+		}
+		actions = filtered
+	}
 	report := syncReport{Planets: len(reads), Actions: len(actions), Conflicts: conflicts, LastAt: time.Now().UTC()}
 	for _, read := range reads {
 		if read.Failed {
 			report.Failures = append(report.Failures, fmt.Sprintf("%s: %s", read.Planet, read.FailureReason))
 		}
+	}
+	for _, action := range actions {
+		report.Details = append(report.Details,
+			fmt.Sprintf("%s %s %s: %s", action.Server, action.Planet, action.CallName(), action.Reason))
+	}
+	if !fix {
+		lastSyncMu.Lock()
+		lastSyncReport = report
+		lastSyncMu.Unlock()
+		return report
 	}
 	for _, action := range actions {
 		log.Printf("connector sync: %s %s %s: %s", action.Server, action.Planet, action.CallName(), action.Reason)
@@ -445,6 +476,7 @@ func runStartupSync(scopePlanet string) {
 	lastSyncMu.Unlock()
 	log.Printf("connector sync: %d planet(s), %d action(s), %d written, %d failed, %d conflict(s)",
 		report.Planets, report.Actions, report.Written, report.Failed, len(report.Conflicts))
+	return report
 }
 
 func (action syncAction) CallName() string {
