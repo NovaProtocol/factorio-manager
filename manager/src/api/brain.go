@@ -229,7 +229,9 @@ func runPoll() {
 	// and the apply. See connector.go.
 
 	pushTopology()
-	mergeResearch(states)
+	if !activeProfileIsSingle() {
+		mergeResearch(states)
+	}
 
 	// The mod set moves on the same guard: it is pushed when it changed, which
 	// includes the first poll after a restart, so a node that is new or has lost its

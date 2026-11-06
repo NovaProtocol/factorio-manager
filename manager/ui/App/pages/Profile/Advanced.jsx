@@ -74,9 +74,16 @@ const Advanced = () => {
         }
     };
 
+    const displaySpeed = value => {
+        if (value === undefined || value === null) {
+            return "";
+        }
+        const numeric = Number(value);
+        return Number.isFinite(numeric) ? String(Number(numeric.toFixed(3))) : String(value);
+    };
     const draft = server => speeds[server.id] !== undefined
         ? speeds[server.id]
-        : (server.speed === undefined || server.speed === null ? "" : String(server.speed));
+        : displaySpeed(server.speed);
 
     const applySpeeds = async () => {
         const changed = {};
@@ -112,7 +119,9 @@ const Advanced = () => {
         <>
             <Panel
                 title="Factorio version"
-                description="The build the manager and every hosted server use."
+                description={single
+                    ? "The build this world runs."
+                    : "The build the manager and every hosted server use."}
                 content={
                     <>
                         <div className="flex flex-wrap items-end gap-3">
@@ -179,7 +188,7 @@ const Advanced = () => {
                     <>
                         <Button size="sm" isLoading={speedBusy} isDisabled={changedCount === 0}
                                 onClick={applySpeeds}>
-                            Set {changedCount || ""} speed{changedCount === 1 ? "" : "s"}
+                            Set {changedCount || ""} speed{single || changedCount === 1 ? "" : "s"}
                         </Button>
                         {speedResult?.error && <span className="ml-3 text-red">{speedResult.error}</span>}
                         {speedResult?.answer && (

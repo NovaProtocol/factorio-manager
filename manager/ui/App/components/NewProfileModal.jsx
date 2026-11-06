@@ -91,8 +91,8 @@ const NewProfileModal = ({isOpen, close, onCreated}) => {
                                         onClick={() => setKind("single")}>
                                     <p className="text-dirty-white font-bold">Single Server</p>
                                     <p className="hint mt-1">
-                                        One ordinary Factorio instance, no conversion and no connector.
-                                        Runtime pages are not available.
+                                        One ordinary Factorio instance with the connector in solo mode.
+                                        No fleet conversion, planet connectors or runtime pages.
                                     </p>
                                 </button>
                             </div>
