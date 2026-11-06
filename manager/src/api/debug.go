@@ -208,6 +208,46 @@ func debugRequestAudit(loops bool) debugResult {
 	}
 
 	if loops {
+		// The in-game Checks window historically compared only Incoming and Outgoing. Buffer
+		// is a third request group and can duplicate either one; include it here too.
+		addBuffer := func(planet string, groups *syncGroupsReply) {
+			if groups == nil || !groups.Hub {
+				return
+			}
+			incoming := map[string]bool{}
+			outgoing := map[string]bool{}
+			for _, entry := range groups.Incoming {
+				incoming[entry.Item+"|"+entry.Quality] = true
+			}
+			for _, entry := range groups.Outgoing {
+				outgoing[entry.Item+"|"+entry.Quality] = true
+			}
+			for _, entry := range groups.Buffer {
+				key := entry.Item + "|" + entry.Quality
+				other := ""
+				if incoming[key] {
+					other = "incoming"
+				} else if outgoing[key] {
+					other = "outgoing"
+				}
+				if other != "" {
+					result.Details = append(result.Details,
+						fmt.Sprintf("%s: buffer duplicates %s for %s", planet, other, entry.Item+" ("+entry.Quality+")"))
+				}
+			}
+		}
+		if space, known := registry.Get("space"); known {
+			for _, node := range registry.Hosted() {
+				if node.Kind != "planet" {
+					continue
+				}
+				planetGroups, _ := syncReadGroups(node, node.ID)
+				addBuffer(node.ID, planetGroups)
+				spaceGroups, _ := syncReadGroups(space, node.ID)
+				addBuffer(node.ID+" space", spaceGroups)
+			}
+		}
+
 		found := map[string]bool{}
 		for _, item := range platformItems {
 			if padItems[item.planet][item.key] {
