@@ -81,17 +81,21 @@ const ProfileLayout = () => {
         );
     }
 
+    const single = profile.type === "single";
     const tabs = [
         {label: "Status", to: `/profile/${name}/status`},
         {label: "Mods", to: `/profile/${name}/mods`},
         {label: "Server settings", to: `/profile/${name}/settings`},
         {label: "Game settings", to: `/profile/${name}/game-settings`},
-        {label: "Autosaves", to: `/profile/${name}/autosaves`},
+        ...(single ? [] : [{label: "Autosaves", to: `/profile/${name}/autosaves`}]),
         {label: "Advanced", to: `/profile/${name}/advanced`},
     ];
 
     return (
-        <Page title={name} description="The mods, settings, saves and runtime state of this profile.">
+        <Page title={name}
+              description={single
+                  ? "One ordinary Factorio world. No fleet conversion, connector or runtime pages."
+                  : "The mods, settings, saves and runtime state of this profile."}>
             <Tabs items={tabs}/>
             <Outlet/>
         </Page>

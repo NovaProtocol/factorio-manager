@@ -4,10 +4,12 @@ import Panel from "../../components/Panel";
 import StatusBadge, {toneFor} from "../../components/StatusBadge";
 import Tabs from "../../components/Tabs";
 import {Loading} from "../../components/Feedback";
+import {useProfile} from "../../context/ProfileContext";
 import controlResource from "../../../api/resources/control";
 
 const RuntimeLayout = () => {
     const {name} = useParams();
+    const {active} = useProfile();
     const [status, setStatus] = useState(null);
 
     useEffect(() => {
@@ -21,6 +23,16 @@ const RuntimeLayout = () => {
         load();
         return () => timer && clearTimeout(timer);
     }, []);
+
+    if (active?.type === "single") {
+        return (
+            <Panel title="Runtime unavailable" content={
+                <p className="text-gray-light">
+                    This is a Single Server profile. Runtime pages exist only for Multi Server profiles.
+                </p>
+            }/>
+        );
+    }
 
     if (!status) {
         return <Panel title="Runtime" content={<Loading/>}/>;

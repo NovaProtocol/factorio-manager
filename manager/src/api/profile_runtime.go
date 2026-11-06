@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"strconv"
+
+	"github.com/OpenFactorioServerManager/factorio-server-manager/profile"
 )
 
 // Profile-scoped runtime reads. Every one of these is a GET with no game write: the UI can
@@ -18,6 +20,10 @@ func runtimeProfileName(w http.ResponseWriter, r *http.Request) (string, bool) {
 	}
 	if name != activeProfile().Name {
 		fail(w, http.StatusConflict, "profile %q is not active", name)
+		return "", false
+	}
+	if profileKind(name) == profile.TypeSingle {
+		fail(w, http.StatusConflict, "runtime pages are unavailable for a Single Server profile")
 		return "", false
 	}
 	status := buildControlStatus()

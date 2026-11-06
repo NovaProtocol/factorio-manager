@@ -165,6 +165,23 @@ func buildControlStatus() ControlStatus {
 	}
 
 	status.Servers = boardStatuses()
+	single := status.Profile.Type == profile.TypeSingle
+	if single {
+		// A single-server profile has exactly one game. The other slots are not part of
+		// this world, so they must not make the page read Partial or Stopped.
+		one := []FleetServerStatus{}
+		for _, server := range status.Servers {
+			if server.ID != singleNodeID {
+				continue
+			}
+			if server.Running {
+				server.State = "working"
+				server.Identified = true
+			}
+			one = append(one, server)
+		}
+		status.Servers = one
+	}
 	states := map[string]bool{}
 	for _, server := range status.Servers {
 		states[server.State] = true
@@ -194,15 +211,27 @@ func buildControlStatus() ControlStatus {
 	case allRunning:
 		status.State = "working"
 		status.Label = "Working"
-		status.Detail = "Every hosted server is running. Identity is still settling on any server marked starting."
+		if single {
+			status.Detail = "The single server is running."
+		} else {
+			status.Detail = "Every hosted server is running. Identity is still settling on any server marked starting."
+		}
 	case states["starting"]:
 		status.State = "starting"
 		status.Label = "Starting"
-		status.Detail = "The fleet is coming up and has not started every server yet."
+		if single {
+			status.Detail = "The single server is coming up."
+		} else {
+			status.Detail = "The fleet is coming up and has not started every server yet."
+		}
 	case len(status.Servers) == 0 || allServersState(status.Servers, "stopped"):
 		status.State = "stopped"
 		status.Label = "Stopped"
-		status.Detail = "Every server is stopped intentionally."
+		if single {
+			status.Detail = "The single server is stopped intentionally."
+		} else {
+			status.Detail = "Every server is stopped intentionally."
+		}
 	default:
 		status.State = "partial"
 		status.Label = "Partial"

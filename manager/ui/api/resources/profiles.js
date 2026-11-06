@@ -9,9 +9,10 @@ const profiles = {
     deleteChallenge: async name => (await client.post(`/api/profiles/${encodeURIComponent(name)}/delete-challenge`)).data,
     remove: async (name, code) => (await client.delete(`/api/profiles/${encodeURIComponent(name)}`, {data: {code}})).data,
     status: async name => (await client.get(`/api/profiles/${encodeURIComponent(name)}/status`)).data,
-    import: async (name, file, onProgress) => {
+    import: async (name, file, type, onProgress) => {
         const form = new FormData();
         form.append("name", name);
+        form.append("type", type);
         form.append("savefile", file);
 
         const response = await client.post("/api/profiles/import", form, {

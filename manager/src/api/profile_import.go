@@ -23,7 +23,7 @@ func ImportProfileHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	name, raw, filename, err := readProfileUpload(r)
+	name, kind, raw, filename, err := readProfileUpload(r)
 	if err != nil {
 		fail(w, http.StatusBadRequest, "%s", err)
 		return
@@ -36,20 +36,24 @@ func ImportProfileHandler(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, "the uploaded save is empty")
 		return
 	}
+	if kind != profile.TypeSingle {
+		kind = profile.TypeMulti
+	}
 
 	previous := activeProfile()
-	paths, err := profile.Create(name, profileDefaults())
+	paths, err := profile.Create(name, profileDefaultsOfKind(kind))
 	if err != nil {
 		fail(w, http.StatusConflict, "%s", err)
 		return
 	}
 
-	// A profile made from a world needs the mod set that world was made with, not an empty
-	// default one. The active profile is the manager's current set; copy it before the
-	// switch so the converter sees the same mods.
-	if previous.Dir != "" && previous.Dir != paths.Dir {
-		if err := copyModSet(previous, paths); err != nil {
-			log.Printf("profile import: could not copy the mod set: %v", err)
+	if kind == profile.TypeMulti {
+		// A converted profile needs the mod set that world was made with, not an empty
+		// default one. The active profile is the manager's current set.
+		if previous.Dir != "" && previous.Dir != paths.Dir {
+			if err := copyModSet(previous, paths); err != nil {
+				log.Printf("profile import: could not copy the mod set: %v", err)
+			}
 		}
 	}
 
@@ -67,7 +71,25 @@ func ImportProfileHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	if meta, err := profile.LoadMeta(paths); err == nil {
 		meta.ImportedFrom = filename
+		meta.Type = kind
 		_ = profile.SaveMeta(paths, meta)
+	}
+
+	if kind == profile.TypeSingle {
+		// A single-server profile is one ordinary Factorio world. It is not cut into a
+		// fleet, and the existing save is placed directly in the nauvis slot.
+		if err := os.WriteFile(filepath.Join(paths.SavesDir, "nauvis.zip"), raw, 0o644); err != nil {
+			fail(w, http.StatusInternalServerError, "could not write the single-server save: %s", err)
+			return
+		}
+		log.Printf("profile: imported %s into %s as a single-server world", filename, name)
+		WriteResponse(w, map[string]any{
+			"profile": name,
+			"type":    profile.TypeSingle,
+			"save":    "nauvis.zip",
+			"servers": map[string]string{"nauvis": "ok"},
+		})
+		return
 	}
 
 	saveName := strings.TrimSuffix(filepath.Base(filename), ".zip")
@@ -103,14 +125,14 @@ func ImportProfileHandler(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// readProfileUpload takes the profile name and the one save an import carries.
-func readProfileUpload(r *http.Request) (string, []byte, string, error) {
+// readProfileUpload takes the profile name, kind and the one save an import carries.
+func readProfileUpload(r *http.Request) (string, string, []byte, string, error) {
 	reader, err := r.MultipartReader()
 	if err != nil {
-		return "", nil, "", fmt.Errorf("cannot read the upload: %w", err)
+		return "", "", nil, "", fmt.Errorf("cannot read the upload: %w", err)
 	}
 
-	name, filename := "", ""
+	name, filename, kind := "", "", profile.TypeMulti
 	var raw []byte
 	for {
 		part, err := reader.NextPart()
@@ -118,31 +140,36 @@ func readProfileUpload(r *http.Request) (string, []byte, string, error) {
 			break
 		}
 		if err != nil {
-			return "", nil, "", fmt.Errorf("cannot read the upload: %w", err)
+			return "", "", nil, "", fmt.Errorf("cannot read the upload: %w", err)
 		}
 
 		switch part.FormName() {
 		case "name":
 			value, _ := io.ReadAll(io.LimitReader(part, 1024))
 			name = strings.TrimSpace(string(value))
+		case "type":
+			value, _ := io.ReadAll(io.LimitReader(part, 100))
+			if strings.TrimSpace(string(value)) == profile.TypeSingle {
+				kind = profile.TypeSingle
+			}
 		case "savefile":
 			filename = filepath.Base(part.FileName())
 			raw, err = io.ReadAll(part)
 			if err != nil {
 				part.Close()
-				return "", nil, "", fmt.Errorf("cannot read the uploaded save: %w", err)
+				return "", "", nil, "", fmt.Errorf("cannot read the uploaded save: %w", err)
 			}
 		}
 		part.Close()
 	}
 
 	if name == "" {
-		return "", nil, "", fmt.Errorf("a profile name is required")
+		return "", "", nil, "", fmt.Errorf("a profile name is required")
 	}
 	if len(raw) == 0 {
-		return "", nil, "", fmt.Errorf("no save file in the upload")
+		return "", "", nil, "", fmt.Errorf("no save file in the upload")
 	}
-	return name, raw, filename, nil
+	return name, kind, raw, filename, nil
 }
 
 // copyModSet copies the zips and the manager manifest from one profile to another. Packs
