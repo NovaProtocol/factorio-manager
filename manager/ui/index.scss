@@ -134,12 +134,16 @@ html {
 }
 
 /* The profile pages have few rows and the host has screen space to spare. */
+.table-large {
+  table-layout: fixed;
+}
+
 .table-large .table-head {
-  @apply py-4 pr-6 text-sm font-bold whitespace-nowrap;
+  @apply py-4 pr-4 text-sm font-bold;
 }
 
 .table-large .table-cell {
-  @apply py-5 pr-6 text-base;
+  @apply py-5 pr-4 text-base;
 }
 
 .table-large .table-cell:first-child {

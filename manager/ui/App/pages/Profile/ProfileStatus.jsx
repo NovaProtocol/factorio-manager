@@ -119,27 +119,27 @@ const ProfileStatus = () => {
                     <DataTable
                         size="large"
                         columns={[
-                            {key: "id", label: "Server"},
+                            {key: "id", label: "Server", className: "w-[14%]"},
                             {
-                                key: "state", label: "State", render: server => (
+                                key: "state", label: "State", className: "w-[12%]", render: server => (
                                     <StatusBadge tone={toneFor(server.state)}>{server.state}</StatusBadge>
                                 ),
                             },
-                            {key: "expected", label: "Expected", render: server => server.expected || "—"},
+                            {key: "expected", label: "Expected", className: "w-[12%]", render: server => server.expected || "—"},
                             {
-                                key: "ram_mib", label: "RAM", align: "right",
+                                key: "ram_mib", label: "RAM", align: "right", className: "w-[10%]",
                                 render: server => server.ram_mib ? `${Math.round(server.ram_mib)} MiB` : "—",
                             },
                             {
-                                key: "ups", label: "UPS", align: "right",
+                                key: "ups", label: "UPS", align: "right", className: "w-[8%]",
                                 render: server => server.ups == null ? "—" : Math.round(server.ups),
                             },
                             {
-                                key: "players", label: "Players", align: "right",
+                                key: "players", label: "Players", align: "right", className: "w-[10%]",
                                 render: server => (server.players || []).length || "—",
                             },
-                            {key: "tick", label: "Tick", align: "right", render: server => server.tick ?? "—"},
-                            {key: "address", label: "Address", render: server => server.address || "—"},
+                            {key: "tick", label: "Tick", align: "right", className: "w-[12%]", render: server => server.tick ?? "—"},
+                            {key: "address", label: "Address", className: "w-[22%]", render: server => server.address || "—"},
                         ]}
                         rows={rows}
                         rowKey={server => server.id}
