@@ -50,21 +50,23 @@ func TestPlanSyncOwnership(t *testing.T) {
 	}
 }
 
-func TestPlanSyncBufferConflict(t *testing.T) {
+func TestPlanSyncClearsRetiredBuffer(t *testing.T) {
 	read := readFor("nauvis",
 		groups(nil, nil, list(req("a", 1))),
 		groups(nil, nil, list(req("b", 1))),
 		nil, nil)
 	actions, conflicts := planSync([]syncRead{read}, nil)
-	if len(conflicts) != 1 {
-		t.Fatalf("want one conflict, got %v", conflicts)
+	if len(conflicts) != 0 {
+		t.Fatalf("the retired buffer must not report a conflict: %v", conflicts)
 	}
-	if len(actions) != 1 || actions[0].Server != "nauvis" {
-		t.Fatalf("only the planet copy should be corrected: %#v", actions)
+	if len(actions) != 2 {
+		t.Fatalf("both sides must be cleared: %#v", actions)
 	}
-	buffer, ok := actions[0].Groups["buffer"].([]platformRequest)
-	if !ok || len(buffer) != 1 || buffer[0].Item != "b" {
-		t.Fatalf("space buffer did not win: %#v", actions[0].Groups["buffer"])
+	for _, action := range actions {
+		buffer, ok := action.Groups["buffer"].([]platformRequest)
+		if !ok || len(buffer) != 0 {
+			t.Fatalf("buffer was not cleared: %#v", action.Groups["buffer"])
+		}
 	}
 }
 
@@ -92,7 +94,7 @@ func TestPlanSyncFailedReadSkipsWrites(t *testing.T) {
 	}
 }
 
-func TestPlanSyncMigrationOnce(t *testing.T) {
+func TestPlanSyncNeverMigratesExcess(t *testing.T) {
 	read := readFor("nauvis",
 		groups(list(req("a", 10)), nil, nil),
 		groups(nil, nil, nil),
@@ -103,24 +105,9 @@ func TestPlanSyncMigrationOnce(t *testing.T) {
 	read.SpaceLayout = &syncLayoutReply{Layout: ""}
 
 	actions, _ := planSync([]syncRead{read}, nil)
-	if len(actions) != 2 {
-		t.Fatalf("want 2 migration actions, got %d", len(actions))
-	}
 	for _, action := range actions {
-		buffer, ok := action.Groups["buffer"].([]platformRequest)
-		if !ok || len(buffer) != 1 || buffer[0].Count != 10 {
-			t.Fatalf("excess was not migrated: %#v", action.Groups["buffer"])
-		}
-		if action.Groups["mark_buffer_migrated"] != true {
-			t.Fatal("migration did not mark the planet")
-		}
-	}
-
-	migrated := map[string]bool{"nauvis": true}
-	actions, _ = planSync([]syncRead{read}, migrated)
-	for _, action := range actions {
-		if action.Groups["mark_buffer_migrated"] == true {
-			t.Fatal("migration ran twice")
+		if buffer, ok := action.Groups["buffer"]; ok {
+			t.Fatalf("excess was migrated into buffer: %#v", buffer)
 		}
 	}
 }

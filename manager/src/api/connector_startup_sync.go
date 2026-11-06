@@ -116,54 +116,6 @@ func normalizeItems(list platformItemList) platformItemList {
 	return out
 }
 
-func copyRequest(entry platformRequest, count int64) platformRequest {
-	out := entry
-	out.Count = count
-	return out
-}
-
-// The migration's excess: an old hand-made hub request above the derived truth becomes
-// Buffer, once. It never runs twice for a planet.
-func migrationBuffer(read syncRead) platformRequestList {
-	var out platformRequestList
-	excess := func(list, truth platformRequestList) {
-		truthCounts := map[string]int64{}
-		for _, entry := range truth {
-			truthCounts[entry.Item+"|"+entry.Quality] = entry.Count
-		}
-		for _, entry := range list {
-			if extra := entry.Count - truthCounts[entry.Item+"|"+entry.Quality]; extra > 0 {
-				out = append(out, copyRequest(entry, extra))
-			}
-		}
-	}
-	if read.PlanetGroups != nil {
-		excess(read.PlanetGroups.Incoming, read.Incoming)
-		excess(read.PlanetGroups.Outgoing, read.Outgoing)
-	}
-	if read.SpaceGroups != nil {
-		excess(read.SpaceGroups.Incoming, read.Incoming)
-		excess(read.SpaceGroups.Outgoing, read.Outgoing)
-	}
-
-	// Never migrate an item that is already a live canonical request. Doing so put the
-	// same item in Buffer and Incoming, which is a request loop, not a useful archive.
-	live := map[string]bool{}
-	for _, entry := range read.Incoming {
-		live[entry.Item+"|"+entry.Quality] = true
-	}
-	for _, entry := range read.Outgoing {
-		live[entry.Item+"|"+entry.Quality] = true
-	}
-	kept := out[:0]
-	for _, entry := range out {
-		if !live[entry.Item+"|"+entry.Quality] {
-			kept = append(kept, entry)
-		}
-	}
-	return kept
-}
-
 // planSync is pure: no servers, no globals except the passed data. It returns the actions
 // and the conflicts; every action carries the full list it writes.
 func planSync(reads []syncRead, migrated map[string]bool) ([]syncAction, []string) {
@@ -177,26 +129,24 @@ func planSync(reads []syncRead, migrated map[string]bool) ([]syncAction, []strin
 		incoming := read.Incoming
 		outgoing := read.Outgoing
 
-		buffer := read.SpaceGroups.Buffer
-		if len(buffer) == 0 {
-			buffer = read.PlanetGroups.Buffer
-		} else if len(read.PlanetGroups.Buffer) > 0 && !sameRequestList(buffer, read.PlanetGroups.Buffer) {
-			conflicts = append(conflicts, read.Planet+": buffer differs on both sides; space wins")
-		}
-
+		// Buffer is retired. It was only ever populated by the old migration, and that
+		// migration turned surplus request counts into duplicate Incoming/Outgoing entries:
+		// a request loop the game can never satisfy. Clear it on both sides instead of
+		// preserving it or creating a new one.
 		mark := false
-		if !migrated[read.Planet] && len(read.PlanetGroups.Buffer) == 0 && len(read.SpaceGroups.Buffer) == 0 {
-			if migratedBuffer := migrationBuffer(read); len(migratedBuffer) > 0 {
-				buffer = migratedBuffer
-				mark = true
-			}
+		buffer := platformRequestList{}
+		if len(read.PlanetGroups.Buffer) > 0 {
+			mark = true
+		}
+		if len(read.SpaceGroups.Buffer) > 0 {
+			mark = true
 		}
 
 		planetLists := map[string]any{}
 		if !sameRequestList(read.PlanetGroups.Outgoing, outgoing) {
 			planetLists["outgoing"] = sendList(outgoing)
 		}
-		if !sameRequestList(read.PlanetGroups.Buffer, buffer) {
+		if len(read.PlanetGroups.Buffer) > 0 {
 			planetLists["buffer"] = sendList(buffer)
 		}
 		if mark {
@@ -213,7 +163,7 @@ func planSync(reads []syncRead, migrated map[string]bool) ([]syncAction, []strin
 		if !sameRequestList(read.SpaceGroups.Incoming, incoming) {
 			spaceLists["incoming"] = sendList(incoming)
 		}
-		if !sameRequestList(read.SpaceGroups.Buffer, buffer) {
+		if len(read.SpaceGroups.Buffer) > 0 {
 			spaceLists["buffer"] = sendList(buffer)
 		}
 		if mark {
