@@ -84,8 +84,9 @@ rename and the eight-digit-code delete flow. A Single Server profile omits the A
 **Logs** is the manager and every server in one reading pane. **Runtime** is a gate:
 when the fleet is stopped it says "Server not running"; when it is running it redirects to
 `/profile/<active>/runtime/research`, with read-only research, planets, platforms and players
-pages. A Single Server profile gets an explicit "Runtime unavailable" page instead. The profile
-selector lives in the header; no selected profile means Start is disabled.
+pages. A Single Server profile hides the Runtime navigation item and shows an explicit “Runtime
+unavailable” page if the route is opened directly. The profile selector lives in the header; no
+selected profile means Start is disabled.
 
 ## What it does that one server cannot
 
