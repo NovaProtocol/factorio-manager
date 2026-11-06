@@ -2,6 +2,8 @@ package api
 
 import (
 	"archive/zip"
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log"
@@ -11,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/OpenFactorioServerManager/factorio-server-manager/factorio"
 	"github.com/OpenFactorioServerManager/factorio-server-manager/profile"
 )
 
@@ -47,6 +50,7 @@ func ImportProfileHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	var singleMods ModSet
 	if kind == profile.TypeMulti {
 		// A converted profile needs the mod set that world was made with, not an empty
 		// default one. The active profile is the manager's current set.
@@ -54,6 +58,15 @@ func ImportProfileHandler(w http.ResponseWriter, r *http.Request) {
 			if err := copyModSet(previous, paths); err != nil {
 				log.Printf("profile import: could not copy the mod set: %v", err)
 			}
+		}
+	} else {
+		// A single-server world is not converted, but it still needs the mods its save
+		// was made with. Copy only the archives the save names, and never the connector.
+		header, err := saveHeaderFromBytes(raw)
+		if err != nil {
+			log.Printf("profile import: could not read the save's mod list: %v", err)
+		} else {
+			singleMods = copySaveMods(previous, paths, header.Mods)
 		}
 	}
 
@@ -64,6 +77,11 @@ func ImportProfileHandler(w http.ResponseWriter, r *http.Request) {
 	setCurrentProfile(paths)
 	resetForProfile()
 	ensureModSet()
+	if kind == profile.TypeSingle && len(singleMods.Mods) > 0 {
+		if err := saveModSet(singleMods); err != nil {
+			log.Printf("profile import: could not write the single-server mod set: %v", err)
+		}
+	}
 
 	if err := os.WriteFile(filepath.Join(paths.Dir, "original_save.zip"), raw, 0o644); err != nil {
 		fail(w, http.StatusInternalServerError, "could not keep the uploaded save: %s", err)
@@ -213,6 +231,129 @@ func copyModSet(from, to profile.Paths) error {
 		}
 	}
 	return nil
+}
+
+// saveHeaderFromBytes reads level.dat out of an uploaded save. A single-server import
+// needs the save's own mod list before the manager can decide what to copy; it does not
+// need to start a game or convert the world to find that out.
+func saveHeaderFromBytes(raw []byte) (factorio.SaveHeader, error) {
+	var header factorio.SaveHeader
+
+	reader, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
+	if err != nil {
+		return header, fmt.Errorf("the save archive cannot be opened: %w", err)
+	}
+
+	var firstErr error
+	for _, member := range []string{"level.dat", "level-init.dat"} {
+		for _, file := range reader.File {
+			if file.Name != member {
+				continue
+			}
+			handle, err := file.Open()
+			if err != nil {
+				firstErr = err
+				continue
+			}
+			err = header.ReadHeader(handle)
+			handle.Close()
+			if err == nil {
+				return header, nil
+			}
+			firstErr = err
+		}
+	}
+	if firstErr == nil {
+		firstErr = fmt.Errorf("the save has no level.dat")
+	}
+	return header, firstErr
+}
+
+// copySaveMods copies the exact archives a save names from the active profile, except the
+// fleet connector. It also writes a mod-list.json containing the built-in mods and the
+// copies, so Factorio does not start with a fleet's list pointing at files this profile
+// deliberately does not have.
+func copySaveMods(from, to profile.Paths, required []factorio.Mod) ModSet {
+	copied := ModSet{Mods: []FleetMod{}}
+	if from.Dir == "" || from.Dir == to.Dir || len(required) == 0 {
+		return copied
+	}
+	if err := os.MkdirAll(to.ModsDir, 0o755); err != nil {
+		log.Printf("profile import: could not make the single-server mods directory: %v", err)
+		return copied
+	}
+
+	sourceSet := map[string]FleetMod{}
+	for _, mod := range loadModSet().Mods {
+		sourceSet[mod.Name] = mod
+	}
+
+	builtin := map[string]bool{
+		"base": true, "space-age": true, "elevated-rails": true,
+		"quality": true, "recycler": true,
+	}
+	seen := map[string]bool{}
+	for _, mod := range required {
+		name := mod.Name
+		version := mod.Version.String()
+		if name == "" || builtin[name] || name == connectorMod || seen[name] {
+			continue
+		}
+		seen[name] = true
+
+		fleet, known := sourceSet[name]
+		if !known {
+			log.Printf("profile import: single-server save needs %s %s, but the active profile does not have it", name, version)
+			continue
+		}
+
+		source := filepath.Join(from.ModsDir, fmt.Sprintf("%s_%s.zip", name, version))
+		if _, err := os.Stat(source); err != nil {
+			// The save may name a build the active set has since moved past. Prefer the
+			// exact build and skip rather than putting a different version under its name.
+			log.Printf("profile import: single-server save needs %s %s, which the active profile does not hold", name, version)
+			continue
+		}
+		target := filepath.Join(to.ModsDir, filepath.Base(source))
+		if err := copyFile(source, target); err != nil {
+			log.Printf("profile import: could not copy %s: %v", filepath.Base(source), err)
+			continue
+		}
+
+		fleet.Enabled = true
+		copied.Mods = append(copied.Mods, fleet)
+	}
+
+	entries := []struct {
+		Name    string `json:"name"`
+		Enabled bool   `json:"enabled"`
+	}{
+		{Name: "base", Enabled: true},
+		{Name: "elevated-rails", Enabled: true},
+		{Name: "quality", Enabled: true},
+		{Name: "recycler", Enabled: true},
+		{Name: "space-age", Enabled: true},
+	}
+	for _, mod := range copied.Mods {
+		entries = append(entries, struct {
+			Name    string `json:"name"`
+			Enabled bool   `json:"enabled"`
+		}{Name: mod.Name, Enabled: true})
+	}
+	encoded, err := json.MarshalIndent(struct {
+		Mods []struct {
+			Name    string `json:"name"`
+			Enabled bool   `json:"enabled"`
+		} `json:"mods"`
+	}{Mods: entries}, "", "  ")
+	if err == nil {
+		if err := os.WriteFile(filepath.Join(to.ModsDir, "mod-list.json"), encoded, 0o644); err != nil {
+			log.Printf("profile import: could not write the single-server mod list: %v", err)
+		}
+	}
+
+	log.Printf("profile import: single-server world needs %d mods, copied %d", len(required), len(copied.Mods))
+	return copied
 }
 
 func copyFile(source, target string) error {
