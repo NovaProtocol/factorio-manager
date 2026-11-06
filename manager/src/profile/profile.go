@@ -550,13 +550,20 @@ func SyncRuntime(paths Paths, instance, serverName, installDir string) error {
 	if raw, err := os.ReadFile(paths.Settings); err == nil {
 		_ = json.Unmarshal(raw, &settings)
 	}
-	settings["name"] = serverName
-	settings["autosave_interval"] = 0
-	settings["auto_pause"] = false
-	settings["auto_pause_when_players_connect"] = false
-	settings["only_admins_can_pause_the_game"] = true
-	if _, ok := settings["description"]; !ok {
-		settings["description"] = "managed by the fleet manager"
+
+	// A fleet owns the pause/autosave rules and each node's listing name. A solo profile is
+	// ordinary Factorio: its server-settings.json is already the owner's answer, so the
+	// runtime copy must not overwrite it with fleet rules.
+	meta, _ := LoadMeta(paths)
+	if meta.Kind() == TypeMulti {
+		settings["name"] = serverName
+		settings["autosave_interval"] = 0
+		settings["auto_pause"] = false
+		settings["auto_pause_when_players_connect"] = false
+		settings["only_admins_can_pause_the_game"] = true
+		if _, ok := settings["description"]; !ok {
+			settings["description"] = "managed by the fleet manager"
+		}
 	}
 	encoded, err := json.MarshalIndent(settings, "", "  ")
 	if err != nil {
