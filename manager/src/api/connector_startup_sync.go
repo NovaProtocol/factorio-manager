@@ -67,15 +67,18 @@ var (
 )
 
 func sameItems(a, b platformItemList) bool {
-	if len(a) != len(b) {
-		return false
-	}
+	// A hub dump is a list of stacks, not a list of item types: the same item can appear
+	// many times. Comparing one stack's count made a full hub look permanently different and
+	// planned the same cargo correction on every sweep.
 	counts := map[string]int64{}
 	for _, entry := range a {
-		counts[entry.Item+"|"+entry.Quality] = entry.Count
+		counts[entry.Item+"|"+entry.Quality] += entry.Count
 	}
 	for _, entry := range b {
-		if counts[entry.Item+"|"+entry.Quality] != entry.Count {
+		counts[entry.Item+"|"+entry.Quality] -= entry.Count
+	}
+	for _, remaining := range counts {
+		if remaining != 0 {
 			return false
 		}
 	}
@@ -218,18 +221,24 @@ func diffRequests(old, new platformRequestList) string {
 func diffCargoItems(old, new platformItemList) string {
 	before := map[string]int64{}
 	for _, entry := range old {
-		before[entry.Item+"|"+entry.Quality] = entry.Count
+		before[entry.Item+"|"+entry.Quality] += entry.Count
+	}
+	after := map[string]int64{}
+	for _, entry := range new {
+		after[entry.Item+"|"+entry.Quality] += entry.Count
 	}
 	var parts []string
-	for _, entry := range new {
-		key := entry.Item + "|" + entry.Quality
-		if was := before[key]; was != entry.Count {
-			parts = append(parts, fmt.Sprintf("set %s to %d", key, entry.Count))
+	for key, count := range after {
+		if was, seen := before[key]; seen && was != count {
+			parts = append(parts, fmt.Sprintf("set %s to %d", key, count))
+		} else if !seen {
+			parts = append(parts, fmt.Sprintf("add %s x%d", key, count))
 		}
-		delete(before, key)
 	}
 	for key := range before {
-		parts = append(parts, "delete "+key)
+		if _, still := after[key]; !still {
+			parts = append(parts, "delete "+key)
+		}
 	}
 	sort.Strings(parts)
 	return joinReason(parts)
