@@ -326,3 +326,7 @@ See `manager/LICENSE.md` for the manager, which is a fork of
 and `documentation/node/README.md` for the node master.
 
 **Landing-pad requests.** A change on a planet's cargo landing pad updates that planet's owned Incoming list. The manager mirrors the owner's list directly to the space connector's `Space to <planet>` group; it does not gate that on the two sides' Lamport clocks, which advance independently.
+
+## Debug page
+
+`/profile/<name>/debug` (admin) runs the same reads and plan as a fleet start. It exposes **Check** and **Check and fix** for the full connector sweep, request parity, inventory parity and bay layout, plus read-only audits for request loops, unfiltered platform requests, server health, telemetry and solo mode. Loop and unfiltered-request checks are check-only: deleting or re-sourcing a player's request is not automatic. Generated connector platforms and request groups use a leading `~` so they sort below player-created items.
