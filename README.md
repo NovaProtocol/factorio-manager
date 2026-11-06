@@ -324,3 +324,5 @@ the instance API that the manager starts internally.
 See `manager/LICENSE.md` for the manager, which is a fork of
 [OpenFactorioServerManager/factorio-server-manager](https://github.com/OpenFactorioServerManager/factorio-server-manager),
 and `documentation/node/README.md` for the node master.
+
+**Landing-pad requests.** A change on a planet's cargo landing pad updates that planet's owned Incoming list. The manager mirrors the owner's list directly to the space connector's `Space to <planet>` group; it does not gate that on the two sides' Lamport clocks, which advance independently.
