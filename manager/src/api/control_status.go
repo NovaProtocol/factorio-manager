@@ -174,6 +174,9 @@ func buildControlStatus() ControlStatus {
 			if server.ID != singleNodeID {
 				continue
 			}
+			// The one process is the whole save, not just the Nauvis surface. The node id
+			// stays internal; the interface should not name a planet for a solo world.
+			server.Name = "World"
 			if server.Running {
 				server.State = "working"
 				server.Identified = true
