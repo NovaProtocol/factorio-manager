@@ -117,6 +117,7 @@ const ProfileStatus = () => {
                 flush={true}
                 content={
                     <DataTable
+                        size="large"
                         columns={[
                             {key: "id", label: "Server"},
                             {
