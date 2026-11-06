@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -83,6 +84,36 @@ func sameItems(a, b platformItemList) bool {
 		}
 	}
 	return true
+}
+
+func normalizeItems(list platformItemList) platformItemList {
+	type itemMeta struct {
+		Quality string
+		Count   int64
+	}
+	counts := map[string]itemMeta{}
+	for _, entry := range list {
+		if entry.Count <= 0 {
+			continue
+		}
+		key := entry.Item + "|" + entry.Quality
+		meta := counts[key]
+		meta.Quality = entry.Quality
+		meta.Count += entry.Count
+		counts[key] = meta
+	}
+	keys := make([]string, 0, len(counts))
+	for key := range counts {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	out := make(platformItemList, 0, len(keys))
+	for _, key := range keys {
+		item, _, _ := strings.Cut(key, "|")
+		meta := counts[key]
+		out = append(out, platformItem{Item: item, Quality: meta.Quality, Count: meta.Count})
+	}
+	return out
 }
 
 func copyRequest(entry platformRequest, count int64) platformRequest {
@@ -182,7 +213,7 @@ func planSync(reads []syncRead, migrated map[string]bool) ([]syncAction, []strin
 		// Cargo: the existing pre-sync rule is the planet side's cargo (preferPlanet).
 		if read.PlanetCargo != nil && read.SpaceCargo != nil && !sameItems(read.PlanetCargo.Cargo, read.SpaceCargo.Cargo) {
 			actions = append(actions, syncAction{
-				Server: "space", Planet: read.Planet, Cargo: read.PlanetCargo.Cargo, CargoSet: true,
+				Server: "space", Planet: read.Planet, Cargo: normalizeItems(read.PlanetCargo.Cargo), CargoSet: true,
 				Reason: "cargo: " + diffCargoItems(read.SpaceCargo.Cargo, read.PlanetCargo.Cargo),
 			})
 		}
