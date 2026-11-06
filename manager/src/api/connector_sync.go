@@ -314,10 +314,6 @@ func mirrorConnectorState(state connectorState) {
 	connectorOwnerMu.Lock()
 	incoming := connectorIncoming[state.Planet]
 	outgoing := connectorOutgoing[state.Planet]
-	otherBuffer := connectorBufferP[state.Planet]
-	if state.Role == "planet" {
-		otherBuffer = connectorBufferS[state.Planet]
-	}
 	connectorOwnerMu.Unlock()
 
 	other, hasOther := connectorTarget(state.Role, state.Planet)
@@ -338,15 +334,6 @@ func mirrorConnectorState(state connectorState) {
 				logConnectorSync("correction", state.Planet, same.ID, err)
 			}
 		}
-	}
-
-	// Buffer: the higher clock wins; a tie goes to space.
-	wins := state.Clock > otherBuffer.clock
-	if state.Clock == otherBuffer.clock && state.Role == "space" {
-		wins = true
-	}
-	if wins {
-		lists["buffer"] = sendList(state.Buffer)
 	}
 
 	if hasOther && len(lists) > 0 {
