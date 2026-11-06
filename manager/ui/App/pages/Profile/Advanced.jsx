@@ -6,9 +6,13 @@ import DataTable from "../../components/DataTable";
 import Addresses from "../../views/ServerSettings/components/Addresses";
 import fleetResource from "../../../api/resources/fleet";
 import {useFleet} from "../../context/FleetContext";
+import {useProfile} from "../../context/ProfileContext";
 
 const Advanced = () => {
     const fleet = useFleet();
+    const {active} = useProfile();
+    const single = active?.type === "single";
+    const hosted = single ? fleet.hosted.filter(server => server.id === "nauvis") : fleet.hosted;
     const [version, setVersion] = useState("");
     const [versionState, setVersionState] = useState(null);
     const [versionCheck, setVersionCheck] = useState(null);
@@ -76,7 +80,7 @@ const Advanced = () => {
 
     const applySpeeds = async () => {
         const changed = {};
-        fleet.hosted.forEach(server => {
+        hosted.forEach(server => {
             const value = speeds[server.id];
             if (value === undefined || String(value).trim() === "" || String(server.speed) === String(value)) {
                 return;
@@ -99,7 +103,7 @@ const Advanced = () => {
         }
     };
 
-    const changedCount = fleet.hosted.filter(server => {
+    const changedCount = hosted.filter(server => {
         const value = speeds[server.id];
         return value !== undefined && String(value).trim() !== "" && String(server.speed) !== String(value);
     }).length;
@@ -147,12 +151,17 @@ const Advanced = () => {
 
             <Panel
                 title="Simulation speed"
-                description="Per server, because each running game pays for its own."
+                description={single
+                    ? "The speed of this world's one running game."
+                    : "Per server, because each running game pays for its own."}
                 flush={true}
                 content={
                     <DataTable
                         columns={[
-                            {key: "id", label: "Server"},
+                            {
+                                key: "id", label: single ? "World" : "Server",
+                                render: server => single ? "World" : server.id,
+                            },
                             {
                                 key: "speed", label: "Speed", align: "right", render: server => (
                                     <input className="form-control w-24 text-black" type="number" step="0.1"
@@ -161,7 +170,7 @@ const Advanced = () => {
                                 ),
                             },
                         ]}
-                        rows={fleet.hosted}
+                        rows={hosted}
                         rowKey={server => server.id}
                         empty="No server has answered yet."
                     />
@@ -182,7 +191,7 @@ const Advanced = () => {
                 }
             />
 
-            <Addresses/>
+            <Addresses single={single}/>
         </>
     );
 };

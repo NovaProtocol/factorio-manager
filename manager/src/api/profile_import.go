@@ -286,11 +286,11 @@ func archiveVersion(version factorio.Version) string {
 // deliberately does not have.
 func copySaveMods(from, to profile.Paths, required []factorio.Mod) ModSet {
 	copied := ModSet{Mods: []FleetMod{}}
-	if from.Dir == "" || from.Dir == to.Dir || len(required) == 0 {
-		return copied
-	}
 	if err := os.MkdirAll(to.ModsDir, 0o755); err != nil {
 		log.Printf("profile import: could not make the single-server mods directory: %v", err)
+		return copied
+	}
+	if from.Dir == "" || from.Dir == to.Dir {
 		return copied
 	}
 
@@ -334,6 +334,28 @@ func copySaveMods(from, to profile.Paths, required []factorio.Mod) ModSet {
 		fleet.Version = version
 		fleet.Enabled = true
 		copied.Mods = append(copied.Mods, fleet)
+	}
+
+	// A solo world keeps the connector for telemetry and speed control. It is not one of
+	// the save's requirements, and copySaveMods deliberately excluded it from that loop.
+	connector := sourceSet[connectorMod]
+	// Prefer the manager's own copy: it is the one the manager keeps current, while an
+	// active profile can still carry an older connector build.
+	connectorSource := filepath.Join(statePath("mods"), fmt.Sprintf("%s_%s.zip", connectorMod, connectorVersion))
+	if _, err := os.Stat(connectorSource); err != nil {
+		connectorSource = filepath.Join(from.ModsDir, fmt.Sprintf("%s_%s.zip", connectorMod, connectorVersion))
+	}
+	if _, err := os.Stat(connectorSource); err == nil {
+		if err := copyFile(connectorSource, filepath.Join(to.ModsDir, filepath.Base(connectorSource))); err != nil {
+			log.Printf("profile import: could not add the solo connector: %v", err)
+		} else {
+			connector.Name = connectorMod
+			connector.Version = connectorVersion
+			connector.Enabled = true
+			copied.Mods = append(copied.Mods, connector)
+		}
+	} else {
+		log.Printf("profile import: the solo connector archive is missing")
 	}
 
 	entries := []struct {

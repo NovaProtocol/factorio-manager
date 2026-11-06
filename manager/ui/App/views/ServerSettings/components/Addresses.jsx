@@ -12,7 +12,7 @@ import {instanceName} from "./names";
 // one a player's game should be handed. That choice belongs here, per instance. The internal
 // checkbox says whether this manager hosts the instance at all; an external one is assumed to
 // exist and work.
-const Addresses = () => {
+const Addresses = ({single = false}) => {
     const [instances, setInstances] = useState([]);
     const [draft, setDraft] = useState({});
     const [saving, setSaving] = useState(null);
@@ -54,21 +54,26 @@ const Addresses = () => {
         });
     };
 
-    const core = instances.filter(instance => instance.kind !== "custom");
-    const custom = instances.filter(instance => instance.kind === "custom");
-    const planets = instances.filter(instance => instance.kind === "planet").map(instance => instance.id);
+    const core = instances
+        .filter(instance => instance.kind !== "custom")
+        .filter(instance => !single || instance.id === "nauvis");
+    const custom = single ? [] : instances.filter(instance => instance.kind === "custom");
+    const planets = single ? [] : instances
+        .filter(instance => instance.kind === "planet")
+        .map(instance => instance.id);
+    const nameOf = instance => single ? "World" : instanceName(instance);
 
     return (
         <>
             <Panel
                 className="mb-6"
-                title="Server Instances"
+                title={single ? "Server Instance" : "Server Instances"}
                 content={
                     <>
                         {error && <p className="mb-4 text-red">{error}</p>}
                         {core.map(instance => (
                             <div key={instance.id} className="flex flex-wrap items-center mb-2">
-                                <span className="w-40 shrink-0">{instanceName(instance)}</span>
+                                <span className="w-40 shrink-0">{nameOf(instance)}</span>
                                 <input
                                     className="shadow appearance-none border py-1 px-2 text-black mr-2 w-64"
                                     value={draft[instance.id] === undefined ? "" : draft[instance.id]}
@@ -96,21 +101,23 @@ const Addresses = () => {
                     </>
                 }
             />
-            <ConfirmDialog
-                title="Make this instance external?"
-                content={
-                    <p>
-                        The manager will stop supervising {confirm ? instanceName(confirm) : "this server"}
-                        {" "}and assume an instance exists at its address. Its container is stopped, not
-                        deleted, so this can be undone.
-                    </p>
-                }
-                isOpen={confirm !== null}
-                close={() => setConfirm(null)}
-                onSuccess={() => setInternal(confirm, false)}
-                confirmLabel="Make external"
-            />
-            <CustomServers instances={custom} planets={planets} reload={load}/>
+            {!single && (
+                <ConfirmDialog
+                    title="Make this instance external?"
+                    content={
+                        <p>
+                            The manager will stop supervising {confirm ? instanceName(confirm) : "this server"}
+                            {" "}and assume an instance exists at its address. Its container is stopped, not
+                            deleted, so this can be undone.
+                        </p>
+                    }
+                    isOpen={confirm !== null}
+                    close={() => setConfirm(null)}
+                    onSuccess={() => setInternal(confirm, false)}
+                    confirmLabel="Make external"
+                />
+            )}
+            {!single && <CustomServers instances={custom} planets={planets} reload={load}/>}
         </>
     );
 };

@@ -92,11 +92,9 @@ func profileDefaultsOfKind(kind string) profile.Defaults {
 	defaults := profileDefaults()
 	defaults.Type = kind
 	if kind == profile.TypeSingle {
-		// A single-server profile is plain Factorio: no connector, no fleet routing,
-		// and no fleet-forced pause/autosave rules.
-		defaults.ConnectorName = ""
-		defaults.ConnectorVersion = ""
-		defaults.ConnectorZip = nil
+		// A solo world still carries the connector for telemetry and speed control, but its
+		// mod runs in single mode: no topology, no planet connectors or server selector.
+		// Its pause/autosave settings stay as the owner set them.
 	} else {
 		defaults.ServerSettings = applyFleetServerSettings(defaults.ServerSettings)
 	}

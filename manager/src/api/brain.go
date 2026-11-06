@@ -401,6 +401,13 @@ func skippedReason(output string) string {
 }
 
 func pushTopology() {
+	// A solo connector is a telemetry and speed endpoint, not a router. Sending it the fleet
+	// topology would make it offer planet jumps and build planet connectors for a world that
+	// is one save. The mod treats an empty topology as single mode.
+	if activeProfileIsSingle() {
+		return
+	}
+
 	topology := destinationTable()
 	signature := topologySignature(topology)
 
