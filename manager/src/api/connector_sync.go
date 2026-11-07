@@ -348,3 +348,49 @@ func logConnectorSync(kind, planet, target string, err error) {
 		log.Printf("connector: %s %s -> %s failed: %v", kind, planet, target, err)
 	}
 }
+
+// StartConnectorLayoutAudit catches the one case the bay event cannot: the final build in a
+// fast run was the packet UDP dropped, so no sequence gap arrived to trigger a resync. A
+// slow read is enough; only an actual layout difference between the two copies does work.
+func StartConnectorLayoutAudit() {
+	safeGo("the connector layout audit", func() {
+		ticker := time.NewTicker(15 * time.Second)
+		defer ticker.Stop()
+		for range ticker.C {
+			safeDo("the connector layout audit", auditConnectorLayouts)
+		}
+	})
+}
+
+func auditConnectorLayouts() {
+	if registry == nil || connectorStartupActive() {
+		return
+	}
+	space, ok := registry.Get("space")
+	if !ok {
+		return
+	}
+	for _, node := range registry.Hosted() {
+		if node.Kind != "planet" {
+			continue
+		}
+		planetLayout, err := syncReadLayout(node, node.ID)
+		if err != nil || planetLayout == nil || !planetLayout.Hub {
+			continue
+		}
+		spaceLayout, err := syncReadLayout(space, node.ID)
+		if err != nil || spaceLayout == nil || !spaceLayout.Hub {
+			continue
+		}
+		if planetLayout.Layout == spaceLayout.Layout {
+			continue
+		}
+		source := "space"
+		if planetLayout.BaySeq > spaceLayout.BaySeq {
+			source = "planet"
+		}
+		log.Printf("connector: %s layout differs (planet seq=%d space seq=%d); reconciling from %s",
+			node.ID, planetLayout.BaySeq, spaceLayout.BaySeq, source)
+		safeDo("connector layout resync for "+node.ID, func() { reconcileConnector(node.ID, false) })
+	}
+}
