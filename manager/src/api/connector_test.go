@@ -208,3 +208,21 @@ func TestConnectorBaySequence(t *testing.T) {
 		t.Fatal("a gap after a baseline was not detected")
 	}
 }
+
+func TestWithNewestLayoutUsesBaySeqNotClock(t *testing.T) {
+	planet := &connectorState{Clock: 900, BaySeq: 3, Bays: intPtr(3), Layout: "a;b;c"}
+	space := &connectorState{Clock: 100, BaySeq: 4, Bays: intPtr(4), Layout: "a;b;c;d"}
+	canonical := chooseConnector(planet, space, false)
+	if canonical != planet {
+		t.Fatal("the clock policy should have picked the planet side")
+	}
+	got := withNewestLayout(canonical, planet, space)
+	if got.Bays == nil || *got.Bays != 4 || got.Layout != "a;b;c;d" {
+		t.Fatalf("the newest bay layout did not win: %#v", got)
+	}
+	if got.Clock != planet.Clock {
+		t.Fatal("the request clock was changed by the layout decision")
+	}
+}
+
+func intPtr(value int) *int { return &value }

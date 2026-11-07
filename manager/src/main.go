@@ -50,6 +50,7 @@ func main() {
 	// Poll the fleet, and stream every node's log into the interface's own rooms.
 	api.StartPoller()
 	api.StartFanIn()
+	api.StartConnectorLayoutAudit()
 
 	// Server-side events from the mod (a platform docking) arrive as localhost UDP: the
 	// mod cannot call the API itself, and the game has no socket without --enable-lua-udp.

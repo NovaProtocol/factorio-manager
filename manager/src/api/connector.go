@@ -511,12 +511,16 @@ func handleConnectorBay(planet, role, action, offset string, clock, seq uint64) 
 		lock.Lock()
 		defer lock.Unlock()
 
+		// The two sides have independent logical clocks. Keying this by planet meant a
+		// planet build could be discarded because the space clock had moved further ahead,
+		// even though the build was new. Only compare a side with itself.
+		bayKey := planet + "|" + role
 		connectorBayMu.Lock()
-		if clock < connectorBayClock[planet] {
+		if clock < connectorBayClock[bayKey] {
 			connectorBayMu.Unlock()
 			return
 		}
-		connectorBayClock[planet] = clock
+		connectorBayClock[bayKey] = clock
 		connectorBayMu.Unlock()
 
 		if noteConnectorBaySeq(planet, role, seq) {
@@ -857,6 +861,7 @@ func reconcileConnector(planet string, preferPlanet bool) {
 		ensureConnector(planet)
 		return
 	}
+	canonical = withNewestLayout(canonical, left, right)
 
 	// Diagnostic only: which side is authoritative, what each side held, and what the
 	// sweep is about to write onto both. Reason is pre-sync (startup) or resync (live).
@@ -923,6 +928,31 @@ func reconcileConnector(planet string, preferPlanet bool) {
 	} else {
 		log.Printf("connector: %s resynced", planet)
 	}
+}
+
+// withNewestLayout keeps the shape out of the clock policy. A request clock and a bay
+// clock are different facts: the side with the newer clock can still be the side that never
+// received a fast bay build. BaySeq advances with every player build/remove, so the higher
+// sequence is the side that has seen the newest shape.
+func withNewestLayout(canonical, left, right *connectorState) *connectorState {
+	if canonical == nil || left == nil || right == nil {
+		return canonical
+	}
+	source := canonical
+	switch {
+	case left.BaySeq > right.BaySeq:
+		source = left
+	case right.BaySeq > left.BaySeq:
+		source = right
+	}
+	if source == canonical {
+		return canonical
+	}
+	out := *canonical
+	out.Bays = source.Bays
+	out.Layout = source.Layout
+	out.BaySeq = source.BaySeq
+	return &out
 }
 
 // chooseConnector is the one place the two policies are stated.
