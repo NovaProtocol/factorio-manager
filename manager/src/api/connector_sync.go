@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -350,16 +351,31 @@ func logConnectorSync(kind, planet, target string, err error) {
 }
 
 // StartConnectorLayoutAudit catches the one case the bay event cannot: the final build in a
-// fast run was the packet UDP dropped, so no sequence gap arrived to trigger a resync. A
-// slow read is enough; only an actual layout difference between the two copies does work.
+// fast run was the packet UDP dropped, so no sequence gap arrived to trigger a resync.
+// Once a minute it counts the cargo bays on both copies; a difference is repaired from the
+// side with the higher count, so a missed build does not leave one side a phantom apart.
 func StartConnectorLayoutAudit() {
 	safeGo("the connector layout audit", func() {
-		ticker := time.NewTicker(15 * time.Second)
+		ticker := time.NewTicker(time.Minute)
 		defer ticker.Stop()
 		for range ticker.C {
 			safeDo("the connector layout audit", auditConnectorLayouts)
 		}
 	})
+}
+
+func syncBayCount(layout *syncLayoutReply) (int, bool) {
+	if layout == nil || layout.Bays == nil {
+		return 0, false
+	}
+	return *layout.Bays, true
+}
+
+func bayCountLabel(count int, counted bool) string {
+	if !counted {
+		return "unknown"
+	}
+	return strconv.Itoa(count)
 }
 
 func auditConnectorLayouts() {
@@ -382,15 +398,24 @@ func auditConnectorLayouts() {
 		if err != nil || spaceLayout == nil || !spaceLayout.Hub {
 			continue
 		}
-		if planetLayout.Layout == spaceLayout.Layout {
+		planetBays, planetCounted := syncBayCount(planetLayout)
+		spaceBays, spaceCounted := syncBayCount(spaceLayout)
+		if planetLayout.Layout == spaceLayout.Layout &&
+			(!planetCounted || !spaceCounted || planetBays == spaceBays) {
 			continue
 		}
 		source := "space"
-		if planetLayout.BaySeq > spaceLayout.BaySeq {
+		switch {
+		case planetCounted && spaceCounted && planetBays > spaceBays:
+			source = "planet"
+		case planetCounted && spaceCounted && spaceBays > planetBays:
+			source = "space"
+		case planetLayout.BaySeq > spaceLayout.BaySeq:
 			source = "planet"
 		}
-		log.Printf("connector: %s layout differs (planet seq=%d space seq=%d); reconciling from %s",
-			node.ID, planetLayout.BaySeq, spaceLayout.BaySeq, source)
+		log.Printf("connector: %s bay audit planet_bays=%s space_bays=%s planet_seq=%d space_seq=%d; reconciling from %s",
+			node.ID, bayCountLabel(planetBays, planetCounted), bayCountLabel(spaceBays, spaceCounted),
+			planetLayout.BaySeq, spaceLayout.BaySeq, source)
 		safeDo("connector layout resync for "+node.ID, func() { reconcileConnector(node.ID, false) })
 	}
 }

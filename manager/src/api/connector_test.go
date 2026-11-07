@@ -226,3 +226,13 @@ func TestWithNewestLayoutUsesBaySeqNotClock(t *testing.T) {
 }
 
 func intPtr(value int) *int { return &value }
+
+func TestWithNewestLayoutPrefersHigherBayCount(t *testing.T) {
+	planet := &connectorState{Clock: 900, BaySeq: 903, Bays: intPtr(418), Layout: "a;b"}
+	space := &connectorState{Clock: 100, BaySeq: 0, Bays: intPtr(437), Layout: "a;b;c"}
+	canonical := chooseConnector(planet, space, false)
+	got := withNewestLayout(canonical, planet, space)
+	if got.Bays == nil || *got.Bays != 437 || got.Layout != "a;b;c" {
+		t.Fatalf("the higher entity count did not win: %#v", got)
+	}
+}

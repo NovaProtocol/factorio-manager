@@ -932,14 +932,23 @@ func reconcileConnector(planet string, preferPlanet bool) {
 
 // withNewestLayout keeps the shape out of the clock policy. A request clock and a bay
 // clock are different facts: the side with the newer clock can still be the side that never
-// received a fast bay build. BaySeq advances with every player build/remove, so the higher
-// sequence is the side that has seen the newest shape.
+// received a fast bay build.
+//
+// The entity count is the fallback: if an event mirrored a bay but the other side never
+// received it, the side with more cargo bays is the side to believe. BaySeq only breaks a
+// count tie, where the higher sequence says which copy saw the latest move/remove.
 func withNewestLayout(canonical, left, right *connectorState) *connectorState {
 	if canonical == nil || left == nil || right == nil {
 		return canonical
 	}
 	source := canonical
+	leftBays, leftCounted := stateBayCount(left)
+	rightBays, rightCounted := stateBayCount(right)
 	switch {
+	case leftCounted && rightCounted && leftBays > rightBays:
+		source = left
+	case leftCounted && rightCounted && rightBays > leftBays:
+		source = right
 	case left.BaySeq > right.BaySeq:
 		source = left
 	case right.BaySeq > left.BaySeq:
@@ -953,6 +962,13 @@ func withNewestLayout(canonical, left, right *connectorState) *connectorState {
 	out.Layout = source.Layout
 	out.BaySeq = source.BaySeq
 	return &out
+}
+
+func stateBayCount(state *connectorState) (int, bool) {
+	if state == nil || state.Bays == nil {
+		return 0, false
+	}
+	return *state.Bays, true
 }
 
 // chooseConnector is the one place the two policies are stated.
