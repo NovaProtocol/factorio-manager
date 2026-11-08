@@ -354,23 +354,39 @@ func debugCargoParity(fix bool) debugResult {
 }
 
 func cargoUnion(left, right platformItemList) platformItemList {
-	counts := map[string]platformItem{}
-	for _, entry := range append(append(platformItemList{}, left...), right...) {
-		key := entry.Item + "|" + entry.Quality
-		best := counts[key]
-		if entry.Count > best.Count {
-			best = entry
+	// A hub dump is a stack list. Sum each side first, then take the higher total per
+	// item. Taking the larger single stack instead collapsed totals to one stack.
+	totals := func(list platformItemList) map[string]platformItem {
+		out := map[string]platformItem{}
+		for _, entry := range list {
+			key := entry.Item + "|" + entry.Quality
+			item := out[key]
+			item.Item = entry.Item
+			item.Quality = entry.Quality
+			item.Count += entry.Count
+			out[key] = item
 		}
-		counts[key] = best
+		return out
 	}
-	keys := make([]string, 0, len(counts))
-	for key := range counts {
-		keys = append(keys, key)
+	leftTotals, rightTotals := totals(left), totals(right)
+	keys := make([]string, 0, len(leftTotals)+len(rightTotals))
+	seen := map[string]bool{}
+	for key := range leftTotals {
+		keys, seen[key] = append(keys, key), true
+	}
+	for key := range rightTotals {
+		if !seen[key] {
+			keys = append(keys, key)
+		}
 	}
 	sort.Strings(keys)
 	out := make(platformItemList, 0, len(keys))
 	for _, key := range keys {
-		out = append(out, counts[key])
+		item := leftTotals[key]
+		if rightTotals[key].Count > item.Count {
+			item = rightTotals[key]
+		}
+		out = append(out, item)
 	}
 	return out
 }
