@@ -29,12 +29,13 @@ type Node struct {
 	cacheDir string // shared downloads, so a version is fetched once per host
 	staging  string // swap space for an upgrade
 
-	instance string
-	name     string
-	gamePort int
-	rconPort int
-	rconPass string
-	stateDir string
+	instance   string
+	name       string
+	gamePort   int
+	rconPort   int
+	rconPass   string
+	luaUDPPort int
+	stateDir   string
 
 	cmd       *exec.Cmd
 	installed string // the version currently on disk
@@ -64,21 +65,22 @@ type Node struct {
 
 func NewNode(cfg Config) *Node {
 	return &Node{
-		dir:      cfg.FactorioDir,
-		cacheDir: cfg.CacheDir,
-		staging:  cfg.FactorioDir + ".staging",
-		instance: cfg.Instance,
-		name:     cfg.ServerName,
-		gamePort: cfg.GamePort,
-		rconPort: cfg.RCONPort,
-		rconPass: cfg.RCONPass,
-		stateDir: cfg.StateDir,
-		interval: cfg.PollEvery,
-		jobs:     make(chan job, queueDepth),
-		wake:     make(chan struct{}, 1),
-		game:     &rconConn{host: "127.0.0.1", port: cfg.RCONPort, pass: cfg.RCONPass},
-		log:      newLogRing(cfg.LogRingSize),
-		mapSeed:  cfg.MapSeed,
+		dir:        cfg.FactorioDir,
+		cacheDir:   cfg.CacheDir,
+		staging:    cfg.FactorioDir + ".staging",
+		instance:   cfg.Instance,
+		name:       cfg.ServerName,
+		gamePort:   cfg.GamePort,
+		rconPort:   cfg.RCONPort,
+		rconPass:   cfg.RCONPass,
+		luaUDPPort: cfg.RCONPort + 100,
+		stateDir:   cfg.StateDir,
+		interval:   cfg.PollEvery,
+		jobs:       make(chan job, queueDepth),
+		wake:       make(chan struct{}, 1),
+		game:       &rconConn{host: "127.0.0.1", port: cfg.RCONPort, pass: cfg.RCONPass},
+		log:        newLogRing(cfg.LogRingSize),
+		mapSeed:    cfg.MapSeed,
 	}
 }
 
@@ -331,7 +333,7 @@ func (n *Node) start(version, save string) error {
 		// Server-side events (a platform docking, for one) are pushed to this container's
 		// local UDP listener; the mod cannot open a socket without this flag. It takes the
 		// game's local UDP port, which must be distinct per instance.
-		"--enable-lua-udp", fmt.Sprint(n.rconPort + 100),
+		"--enable-lua-udp", fmt.Sprint(n.luaUDPPort),
 	}
 
 	if paths, ok := n.activeProfile(); ok {
@@ -589,6 +591,7 @@ type Health struct {
 	UptimeSec   int    `json:"uptime_seconds"`
 	GamePort    int    `json:"game_port"`
 	RCONPort    int    `json:"rcon_port"`
+	LuaUDPPort  int    `json:"lua_udp_port"`
 	Identified  bool   `json:"identified"`
 	CacheAgeSec int    `json:"cache_age_seconds"`
 
@@ -604,11 +607,12 @@ type Health struct {
 
 func (n *Node) health() Health {
 	health := Health{
-		Instance: n.instance,
-		Name:     n.name,
-		Version:  n.installedVersion(),
-		GamePort: n.gamePort,
-		RCONPort: n.rconPort,
+		Instance:   n.instance,
+		Name:       n.name,
+		Version:    n.installedVersion(),
+		GamePort:   n.gamePort,
+		RCONPort:   n.rconPort,
+		LuaUDPPort: n.luaUDPPort,
 	}
 
 	n.mu.Lock()

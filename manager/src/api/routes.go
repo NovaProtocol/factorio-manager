@@ -190,7 +190,6 @@ var nodeRoutes = Routes{
 	{"KillServer", "POST", "/server/kill", RequireAdmin(KillServer), false},
 
 	// The console. One command on one server, which is what the Console page drives.
-	{"NodeCommand", "POST", "/command", RequireAdmin(NodeCommandHandler), false},
 
 	// Read-only status, needed by every page
 	{"RunningServer", "GET", "/server/status", CheckServer, false},
@@ -248,8 +247,6 @@ var fleetRoutes = Routes{
 	{"FleetStop", "POST", "/fleet/stop", RequireAdmin(FleetStopHandler), false},
 	{"FleetKill", "POST", "/fleet/kill", RequireAdmin(FleetKillHandler), false},
 	{"FleetPause", "POST", "/fleet/pause", RequireAdmin(FleetPauseHandler), false},
-	{"FleetCommand", "POST", "/fleet/command", RequireAdmin(FleetCommandHandler), false},
-	{"FleetLua", "POST", "/fleet/lua", RequireAdmin(FleetLuaHandler), false},
 	// The world's speed: per server, because it is set inside a running game and every
 	// server pays for its own.
 	{"FleetSpeed", "POST", "/fleet/speed", RequireAdmin(FleetSpeedHandler), false},
@@ -285,6 +282,8 @@ var fleetRoutes = Routes{
 	{"FleetSettingsReferenceGenerate", "POST", "/fleet/settings/reference", RequireAdmin(FleetSettingsReferenceHandler), false},
 	{"FleetDebugChecks", "GET", "/fleet/debug", RequireAdmin(DebugChecksHandler), false},
 	{"FleetDebugRun", "POST", "/fleet/debug/{check}", RequireAdmin(DebugRunHandler), false},
+	{"LedgerRebuildStatus", "GET", "/fleet/ledger/status", RequireAdmin(ledgerRebuildStatusHandler), false},
+	{"LedgerRebuildStart", "POST", "/fleet/ledger/rebuild", RequireAdmin(startLedgerRebuild), false},
 	// The Fleet's Factorio version: read it, set it (installing it in the manager and telling
 	// every hosted server), and check a typed version for the interface.
 	{"FleetVersion", "GET", "/fleet/version", RequireAdmin(FleetVersionHandler), false},

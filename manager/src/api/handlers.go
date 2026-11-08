@@ -901,32 +901,3 @@ func handSettingsFileTo(node nodes.Node) bool {
 // The console page talks to this over HTTP rather than through the websocket: the
 // websocket carries every node's log into one room, and a command needs to name the
 // server it is for.
-func NodeCommandHandler(w http.ResponseWriter, r *http.Request) {
-	var resp interface{}
-	defer func() { WriteResponse(w, resp) }()
-
-	node, ok := mustNode(w, r)
-	if !ok {
-		return
-	}
-
-	w.Header().Set("Content-Type", "application/json;charset=UTF-8")
-
-	var request struct {
-		Command string `json:"command"`
-	}
-	if err := decodeBody(r, &request); err != nil || strings.TrimSpace(request.Command) == "" {
-		resp = "a command is required"
-		w.WriteHeader(http.StatusBadRequest)
-		return
-	}
-
-	var result map[string]string
-	if err := registry.Post(node, "/command", map[string]string{"command": request.Command}, &result, nodes.WriteTimeout); err != nil {
-		resp = err.Error()
-		w.WriteHeader(http.StatusBadGateway)
-		return
-	}
-
-	resp = result
-}

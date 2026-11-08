@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"log"
 	"math"
 	"sort"
@@ -286,6 +287,76 @@ func pollConnectorStartupMissing() {
 	}
 }
 
+// ledgerApplyToNode pushes the canonical ledger into one connector side, one item at a
+// time. The call is an absolute set, so retrying it is harmless; the manager waits for the
+// reply before sending the next item.
+func ledgerApplyToNode(node nodes.Node) error {
+	planets := []string{}
+	side := ""
+	switch node.Kind {
+	case "planet":
+		planets = []string{node.ID}
+		side = "planet"
+	case "space":
+		planets = ledgerExpectedPlanets()
+		side = "space"
+	default:
+		return nil
+	}
+	allKeys := []map[string]any{}
+	revision := int64(0)
+	for _, planet := range planets {
+		items, err := ledgerManifest(planet, side)
+		if err != nil {
+			return fmt.Errorf("%s %s manifest: %w", planet, side, err)
+		}
+		for _, item := range items {
+			var reply struct {
+				OK bool `json:"ok"`
+			}
+			if err := callSync(node, "ledger_apply_item", &reply, map[string]any{
+				"planet": planet, "item": item.Item, "quality": item.Quality, "count": item.Count,
+			}); err != nil {
+				return fmt.Errorf("%s %s %s/%s: %w", node.ID, planet, item.Item, item.Quality, err)
+			}
+			if !reply.OK {
+				return fmt.Errorf("%s %s %s/%s refused by the mod", node.ID, planet, item.Item, item.Quality)
+			}
+		}
+		for _, item := range items {
+			allKeys = append(allKeys, map[string]any{
+				"planet": planet, "item": item.Item, "quality": item.Quality,
+			})
+		}
+		expectedTotal, _ := ledgerTotal(planet, side)
+		var verify struct {
+			OK    bool  `json:"ok"`
+			Total int64 `json:"total"`
+		}
+		if err := callSync(node, "ledger_total", &verify, map[string]any{"planet": planet}); err != nil {
+			log.Printf("ledger: %s %s verify: %v", node.ID, planet, err)
+		} else if !verify.OK || verify.Total != expectedTotal {
+			log.Printf("ledger: %s %s verify mismatch: expected %d, read %d", node.ID, planet, expectedTotal, verify.Total)
+		}
+		if latest := ledgerRevision(planet); latest > revision {
+			revision = latest
+		}
+		if len(items) > 0 {
+			log.Printf("ledger: %s %s applied %d item(s)", node.ID, planet, len(items))
+		}
+	}
+
+	var manifestReply struct {
+		OK bool `json:"ok"`
+	}
+	if err := callSync(node, "sync_set_manifest", &manifestReply, map[string]any{
+		"keys": allKeys, "revision": revision,
+	}); err != nil {
+		log.Printf("ledger: %s sync manifest: %v", node.ID, err)
+	}
+	return nil
+}
+
 func awaitConnectorStartup(timeout time.Duration) {
 	s := connectorStartup
 	s.mu.Lock()
@@ -483,6 +554,47 @@ func handleConnectorUDP(kind string, raw []byte) {
 			return
 		}
 		handleConnectorReady(event.Instance, event.Role, event.Version, event.Protocol, event.OriginEpoch)
+
+	case "sync_probe":
+		var event struct {
+			Instance string `json:"instance"`
+			Origin   string `json:"origin"`
+			Planet   string `json:"planet"`
+			Side     string `json:"side"`
+			Item     string `json:"item"`
+			Quality  string `json:"quality"`
+			Count    int64  `json:"count"`
+		}
+		if err := json.Unmarshal(raw, &event); err != nil {
+			return
+		}
+		instance := event.Instance
+		if instance == "" {
+			instance = event.Origin
+		}
+		if registry == nil {
+			return
+		}
+		target, known := registry.Get(instance)
+		if !known || event.Planet == "" || event.Item == "" {
+			return
+		}
+		expected, found := ledgerItemCount(event.Planet, event.Side, event.Item, event.Quality)
+		if !found || expected == event.Count {
+			return
+		}
+		log.Printf("ledger: %s %s %s/%s probe=%d expected=%d; correcting",
+			instance, event.Planet, event.Item, event.Quality, event.Count, expected)
+		safeGo("ledger correction", func() {
+			var reply struct {
+				OK bool `json:"ok"`
+			}
+			if err := callSync(target, "ledger_apply_item", &reply, map[string]any{
+				"planet": event.Planet, "item": event.Item, "quality": event.Quality, "count": expected,
+			}); err != nil {
+				log.Printf("ledger: correction %s %s/%s failed: %v", instance, event.Item, event.Quality, err)
+			}
+		})
 	}
 }
 
@@ -597,6 +709,12 @@ func handleConnectorState(state connectorState) {
 	}
 	connectorMu.Unlock()
 
+	if !connectorStartupActive() {
+		if err := ledgerApplyState(state); err != nil {
+			log.Printf("ledger: %s %s state: %v", state.Planet, state.Role, err)
+		}
+	}
+
 	// Live edits are owner-aware: the planet owns incoming, the space side owns outgoing.
 	// Comparing one global clock dropped planet pad edits whenever the space side had bumped
 	// its own clock further ahead, so a landing-pad change never reached its space copy.
@@ -665,6 +783,10 @@ func handleConnectorPod(id, planet, role, direction string, cargo []platformItem
 	if connectorStartupActive() {
 		log.Printf("connector: %s %s pod during the startup pre-sync; dropped", planet, role)
 		return
+	}
+
+	if err := ledgerApplyPod(id, planet, role, direction, cargo); err != nil {
+		log.Printf("ledger: %s %s pod %s: %v", planet, role, id, err)
 	}
 
 	connectorPodMu.Lock()

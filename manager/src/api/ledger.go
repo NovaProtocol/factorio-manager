@@ -1,0 +1,491 @@
+package api
+
+import (
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"log"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+)
+
+// The connector ledger.
+//
+// One SQLite database per profile. It is the manager's durable canonical picture of
+// every connector hub: requests, layout and absolute cargo counts, with quality in
+// every key. It is not a copy of every space platform; only the connector hubs are
+// tracked.
+//
+// The database is also the snapshot that travels inside a fleet save. Loading an
+// older archive restores its ledger, so a rewind cannot keep future cargo counts.
+
+const ledgerSchema = 1
+
+var (
+	ledgerMu sync.Mutex
+	ledgerDB *sql.DB
+	ledgerAt string
+)
+
+func ledgerPath() string { return profileMetaPath("ledger.db") }
+
+func ledgerSafe(name string) string {
+	var out strings.Builder
+	for _, r := range strings.ToLower(name) {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '_' {
+			out.WriteRune(r)
+		} else {
+			out.WriteByte('_')
+		}
+	}
+	if out.Len() == 0 {
+		return "unknown"
+	}
+	return out.String()
+}
+
+func ledgerTable(planet, suffix string) string {
+	return "ledger_" + ledgerSafe(planet) + "_" + suffix
+}
+
+func ledgerOpen() (*sql.DB, error) {
+	ledgerMu.Lock()
+	defer ledgerMu.Unlock()
+
+	path := ledgerPath()
+	if ledgerDB != nil && ledgerAt == path {
+		return ledgerDB, nil
+	}
+	if ledgerDB != nil {
+		_ = ledgerDB.Close()
+		ledgerDB = nil
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return nil, err
+	}
+
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	if _, err := db.Exec("PRAGMA busy_timeout = 5000"); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if _, err := db.Exec("PRAGMA journal_mode = WAL"); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if err := ledgerMigrate(db); err != nil {
+		db.Close()
+		return nil, err
+	}
+	ledgerDB = db
+	ledgerAt = path
+	return db, nil
+}
+
+func ledgerMigrate(db *sql.DB) error {
+	statements := []string{
+		`CREATE TABLE IF NOT EXISTS ledger_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)`,
+		`CREATE TABLE IF NOT EXISTS ledger_planets (
+			planet TEXT PRIMARY KEY,
+			planet_exists INTEGER NOT NULL DEFAULT 0,
+			space_exists INTEGER NOT NULL DEFAULT 0,
+			planet_clock INTEGER NOT NULL DEFAULT 0,
+			space_clock INTEGER NOT NULL DEFAULT 0,
+			revision INTEGER NOT NULL DEFAULT 0,
+			updated_at TEXT NOT NULL
+		)`,
+		`CREATE TABLE IF NOT EXISTS ledger_events (
+			event_id TEXT PRIMARY KEY,
+			planet TEXT NOT NULL,
+			side TEXT NOT NULL,
+			kind TEXT NOT NULL,
+			payload TEXT NOT NULL,
+			revision INTEGER NOT NULL,
+			applied_at TEXT NOT NULL
+		)`,
+	}
+	for _, statement := range statements {
+		if _, err := db.Exec(statement); err != nil {
+			return err
+		}
+	}
+	_, err := db.Exec(`INSERT INTO ledger_meta(key,value) VALUES('schema',?)
+		ON CONFLICT(key) DO UPDATE SET value=excluded.value`, fmt.Sprint(ledgerSchema))
+	return err
+}
+
+func ledgerEnsurePlanet(db *sql.DB, planet string) error {
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	if _, err := db.Exec(`INSERT INTO ledger_planets(planet,updated_at) VALUES(?,?)
+		ON CONFLICT(planet) DO NOTHING`, planet, now); err != nil {
+		return err
+	}
+	statements := []string{
+		fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (
+			side TEXT NOT NULL,
+			item TEXT NOT NULL,
+			quality TEXT NOT NULL,
+			count INTEGER NOT NULL,
+			revision INTEGER NOT NULL,
+			source TEXT NOT NULL,
+			event_id TEXT,
+			updated_at TEXT NOT NULL,
+			PRIMARY KEY(side,item,quality)
+		)`, ledgerTable(planet, "cargo")),
+		fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (
+			side TEXT NOT NULL,
+			section TEXT NOT NULL,
+			item TEXT NOT NULL,
+			quality TEXT NOT NULL,
+			count INTEGER NOT NULL,
+			max_count INTEGER NOT NULL DEFAULT 0,
+			request_from TEXT,
+			import_from TEXT,
+			minimum_delivery_count INTEGER,
+			revision INTEGER NOT NULL,
+			event_id TEXT,
+			updated_at TEXT NOT NULL,
+			PRIMARY KEY(side,section,item,quality)
+		)`, ledgerTable(planet, "requests")),
+		fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (
+			side TEXT PRIMARY KEY,
+			bays INTEGER,
+			layout TEXT,
+			bay_seq INTEGER NOT NULL DEFAULT 0,
+			revision INTEGER NOT NULL,
+			updated_at TEXT NOT NULL
+		)`, ledgerTable(planet, "layout")),
+	}
+	for _, statement := range statements {
+		if _, err := db.Exec(statement); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func ledgerNextRevision(db *sql.DB, planet string) (int64, error) {
+	tx, err := db.Begin()
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	revision, err := ledgerNextRevisionTx(tx, planet)
+	if err != nil {
+		return 0, err
+	}
+	return revision, tx.Commit()
+}
+
+func ledgerNextRevisionTx(tx *sql.Tx, planet string) (int64, error) {
+	var revision int64
+	if err := tx.QueryRow(`SELECT revision FROM ledger_planets WHERE planet=?`, planet).Scan(&revision); err != nil {
+		return 0, err
+	}
+	revision++
+	if _, err := tx.Exec(`UPDATE ledger_planets SET revision=?, updated_at=? WHERE planet=?`,
+		revision, time.Now().UTC().Format(time.RFC3339Nano), planet); err != nil {
+		return 0, err
+	}
+	return revision, nil
+}
+
+func ledgerApplyState(state connectorState) error {
+	if state.Planet == "" || (state.Role != "planet" && state.Role != "space") {
+		return nil
+	}
+	db, err := ledgerOpen()
+	if err != nil {
+		return err
+	}
+	if err := ledgerEnsurePlanet(db, state.Planet); err != nil {
+		return err
+	}
+	revision, err := ledgerNextRevision(db, state.Planet)
+	if err != nil {
+		return err
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	exists := 0
+	if state.Exists {
+		exists = 1
+	}
+	column := state.Role + "_exists"
+	clock := state.Role + "_clock"
+	if _, err := tx.Exec(fmt.Sprintf(`UPDATE ledger_planets SET %s=?, %s=? WHERE planet=?`, column, clock),
+		exists, state.Clock, state.Planet); err != nil {
+		return err
+	}
+
+	cargo := ledgerTable(state.Planet, "cargo")
+	if state.HasCargo {
+		if _, err := tx.Exec(fmt.Sprintf(`DELETE FROM %s WHERE side=?`, cargo), state.Role); err != nil {
+			return err
+		}
+		for _, item := range state.Cargo {
+			if item.Item == "" || item.Count <= 0 {
+				continue
+			}
+			if _, err := tx.Exec(fmt.Sprintf(`INSERT INTO %s
+			(side,item,quality,count,revision,source,event_id,updated_at)
+			VALUES(?,?,?,?,?,?,?,?)`, cargo),
+				state.Role, item.Item, ledgerQuality(item.Quality), item.Count, revision, "state", "", now); err != nil {
+				return err
+			}
+		}
+	}
+
+	requests := ledgerTable(state.Planet, "requests")
+	if state.HasRequests {
+		if _, err := tx.Exec(fmt.Sprintf(`DELETE FROM %s WHERE side=?`, requests), state.Role); err != nil {
+			return err
+		}
+		sections := []struct {
+			name string
+			list platformRequestList
+		}{
+			{"incoming", state.Incoming},
+			{"outgoing", state.Outgoing},
+			{"buffer", state.Buffer},
+		}
+		for _, section := range sections {
+			for _, entry := range section.list {
+				if entry.Item == "" || entry.Count <= 0 {
+					continue
+				}
+				if _, err := tx.Exec(fmt.Sprintf(`INSERT INTO %s
+				(side,section,item,quality,count,max_count,request_from,import_from,
+				 minimum_delivery_count,revision,event_id,updated_at)
+				VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`, requests),
+					state.Role, section.name, entry.Item, ledgerQuality(entry.Quality), entry.Count,
+					entry.MaxCount, entry.RequestFrom, entry.ImportFrom, entry.MinimumDeliveryCount,
+					revision, "", now); err != nil {
+					return err
+				}
+			}
+		}
+	}
+
+	layout := ledgerTable(state.Planet, "layout")
+	if state.Bays != nil || state.Layout != "" {
+		if _, err := tx.Exec(fmt.Sprintf(`INSERT INTO %s(side,bays,layout,bay_seq,revision,updated_at)
+		VALUES(?,?,?,?,?,?)
+		ON CONFLICT(side) DO UPDATE SET bays=excluded.bays,layout=excluded.layout,
+		bay_seq=excluded.bay_seq,revision=excluded.revision,updated_at=excluded.updated_at`, layout),
+			state.Role, state.Bays, state.Layout, state.BaySeq, revision, now); err != nil {
+			return err
+		}
+	}
+
+	return tx.Commit()
+}
+
+func ledgerQuality(quality string) string {
+	if quality == "" {
+		return "normal"
+	}
+	return quality
+}
+
+// ledgerApplyPod records the event once, then moves the source side's canonical count by
+// the delta. The event id is the idempotency key; replaying a pod is harmless.
+func ledgerApplyPod(id, planet, role, direction string, cargo platformItemList) error {
+	if id == "" || planet == "" || (role != "planet" && role != "space") {
+		return nil
+	}
+	db, err := ledgerOpen()
+	if err != nil {
+		return err
+	}
+	if err := ledgerEnsurePlanet(db, planet); err != nil {
+		return err
+	}
+	body, _ := json.Marshal(cargo)
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	var exists int
+	if err := tx.QueryRow(`SELECT 1 FROM ledger_events WHERE event_id=?`, id).Scan(&exists); err == nil {
+		return tx.Commit()
+	}
+	revision, err := ledgerNextRevisionTx(tx, planet)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`INSERT INTO ledger_events
+		(event_id,planet,side,kind,payload,revision,applied_at) VALUES(?,?,?,?,?,?,?)`,
+		id, planet, role, "pod", string(body), revision, time.Now().UTC().Format(time.RFC3339Nano)); err != nil {
+		return err
+	}
+
+	sign := int64(1)
+	if direction == "remove" {
+		sign = -1
+	}
+	table := ledgerTable(planet, "cargo")
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	for _, item := range cargo {
+		if item.Item == "" || item.Count <= 0 {
+			continue
+		}
+		if _, err := tx.Exec(fmt.Sprintf(`INSERT INTO %s
+			(side,item,quality,count,revision,source,event_id,updated_at)
+			VALUES(?,?,?,?,?,?,?,?)
+			ON CONFLICT(side,item,quality) DO UPDATE SET
+				count=MAX(0, %s.count + excluded.count),
+				revision=excluded.revision, source=excluded.source,
+				event_id=excluded.event_id, updated_at=excluded.updated_at`, table, table),
+			role, item.Item, ledgerQuality(item.Quality), sign*item.Count, revision, "pod", id, now); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func ledgerSetItem(planet, side, item, quality string, count int64, source string) error {
+	if planet == "" || item == "" {
+		return nil
+	}
+	db, err := ledgerOpen()
+	if err != nil {
+		return err
+	}
+	if err := ledgerEnsurePlanet(db, planet); err != nil {
+		return err
+	}
+	revision, err := ledgerNextRevision(db, planet)
+	if err != nil {
+		return err
+	}
+	table := ledgerTable(planet, "cargo")
+	_, err = db.Exec(fmt.Sprintf(`INSERT INTO %s
+		(side,item,quality,count,revision,source,event_id,updated_at)
+		VALUES(?,?,?,?,?,?,?,?)
+		ON CONFLICT(side,item,quality) DO UPDATE SET
+			count=excluded.count,revision=excluded.revision,source=excluded.source,
+			event_id=excluded.event_id,updated_at=excluded.updated_at`, table),
+		side, item, ledgerQuality(quality), count, revision, source, "", time.Now().UTC().Format(time.RFC3339Nano))
+	return err
+}
+
+type ledgerItem struct {
+	Item    string `json:"item"`
+	Quality string `json:"quality"`
+	Count   int64  `json:"count"`
+}
+
+func ledgerManifest(planet, side string) ([]ledgerItem, error) {
+	db, err := ledgerOpen()
+	if err != nil {
+		return nil, err
+	}
+	if err := ledgerEnsurePlanet(db, planet); err != nil {
+		return nil, err
+	}
+	table := ledgerTable(planet, "cargo")
+	rows, err := db.Query(fmt.Sprintf(`SELECT item,quality,count FROM %s WHERE side=? ORDER BY item,quality`, table), side)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []ledgerItem
+	for rows.Next() {
+		var item ledgerItem
+		if err := rows.Scan(&item.Item, &item.Quality, &item.Count); err != nil {
+			return nil, err
+		}
+		out = append(out, item)
+	}
+	return out, rows.Err()
+}
+
+func ledgerTotal(planet, side string) (int64, error) {
+	items, err := ledgerManifest(planet, side)
+	if err != nil {
+		return 0, err
+	}
+	var total int64
+	for _, item := range items {
+		total += item.Count
+	}
+	return total, nil
+}
+
+func ledgerItemCount(planet, side, item, quality string) (int64, bool) {
+	db, err := ledgerOpen()
+	if err != nil {
+		return 0, false
+	}
+	if err := ledgerEnsurePlanet(db, planet); err != nil {
+		return 0, false
+	}
+	var count int64
+	err = db.QueryRow(fmt.Sprintf(`SELECT count FROM %s WHERE side=? AND item=? AND quality=?`,
+		ledgerTable(planet, "cargo")), side, item, ledgerQuality(quality)).Scan(&count)
+	if err != nil {
+		return 0, false
+	}
+	return count, true
+}
+
+func ledgerRevision(planet string) int64 {
+	db, err := ledgerOpen()
+	if err != nil {
+		return 0
+	}
+	var revision int64
+	_ = db.QueryRow(`SELECT revision FROM ledger_planets WHERE planet=?`, planet).Scan(&revision)
+	return revision
+}
+
+func ledgerSnapshot(path string) error {
+	db, err := ledgerOpen()
+	if err != nil {
+		return err
+	}
+	if _, err := db.Exec("PRAGMA wal_checkpoint(TRUNCATE)"); err != nil {
+		return err
+	}
+	_ = os.Remove(path)
+	quoted := strings.ReplaceAll(path, "'", "''")
+	_, err = db.Exec("VACUUM INTO '" + quoted + "'")
+	return err
+}
+
+func ledgerClose() {
+	ledgerMu.Lock()
+	defer ledgerMu.Unlock()
+	if ledgerDB != nil {
+		_ = ledgerDB.Close()
+		ledgerDB = nil
+		ledgerAt = ""
+	}
+}
+
+// ledgerReset is called when the active profile changes. The next access opens the new
+// profile's database; nothing from the old world may be carried across.
+func ledgerReset() {
+	ledgerClose()
+}
+
+func ledgerLogError(what string, err error) {
+	if err != nil {
+		log.Printf("ledger: %s: %v", what, err)
+	}
+}
