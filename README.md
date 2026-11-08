@@ -14,10 +14,9 @@ because that is the picker the game already has.
 
 | Directory | Is |
 |---|---|
-| `manager/` | The interface, the brain, and the node master — one binary and one process. The topology, the shared tech tree, where each player's body is, the saves as one artefact, and the node master that owns each Factorio instance's process, files, RCON connection and health. |
+| `manager/` | The interface, the brain, and the node master — one binary and one process. The topology, the shared tech tree, where each player's body is, the saves as one artefact, and the node master that owns each Factorio instance's process, files, UDP socket and health. |
 | `server-connector-mod/` | Runs inside each server, routes players between them, and reports what only Lua can see. Its own repository, distributed as a release. |
-| `documentation/` | Node API and manager endpoint references, event flows, and the platform logistics design. |
-| `FleetDocs/` | The fleet documentation site. Part of this project, not a separate repository. |
+| `FleetDocs/` | The fleet documentation site and source bundle: Markdown in `FleetDocs/content/`, generated into `FleetDocs/site/`, with `rebuild.py` able to reconstruct and build the manager and mod from the docs alone. Kept local and never pushed. |
 | `compose.yaml`, `Dockerfile.fleet`, `entrypoint-fleet.sh` | The image and the one container that runs the manager plus every hosted instance. |
 | `temp/` | Autosaves, converted archives and scratch. Never committed. |
 
@@ -165,15 +164,28 @@ Incoming group. A request edit is recalculated from the real platform/pad source
 to the other side; the request-only path deliberately leaves cargo and layouts alone. On a
 conflict the planet side wins (equal Lamport clock, planet role).
 
-**Transport.** Two directions:
+**Transport.** Both directions use the generic `udp-net` library over localhost UDP:
 
-- mod → manager: `helpers.send_udp` to the node on localhost, one JSON object per event,
-  `kind` names the event (`connector_state`, `connector_pod`, `connector_deleted`, research,
-  map events). `outbound.push` advances `storage.out_seq`, so push order must be identical on
-  every peer — sort before iterating anything that pushes.
-- manager → mod: RCON command `server-connector-call` with `{"fn": "...", "args": [...]}`,
-  dispatched through the `calls` table in `control/rcon.lua`. Every call returns an explicit
-  table with `ok`; a nil return would be reported as `{ok = true}` by the command.
+- mod → manager: `helpers.send_udp` to the manager's listener on `8999`, one JSON
+  event per datagram, `kind` names the event (`connector_state`, `connector_pod`,
+  `connector_deleted`, `sync_probe`, research, map events). The library adds
+  `origin`, `origin_epoch` and `seq`; push order must be identical on every peer —
+  sort before iterating anything that pushes.
+- manager → mod: `udp-net` request/reply to the instance's Lua UDP port
+  (`--enable-lua-udp`, currently `rconPort + 100`). The connector's `calls` table is
+  registered as RPC handlers; no custom console command is involved.
+- The only remaining RCON path in a live node is the narrow `server-connector-bootstrap
+  pause|unpause` command. A save can open tick-paused, where UDP cannot be read; the
+  bootstrap clears that one state and is never used for data. The private converter
+  keeps its own RCON because it is a temporary, local job.
+
+**Connector ledger.** The manager keeps one SQLite database per profile at
+`meta/ledger.db`. It has a cargo/request/layout table for each planet connector side,
+with `(item, quality)` in every key. It stores absolute counts, event ids for
+idempotency, and no freshness data. Every fleet save carries `ledger.db` and
+`ledger.json`; loading an older archive restores that archive's ledger, so future
+cargo cannot leak into a rewind. A load precheck checks every world save and the
+ledger before it stops anything.
 
 **Saves.** The active profile is the unit of recovery and progress. Live saves are
 `/data/profile/<name>/saves/<instance>.zip`; the manager pauses the fleet, asks each server for
@@ -199,9 +211,13 @@ profile came from. Every deploy in this project's recent history took a bundle f
 - **Dry-run first.** Anything that removes a player's state starts in a mode that only logs.
 - **One debug switch, not settings.** A constant in `control/debug.lua`; no runtime settings
   table to synchronise across peers.
+- **Transport is UDP for runtime data.** The connector's calls and events use the
+  `udp-net` library. The only live RCON exception is the bootstrap pause used on a save
+  that opens tick-paused; the private converter keeps its own RCON.
 - **Releases are two channels.** GitHub, for the manager to install; the mod portal, for a
   player's client. One without the other is a fleet nobody can join. `scripts/release.py`
-  refuses when either token is missing.
+  refuses when either token is missing. `udp-net` must be published first; the connector
+  depends on it.
 - **Docs live in the tree but not in git when they are for us.** Internal planning files use
   `.git/info/exclude`, never the tracked `.gitignore`. This README is the single project
   document; the old local `readme.md` was merged into it.
@@ -311,8 +327,7 @@ status and tabs, runtime gate/research/planets/platforms/players, logs, users an
 ```
 compose.yaml        the whole stack: manager + node master, one process
 manager/            the manager and the node master (see manager/README.md)
-documentation/      node/manager endpoint references and event flows
-FleetDocs/          the fleet documentation site
+FleetDocs/          Markdown docs and the generated documentation site
 /data/profile/      world profiles (bind-mounted by compose from ${FMP_ROOT}/data)
 ```
 
@@ -323,13 +338,19 @@ the instance API that the manager starts internally.
 
 See `manager/LICENSE.md` for the manager, which is a fork of
 [OpenFactorioServerManager/factorio-server-manager](https://github.com/OpenFactorioServerManager/factorio-server-manager),
-and `documentation/node/README.md` for the node master.
+and `FleetDocs/content/node.md` for the node master.
 
 **Landing-pad requests.** A change on a planet's cargo landing pad updates that planet's owned Incoming list. The manager mirrors the owner's list directly to the space connector's `Space to <planet>` group; it does not gate that on the two sides' Lamport clocks, which advance independently.
 
 ## Debug page
 
-`/profile/<name>/debug` (admin) runs the same reads and plan as a fleet start. It exposes **Check** and **Check and fix** for the full connector sweep, request parity, inventory parity and bay layout, plus read-only audits for request loops, unfiltered platform requests, server health, telemetry and solo mode. Loop and unfiltered-request checks are check-only: deleting or re-sourcing a player's request is not automatic. Generated connector platforms and request groups use a leading `~` so they sort below player-created items.
+`/profile/<name>/debug` (admin, Multi Server only) has one entry: **Ledger**. **Check**
+inspects `meta/ledger.db`, its schema and per-planet row counts, and reports which fleet
+archives still have no ledger. **Rebuild** starts one copied save at a time, reads the
+connector state through the same UDP API the live mirror uses, and kills each temporary
+instance without saving. Check and Rebuild are disabled while any hosted instance is
+running; the backend refuses them too. Generated connector platforms and request groups
+use a leading `~` so they sort below player-created items.
 
 
 **Material provision.** Generated connector hubs are kept at `providing_to_other_platforms = true` by the mod, checked every second. The value is visible in `connector_state`.

@@ -89,7 +89,7 @@ const ProfileLayout = () => {
         {label: "Game settings", to: `/profile/${name}/game-settings`},
         ...(single ? [] : [{label: "Autosaves", to: `/profile/${name}/autosaves`}]),
         {label: "Advanced", to: `/profile/${name}/advanced`},
-        ...(isAdmin ? [{label: "Debug", to: `/profile/${name}/debug`}] : []),
+        ...(isAdmin && !single ? [{label: "Debug", to: `/profile/${name}/debug`}] : []),
     ];
 
     return (

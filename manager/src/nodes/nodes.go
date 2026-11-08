@@ -74,6 +74,7 @@ type Health struct {
 	UptimeSec     int    `json:"uptime_seconds"`
 	GamePort      int    `json:"game_port"`
 	RCONPort      int    `json:"rcon_port"`
+	LuaUDPPort    int    `json:"lua_udp_port"`
 	Identified    bool   `json:"identified"`
 	CacheAgeSec   int    `json:"cache_age_seconds"`
 	InstalledMods []Mod  `json:"installed_mods"`

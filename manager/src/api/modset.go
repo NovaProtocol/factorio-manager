@@ -68,8 +68,15 @@ const (
 	// rather than floating: every server has to run the same build of the mod that
 	// routes between them, or routing behaves differently depending on which planet a
 	// player is standing on.
-	connectorVersion = "0.40.8"
-	connectorRelease = "https://github.com/NovaProtocol/server-connector-mod/releases/download/v0.40.8/server-connector-mod_0.40.8.zip"
+	connectorVersion = "0.41.0"
+	connectorRelease = "https://github.com/NovaProtocol/server-connector-mod/releases/download/v0.41.0/server-connector-mod_0.41.0.zip"
+
+	// The connector's generic transport dependency. It is published separately so it can
+	// be reused outside this project; the manager still holds its GitHub release as the
+	// fallback because a node may not reach the mod portal.
+	udpNetMod     = "udp-net"
+	udpNetVersion = "1.0.0"
+	udpNetRelease = "https://github.com/NovaProtocol/udp-net/releases/download/v1.0.0/udp-net_1.0.0.zip"
 )
 
 const converterMod = "server-connector-converter"
@@ -125,29 +132,47 @@ func conversionModSet() ModSet {
 // means what the fleet runs is what the release says, rather than whatever happened to be on
 // disk from last time.
 func refreshConnector() {
-	if activeProfileIsSingle() {
-		return
-	}
+	refreshRelease(connectorMod, connectorVersion, connectorRelease)
+}
+
+func refreshUDPNet() {
+	refreshRelease(udpNetMod, udpNetVersion, udpNetRelease)
+}
+
+// refreshRelease draws one pinned mod fresh from its GitHub release.
+func refreshRelease(name, version, release string) {
 	if _, err := profile.Active(); err != nil {
-		log.Printf("mods: no active profile to draw %s into", connectorMod)
+		log.Printf("mods: no active profile to draw %s into", name)
 		return
 	}
 
-	response, err := http.Get(connectorRelease)
+	response, err := http.Get(release)
 	if err != nil {
-		log.Printf("mods: could not draw %s: %v", connectorMod, err)
+		if local := bundledModRelease(name, version); local != "" {
+			if writeErr := copyLocalRelease(local, name, version); writeErr == nil {
+				log.Printf("mods: drew %s %s from the image fallback", name, version)
+				return
+			}
+		}
+		log.Printf("mods: could not draw %s: %v", name, err)
 		return
 	}
 	defer response.Body.Close()
 
 	if response.StatusCode != http.StatusOK {
-		log.Printf("mods: drawing %s answered %d", connectorMod, response.StatusCode)
+		if local := bundledModRelease(name, version); local != "" {
+			if writeErr := copyLocalRelease(local, name, version); writeErr == nil {
+				log.Printf("mods: drawing %s answered %d; using the image fallback", name, response.StatusCode)
+				return
+			}
+		}
+		log.Printf("mods: drawing %s answered %d", name, response.StatusCode)
 		return
 	}
 
 	raw, err := io.ReadAll(response.Body)
 	if err != nil {
-		log.Printf("mods: could not read the drawn %s: %v", connectorMod, err)
+		log.Printf("mods: could not read the drawn %s: %v", name, err)
 		return
 	}
 
@@ -157,56 +182,81 @@ func refreshConnector() {
 		return
 	}
 
-	// One connector, the one just drawn: an older zip beside it would be a second copy of
-	// the same mod, which Factorio refuses to load at all.
+	// One build, the one just drawn: an older zip beside it would be a second copy of the
+	// same mod, which Factorio refuses to load at all.
 	entries, _ := os.ReadDir(dir)
 	for _, entry := range entries {
-		if strings.HasPrefix(entry.Name(), connectorMod+"_") && strings.HasSuffix(entry.Name(), ".zip") {
+		if strings.HasPrefix(entry.Name(), name+"_") && strings.HasSuffix(entry.Name(), ".zip") {
 			_ = os.Remove(filepath.Join(dir, entry.Name()))
 		}
 	}
 
-	name := fmt.Sprintf("%s_%s.zip", connectorMod, connectorVersion)
-	if err := os.WriteFile(filepath.Join(dir, name), raw, 0o644); err != nil {
+	archive := fmt.Sprintf("%s_%s.zip", name, version)
+	if err := os.WriteFile(filepath.Join(dir, archive), raw, 0o644); err != nil {
 		log.Printf("mods: %v", err)
 		return
 	}
 
-	log.Printf("mods: drew %s fresh from its release (%d bytes)", name, len(raw))
+	log.Printf("mods: drew %s fresh from its release (%d bytes)", archive, len(raw))
+}
+
+func bundledModRelease(name, version string) string {
+	path := filepath.Join("/opt/fsm/assets", fmt.Sprintf("%s_%s.zip", name, version))
+	if _, err := os.Stat(path); err == nil {
+		return path
+	}
+	return ""
+}
+
+func copyLocalRelease(source, name, version string) error {
+	dir := activeProfile().ModsDir
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	entries, _ := os.ReadDir(dir)
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), name+"_") && strings.HasSuffix(entry.Name(), ".zip") {
+			_ = os.Remove(filepath.Join(dir, entry.Name()))
+		}
+	}
+	raw, err := os.ReadFile(source)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dir, fmt.Sprintf("%s_%s.zip", name, version)), raw, 0o644)
+}
+
+// upsertRelease makes one pinned mod present and enabled in the set. It returns whether the
+// set changed.
+func upsertRelease(set *ModSet, name, version, release string) bool {
+	for i := range set.Mods {
+		if set.Mods[i].Name != name {
+			continue
+		}
+		if set.Mods[i].Version == version && set.Mods[i].URL == release && set.Mods[i].Enabled {
+			return false
+		}
+		log.Printf("mods: %s moves from %s to %s", name, set.Mods[i].Version, version)
+		set.Mods[i].Version = version
+		set.Mods[i].URL = release
+		set.Mods[i].Enabled = true
+		return true
+	}
+	log.Printf("mods: seeding the set with %s %s", name, version)
+	set.Mods = append(set.Mods, FleetMod{Name: name, Version: version, URL: release, Enabled: true})
+	return true
 }
 
 func ensureModSet() {
-	if _, err := profile.Active(); err != nil || activeProfileIsSingle() {
+	if _, err := profile.Active(); err != nil {
 		return
 	}
 	refreshConnector()
+	refreshUDPNet()
 
 	set := loadModSet()
-	changed := false
-
-	found := false
-	for i := range set.Mods {
-		if set.Mods[i].Name != connectorMod {
-			continue
-		}
-
-		found = true
-		if set.Mods[i].Version != connectorVersion || set.Mods[i].URL != connectorRelease {
-			log.Printf("mods: %s moves from %s to %s", connectorMod, set.Mods[i].Version, connectorVersion)
-			set.Mods[i].Version = connectorVersion
-			set.Mods[i].URL = connectorRelease
-			set.Mods[i].Enabled = true
-			changed = true
-		}
-	}
-
-	if !found {
-		log.Printf("mods: seeding the set with %s %s", connectorMod, connectorVersion)
-		set.Mods = append(set.Mods, FleetMod{
-			Name: connectorMod, Version: connectorVersion, URL: connectorRelease, Enabled: true,
-		})
-		changed = true
-	}
+	changed := upsertRelease(&set, connectorMod, connectorVersion, connectorRelease)
+	changed = upsertRelease(&set, udpNetMod, udpNetVersion, udpNetRelease) || changed
 
 	if !changed {
 		return

@@ -329,11 +329,11 @@ func registerProcess(mux *http.ServeMux, node *Node, cfg Config) {
 	})
 
 	// Ask the game to write its save now, so the manager's bundle is current rather
-	// than as old as the last autosave. `/save` is a server console command, which
-	// is why it goes through RCON like everything else.
+	// than as old as the last autosave. The connector writes with game.server_save;
+	// no console command is involved.
 	mux.HandleFunc("POST /save", func(w http.ResponseWriter, r *http.Request) {
 		value, err := node.submit("save", 3*time.Minute, func() (any, error) {
-			out, err := node.rconCommand("/save")
+			out, err := node.modCall("save", map[string]any{"name": node.instance})
 			return map[string]string{"output": out, "saved": node.savePath()}, err
 		})
 		if err != nil {
@@ -374,7 +374,22 @@ func registerProcess(mux *http.ServeMux, node *Node, cfg Config) {
 
 		value, err := node.submit("pause", time.Minute, func() (any, error) {
 			out, err := node.modCall("set_paused", body.Paused)
-			return map[string]any{"output": out, "paused": body.Paused}, err
+			if err == nil {
+				return map[string]any{"output": out, "paused": body.Paused}, nil
+			}
+			// A save can open tick-paused. The mod then cannot receive UDP, so the
+			// ordinary path times out. The bootstrap command is the one RCON exception:
+			// it only toggles the pause, carries no data, and is never used once the world
+			// is running.
+			action := "pause"
+			if !body.Paused {
+				action = "unpause"
+			}
+			out, fallbackErr := node.rconCommand("/server-connector-bootstrap " + action)
+			if fallbackErr != nil {
+				return nil, fmt.Errorf("udp pause failed (%v); bootstrap %s failed: %w", err, action, fallbackErr)
+			}
+			return map[string]any{"output": out, "paused": body.Paused, "bootstrap": true}, nil
 		})
 		if err != nil {
 			errorJSON(w, http.StatusBadGateway, err)
@@ -595,52 +610,6 @@ func registerModInterface(mux *http.ServeMux, node *Node) {
 		writeJSON(w, http.StatusOK, value)
 	})
 
-	// Raw Lua, for an operator who needs to ask the running game a question or run a
-	// repair without a new mod release. This is Factorio's /c: it executes on the server
-	// and marks the save as cheated.
-	mux.HandleFunc("POST /lua", func(w http.ResponseWriter, r *http.Request) {
-		var body struct {
-			Code string `json:"code"`
-		}
-		if err := decode(r, &body); err != nil || body.Code == "" {
-			errorJSON(w, http.StatusBadRequest, fmt.Errorf("code is required"))
-			return
-		}
-
-		value, err := node.submit("lua", time.Minute, func() (any, error) {
-			// /silent-command is the same script execution as /c but does not echo the
-			// code into chat. It still marks the save as cheated, which is the price of a
-			// raw executor.
-			out, err := node.rconCommand("/silent-command " + body.Code)
-			return map[string]string{"output": out}, err
-		})
-		if err != nil {
-			errorJSON(w, http.StatusBadGateway, err)
-			return
-		}
-		writeJSON(w, http.StatusOK, value)
-	})
-
-	// The raw console, which is what the manager's Console page drives.
-	mux.HandleFunc("POST /command", func(w http.ResponseWriter, r *http.Request) {
-		var body struct {
-			Command string `json:"command"`
-		}
-		if err := decode(r, &body); err != nil || body.Command == "" {
-			errorJSON(w, http.StatusBadRequest, fmt.Errorf("a command is required"))
-			return
-		}
-
-		value, err := node.submit("command", time.Minute, func() (any, error) {
-			out, err := node.rconCommand(body.Command)
-			return map[string]string{"output": out}, err
-		})
-		if err != nil {
-			errorJSON(w, http.StatusBadGateway, err)
-			return
-		}
-		writeJSON(w, http.StatusOK, value)
-	})
 }
 
 func registerFiles(mux *http.ServeMux, node *Node) {

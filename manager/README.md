@@ -15,10 +15,10 @@ It is one of two parts:
 
 **The manager and the node master are one process.** The manager binary starts the node
 master before it opens its own API; the node master starts each instance's API and owns the
-Factorio subprocesses. The manager's own handlers still have no RCON connection and never
-talk to a running game — every question about a server is answered by that server's node
-master over loopback HTTP. That is what keeps RCON in one place per server, and it is why the
-servers can run independently inside the one process.
+Factorio subprocesses. The manager's own handlers still have no game socket and never talk to
+a running game — every question about a server is answered by that server's node master over
+loopback HTTP. The node sends data calls to the connector over the generic `udp-net` library;
+the only live RCON path is the narrow bootstrap pause used when a save opens tick-paused.
 
 It does hold its own Factorio, and its own copy of the fleet's mods, for the jobs that belong
 to the manager rather than to a server: converting a save into the fleet's format, auditing or

@@ -54,6 +54,10 @@ type fleetFacts struct {
 	// What each world was running at. A world is saved with the speed it was played at,
 	// and a load puts that back instead of resetting every server to 1x.
 	Speeds map[string]float64 `json:"speeds,omitempty"`
+	// The ledger that belongs to this exact save. Loading an older archive restores this
+	// snapshot too, so future cargo cannot leak into a rewind.
+	LedgerVersion  int    `json:"ledger_version,omitempty"`
+	LedgerChecksum string `json:"ledger_checksum,omitempty"`
 	// Which archive entry is which world. The entry names are ids, but a save should say
 	// what it holds rather than leave somebody to infer it from a file name.
 	Worlds []fleetWorld `json:"worlds,omitempty"`
@@ -272,6 +276,10 @@ func FleetStartHandler(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusConflict, "this is a Single Server profile; start it from Control")
 		return
 	}
+	if err := ledgerCheckDBFile(ledgerPath()); err != nil {
+		fail(w, http.StatusConflict, "the connector ledger is not ready; open Profile → Debug → Ledger and rebuild it first: %s", err)
+		return
+	}
 	// The whole fleet only starts if the planet saves it is holding are expected to fit. Six
 	// servers each holding a planet is more than this host has, and starting them anyway is
 	// an OOM kill rather than a fleet.
@@ -344,6 +352,13 @@ func FleetStartHandler(w http.ResponseWriter, r *http.Request) {
 			// Wait for every instance to report that its mod is loaded before the one
 			// sweep. The timeout still runs the sweep, because RCON is the repair.
 			awaitConnectorStartup(120 * time.Second)
+			// The ledger is the canonical connector picture. Apply it before the one live
+			// reconcile, one item at a time, so a large hub does not become one long tick.
+			for _, node := range list {
+				if err := ledgerApplyToNode(node); err != nil {
+					log.Printf("start: ledger apply to %s failed: %v", node.ID, err)
+				}
+			}
 			// The one sweep: every server is up, so pause the fleet, read each connector on
 			// both sides, apply the planet hub's state to the space side, then resume.
 			// After this the mirror is event-driven; there is no periodic platform push.
@@ -512,6 +527,9 @@ func takeFleetSave(name string) error {
 	if err := waitForSaves(started, servers); err != nil {
 		return err
 	}
+	if err := ledgerCheckDBFile(ledgerPath()); err != nil {
+		return fmt.Errorf("the ledger is not ready; run the Debug Ledger rebuild first: %w", err)
+	}
 
 	path := filepath.Join(fleetSavesDir(), name+".zip")
 	file, err := os.Create(path)
@@ -532,6 +550,26 @@ func takeFleetSave(name string) error {
 	}
 	facts.ServerSettings, facts.GameSettings = settingsSnapshot()
 	facts.Speeds = storedSpeedsFor(servers)
+
+	ledgerTempDir, err := os.MkdirTemp("", "fms-ledger-save-*")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(ledgerTempDir)
+	snapshotPath := filepath.Join(ledgerTempDir, "ledger.db")
+	if err := ledgerSnapshot(snapshotPath); err != nil {
+		return fmt.Errorf("the ledger snapshot failed: %w", err)
+	}
+	manifest, err := ledgerArchiveManifest(snapshotPath)
+	if err != nil {
+		return fmt.Errorf("the ledger manifest failed: %w", err)
+	}
+	manifestBytes, err := ledgerManifestJSON(manifest)
+	if err != nil {
+		return err
+	}
+	facts.LedgerVersion = manifest.Version
+	facts.LedgerChecksum = manifest.Checksum
 
 	for _, node := range servers {
 		live := filepath.Join(profileSavesDir(), node.ID+".zip")
@@ -572,6 +610,34 @@ func takeFleetSave(name string) error {
 		}
 	}
 
+	ledgerFile, err := os.Open(snapshotPath)
+	if err != nil {
+		archive.Close()
+		return err
+	}
+	ledgerHeader := &zip.FileHeader{Name: "ledger.db", Method: zip.Deflate, Modified: time.Now()}
+	ledgerWriter, err := archive.CreateHeader(ledgerHeader)
+	if err != nil {
+		ledgerFile.Close()
+		archive.Close()
+		return err
+	}
+	if _, err := io.Copy(ledgerWriter, ledgerFile); err != nil {
+		ledgerFile.Close()
+		archive.Close()
+		return err
+	}
+	ledgerFile.Close()
+	manifestWriter, err := archive.Create("ledger.json")
+	if err != nil {
+		archive.Close()
+		return err
+	}
+	if _, err := manifestWriter.Write(manifestBytes); err != nil {
+		archive.Close()
+		return err
+	}
+
 	entry, err := archive.Create("fleet.json")
 	if err != nil {
 		archive.Close()
@@ -591,7 +657,7 @@ func takeFleetSave(name string) error {
 		return err
 	}
 
-	expected := []string{"fleet.json"}
+	expected := []string{"fleet.json", "ledger.db", "ledger.json"}
 	for _, node := range servers {
 		expected = append(expected, node.ID+".zip")
 	}
@@ -685,6 +751,13 @@ func LoadFleetSaveHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	defer archive.Close()
 
+	// The archive is checked before anything is stopped. A missing world or ledger must
+	// leave the running fleet exactly where it is.
+	if err := preflightFleetSave(&archive.Reader, name); err != nil {
+		fail(w, http.StatusConflict, "cannot load %s: %s", name, err)
+		return
+	}
+
 	// Whatever is running is stopped first, and stopped *without* saving: a server holds
 	// its world in memory and writes it back when it stops, so a saving stop would put the
 	// world being replaced straight back over the one being loaded.
@@ -716,7 +789,7 @@ func LoadFleetSaveHandler(w http.ResponseWriter, r *http.Request) {
 	restored := []string{}
 
 	for _, entry := range archive.File {
-		if entry.Name == "fleet.json" {
+		if entry.Name == "fleet.json" || entry.Name == "ledger.db" || entry.Name == "ledger.json" {
 			continue
 		}
 
@@ -761,6 +834,14 @@ func LoadFleetSaveHandler(w http.ResponseWriter, r *http.Request) {
 
 		restored = append(restored, id)
 		log.Printf("load: %s", id)
+	}
+
+	// The ledger belongs to this archive, not to the world that was just replaced. Restore
+	// it after the saves and before any node starts, so the startup gate reads the rewind's
+	// ledger rather than the future one.
+	if err := restoreLedgerEntry(&archive.Reader, name); err != nil {
+		fail(w, http.StatusConflict, "cannot restore the ledger from %s: %s", name, err)
+		return
 	}
 
 	// The bodies come back from the archive, because the manager is what knows them and
@@ -880,6 +961,13 @@ func LoadFleetSaveHandler(w http.ResponseWriter, r *http.Request) {
 			pushFleetMods()
 			normaliseSettings()
 			awaitConnectorStartup(120 * time.Second)
+			for _, id := range restored {
+				if node, known := registry.Get(id); known {
+					if err := ledgerApplyToNode(node); err != nil {
+						log.Printf("load: ledger apply to %s failed: %v", id, err)
+					}
+				}
+			}
 			reconcileConnectors()
 			if _, err := saveWorld("post-load"); err != nil {
 				log.Printf("load: the opening save failed: %v", err)
@@ -918,36 +1006,6 @@ func readFleetFacts(entries []*zip.File) *fleetFacts {
 	}
 
 	return nil
-}
-
-// FleetCommandHandler runs one console line on every server.
-//
-// The fleet is one world, so its console is one console: "save and stop the world" is not
-// six separate decisions.
-func FleetCommandHandler(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		Command string `json:"command"`
-	}
-	if err := decodeBody(r, &body); err != nil || strings.TrimSpace(body.Command) == "" {
-		fail(w, http.StatusBadRequest, "a command is required")
-		return
-	}
-
-	out := map[string]string{}
-	for _, node := range registry.Hosted() {
-		if !isRunning(node.ID) {
-			continue
-		}
-
-		var answer map[string]string
-		if err := registry.Post(node, "/command", map[string]string{"command": body.Command}, &answer, nodes.WriteTimeout); err != nil {
-			out[node.ID] = err.Error()
-			continue
-		}
-		out[node.ID] = answer["output"]
-	}
-
-	WriteResponse(w, out)
 }
 
 // FleetConfigHandler is the profile's config.ini, parsed for the game settings page.
@@ -1179,38 +1237,6 @@ func FleetLogsHandler(w http.ResponseWriter, r *http.Request) {
 		"manager": ManagerLogLines(200),
 		"servers": servers,
 	})
-}
-
-// FleetLuaHandler runs raw Lua on one server through the node's /lua endpoint.
-//
-// It is a debugging and repair tool, not part of the normal control surface. The code
-// runs as Factorio's /c, so the save is marked cheated; the caller chooses that.
-func FleetLuaHandler(w http.ResponseWriter, r *http.Request) {
-	var request struct {
-		Instance string `json:"instance"`
-		Code     string `json:"code"`
-	}
-	if _, err := ReadFromRequestBody(w, r, &request); err != nil {
-		return
-	}
-
-	node, known := registry.Get(request.Instance)
-	if !known {
-		fail(w, http.StatusNotFound, "no such instance: %s", request.Instance)
-		return
-	}
-	if strings.TrimSpace(request.Code) == "" {
-		fail(w, http.StatusBadRequest, "code is required")
-		return
-	}
-
-	var result map[string]any
-	if err := registry.Post(node, "/lua", map[string]any{"code": request.Code}, &result, nodes.WriteTimeout); err != nil {
-		fail(w, http.StatusBadGateway, "%s refused the Lua: %s", node.ID, err)
-		return
-	}
-
-	WriteResponse(w, result)
 }
 
 // FleetPlatformsHandler is what the fleet's platforms are.

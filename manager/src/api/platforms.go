@@ -423,7 +423,7 @@ func handlePlatformUDP(raw []byte) {
 	}
 
 	switch head.Kind {
-	case "connector_state", "connector_pod", "connector_deleted", "connector_bay", "connector_ready":
+	case "connector_state", "connector_pod", "connector_deleted", "connector_bay", "connector_ready", "sync_probe":
 		// The connector mirror: one platform per planet, both sides writable, applied to
 		// the counterpart and verified by the hub weight.
 		handleConnectorUDP(head.Kind, raw)

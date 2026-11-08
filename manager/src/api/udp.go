@@ -137,7 +137,7 @@ func handleLuaUDP(raw []byte) {
 	// The platform stream is continuous (10 Hz metadata), so it is stored in the platform
 	// store rather than the event ring. Putting it in the ring would evict every join and
 	// research event within seconds.
-	if strings.HasPrefix(head.Kind, "platform_") {
+	if strings.HasPrefix(head.Kind, "platform_") || head.Kind == "sync_probe" {
 		return
 	}
 

@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+
+	"github.com/OpenFactorioServerManager/factorio-server-manager/udpnet"
 )
 
 // The mod's interface, from this side.
@@ -42,6 +44,14 @@ func (n *Node) modCall(fn string, args ...any) (string, error) {
 // through this: the node is the way into the game, and which mod is asked is the manager's
 // decision, not a name baked in here.
 func (n *Node) modCallOn(mod, fn string, args ...any) (string, error) {
+	if mod == modInterface {
+		raw, err := (udpnet.Client{Port: n.luaUDPPort}).Call(fn, args...)
+		if err != nil {
+			return "", err
+		}
+		return string(raw), nil
+	}
+
 	payload, err := json.Marshal(map[string]any{"fn": fn, "args": args})
 	if err != nil {
 		return "", err

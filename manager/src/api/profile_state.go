@@ -167,6 +167,7 @@ func resetForProfile() {
 
 	resetResearch()
 	resetPlatformState()
+	ledgerReset()
 
 	// The new profile may legitimately have no settings file; without clearing the
 	// in-memory copy first, the previous profile's settings would be served as its own.
