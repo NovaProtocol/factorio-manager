@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"sort"
 	"strings"
 )
 
@@ -75,8 +76,10 @@ func DebugRunHandler(w http.ResponseWriter, r *http.Request) {
 
 	result := debugResult{Check: check, Fixed: body.Fix, Details: []string{}}
 	switch check {
-	case "sync", "requests", "inventory", "layout":
+	case "sync", "requests", "layout":
 		result = runDebugSync(check, body.Fix)
+	case "inventory":
+		result = debugCargoParity(body.Fix)
 	case "loops":
 		result = debugRequestAudit(true)
 	case "no-filter":
@@ -286,6 +289,90 @@ func debugRequestAudit(loops bool) debugResult {
 		result.Summary = "Every platform request names an import planet."
 	}
 	return result
+}
+
+// debugCargoParity is the direct inventory check. It reads both hub cargo lists and
+// compares per item; the startup plan path is not used because it has been returning a
+// false "no differences" for real hub differences.
+func debugCargoParity(fix bool) debugResult {
+	result := debugResult{Check: "inventory", Fixed: fix, Status: "ok", Details: []string{}}
+	failures := []string{}
+	written := 0
+	space, hasSpace := spaceInstance()
+	if registry == nil || !hasSpace {
+		result.Status = "error"
+		result.Summary = "No space instance."
+		return result
+	}
+	for _, node := range registry.Hosted() {
+		if node.Kind != "planet" {
+			continue
+		}
+		left, err := syncReadCargo(node, node.ID)
+		if err != nil || left == nil {
+			failures = append(failures, fmt.Sprintf("%s planet cargo: %v", node.ID, err))
+			continue
+		}
+		right, err := syncReadCargo(space, node.ID)
+		if err != nil || right == nil {
+			failures = append(failures, fmt.Sprintf("%s space cargo: %v", node.ID, err))
+			continue
+		}
+		if sameItems(left.Cargo, right.Cargo) {
+			continue
+		}
+		union := cargoUnion(left.Cargo, right.Cargo)
+		result.Details = append(result.Details, fmt.Sprintf("%s: cargo differs (planet %d, space %d)", node.ID, len(left.Cargo), len(right.Cargo)))
+		if !fix {
+			continue
+		}
+		if _, err := syncApplyCargo(node, node.ID, union); err != nil {
+			failures = append(failures, fmt.Sprintf("%s planet cargo apply: %v", node.ID, err))
+			continue
+		}
+		if _, err := syncApplyCargo(space, node.ID, union); err != nil {
+			failures = append(failures, fmt.Sprintf("%s space cargo apply: %v", node.ID, err))
+			continue
+		}
+		written++
+	}
+	if len(failures) > 0 {
+		result.Status = "error"
+		result.Summary = fmt.Sprintf("%d cargo failure(s)", len(failures))
+		result.Details = append(result.Details, failures...)
+	} else if len(result.Details) > 0 {
+		result.Status = "warn"
+		if fix {
+			result.Summary = fmt.Sprintf("%d cargo difference(s), %d written", len(result.Details), written)
+		} else {
+			result.Summary = fmt.Sprintf("%d cargo difference(s)", len(result.Details))
+		}
+	} else {
+		result.Summary = "No differences found."
+	}
+	return result
+}
+
+func cargoUnion(left, right platformItemList) platformItemList {
+	counts := map[string]platformItem{}
+	for _, entry := range append(append(platformItemList{}, left...), right...) {
+		key := entry.Item + "|" + entry.Quality
+		best := counts[key]
+		if entry.Count > best.Count {
+			best = entry
+		}
+		counts[key] = best
+	}
+	keys := make([]string, 0, len(counts))
+	for key := range counts {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	out := make(platformItemList, 0, len(keys))
+	for _, key := range keys {
+		out = append(out, counts[key])
+	}
+	return out
 }
 
 func debugHealth(kind string) debugResult {
