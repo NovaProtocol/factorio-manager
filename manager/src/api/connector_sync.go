@@ -382,12 +382,15 @@ func auditConnectorLayouts() {
 	if registry == nil || connectorStartupActive() {
 		return
 	}
+	if firstRunningHosted() == "" {
+		return
+	}
 	space, ok := registry.Get("space")
-	if !ok {
+	if !ok || !isRunning(space.ID) {
 		return
 	}
 	for _, node := range registry.Hosted() {
-		if node.Kind != "planet" {
+		if node.Kind != "planet" || !isRunning(node.ID) {
 			continue
 		}
 		planetLayout, err := syncReadLayout(node, node.ID)
