@@ -8,8 +8,12 @@ import CreateModPack from "./components/CreateModPack";
 import ModPack from "./components/ModPack";
 import ModList from "./components/ModList";
 import ConnectorPanel from "./components/ConnectorPanel";
+import DebugPanel from "./components/DebugPanel";
+import {useFleet} from "../../context/FleetContext";
 
 const Mods = ({currentUser}) => {
+
+    const {anyRunning} = useFleet();
 
     // The `user` role may read the mod list but not change it. Mutating controls
     // are hidden and the API refuses them anyway.
@@ -110,6 +114,7 @@ const Mods = ({currentUser}) => {
                              mods={installedMods}
                              factorioVersion={factorioVersion}
                              disabled={controlsDisabled}
+                             serversRunning={anyRunning}
                     />
                 }
                 actions={
@@ -128,7 +133,13 @@ const Mods = ({currentUser}) => {
                 }
             />
 
-            <ConnectorPanel installedMods={installedMods}/>
+            <ConnectorPanel installedMods={installedMods}
+                            onToggle={() => toggleMod("server-connector-mod")}
+                            toggleDisabled={readOnly || anyRunning}/>
+
+            <DebugPanel installedMods={installedMods}
+                        onToggle={() => toggleMod("multi-manager-debug")}
+                        toggleDisabled={readOnly || anyRunning}/>
 
             <Panel
                 title="Mod packs"

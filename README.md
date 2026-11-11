@@ -14,10 +14,11 @@ because that is the picker the game already has.
 
 | Directory | Is |
 |---|---|
-| `manager/` | The interface, the brain, and the node master — one binary and one process. The topology, the shared tech tree, where each player's body is, the saves as one artefact, and the node master that owns each Factorio instance's process, files, UDP socket and health. |
+| `manager/` | The interface, the brain, and the node master — one binary and one process. The topology, the shared tech tree, where each player's body is, the saves as one artefact, and the node master that owns each Factorio instance's process, files, UDP socket and health. The Compose file, image definition and entrypoint live here too, so this directory is a complete stack on its own. |
 | `server-connector-mod/` | Runs inside each server, routes players between them, and reports what only Lua can see. Its own repository, distributed as a release. |
+| `udp-net/` | Generic localhost UDP transport used by the connector. Its own repository and release. |
+| `multi-manager-debug/` | Operator-only RCON debug channel, pinned by the manager alongside the connector. Its own repository and release. |
 | `FleetDocs/` | The fleet documentation site and source bundle: Markdown in `FleetDocs/content/`, generated into `FleetDocs/site/`, with `rebuild.py` able to reconstruct and build the manager and mod from the docs alone. Kept local and never pushed. |
-| `compose.yaml`, `Dockerfile.fleet`, `entrypoint-fleet.sh` | The image and the one container that runs the manager plus every hosted instance. |
 | `temp/` | Autosaves, converted archives and scratch. Never committed. |
 
 **The manager and the node master are one process.** The manager binary starts the node
@@ -224,13 +225,13 @@ profile came from. Every deploy in this project's recent history took a bundle f
 
 ## Deploying it
 
-This repository is a **git stack** in Dockhand: it clones it, builds both images on the
-host and runs `compose.yaml`, which is the whole system — the manager plus the node master
-that hosts every instance. The manager reaches the master and each instance's API over HTTP
-by container name on the stack's own network, which is the only route between them.
+This repository is a **git stack** in Dockhand: it clones it, builds the image from
+`manager/` and runs `manager/compose.yaml`, which is the whole system — the manager plus the
+node master that hosts every instance. The manager starts that master inside its own process
+and reaches each instance's API over loopback HTTP, which is the only route between them.
 
 The values a host has to state for itself live in the stack's environment, not in
-`compose.yaml`:
+`manager/compose.yaml`:
 
 | Variable | Required | Note |
 |---|---|---|
@@ -325,8 +326,8 @@ status and tabs, runtime gate/research/planets/platforms/players, logs, users an
 ## Layout
 
 ```
-compose.yaml        the whole stack: manager + node master, one process
-manager/            the manager and the node master (see manager/README.md)
+manager/            the manager, node master and the complete stack (see manager/README.md)
+manager/compose.yaml  the whole stack: manager + node master, one process
 FleetDocs/          Markdown docs and the generated documentation site
 /data/profile/      world profiles (bind-mounted by compose from ${FMP_ROOT}/data)
 ```

@@ -135,13 +135,14 @@ or, against an existing installation:
 
 ```sh
 ADMIN_USER=you ADMIN_PASS=... COOKIE_ENCRYPTION_KEY=... \
-NODE_MASTER=http://127.0.0.1:8080 \
+FMP_WEB_BIND=192.168.18.63 FMP_BIND=192.168.18.63 FMP_RCON_PASS=... \
+FMP_ROOT=/where/the/state/lives \
 SERVERS_JSON='[{"id":"nauvis","name":"Nauvis Server","address":"192.168.18.63:34200","kind":"planet"}]' \
-FSM_DATA_DIR=/where/the/state/lives docker compose up -d
+docker compose up -d
 ```
 
-The interface answers on port 80 inside the container, which the compose publishes on
-`FSM_WEB_PORT` (7090 by default) bound to `FSM_WEB_BIND`.
+The interface answers on port 80 inside the container, which the Compose file in this
+directory publishes on `FMP_WEB_PORT` (8090 by default) bound to `FMP_WEB_BIND`.
 
 ## Container
 
@@ -155,18 +156,17 @@ bundled build is only what is used until one is chosen. It is never started as a
 
 ## Deploying it
 
-This directory is one part of a single stack. The stack, and the instances the node master
-inside this binary hosts, are described by `compose.yaml` at the repository root, and
-`README.md` there is where the variables and the layout are written down. What follows is only
-what this part needs:
+This directory is the whole stack: `compose.yaml`, the image definition and the entrypoint
+are all here. The manager starts the node master inside its own process, and that node master
+hosts every Factorio instance. What follows is only what the stack needs:
 
 ```
 ADMIN_USER=admin
 ADMIN_PASS=...
 COOKIE_ENCRYPTION_KEY=...
 FMP_ROOT=/path/to/the/fleet/state
-FMP_MANAGER_BIND=192.168.18.63
-FMP_MANAGER_PORT=8090
+FMP_WEB_BIND=192.168.18.63
+FMP_WEB_PORT=8090
 NODE_MASTER=http://127.0.0.1:8080
 SERVERS_JSON=[{"id":"nauvis","name":"Nauvis Server","address":"192.168.18.63:34200","kind":"planet"}, ...]
 ```
@@ -174,7 +174,7 @@ SERVERS_JSON=[{"id":"nauvis","name":"Nauvis Server","address":"192.168.18.63:342
 The core ids are also the node master's instance ids. The manager is the one that turns
 them into a topology.
 
-`FMP_WEB_BIND` and `FMP_WEB_PORT` are what the root compose publishes the interface on.
+`FMP_WEB_BIND` and `FMP_WEB_PORT` are what the Compose file publishes the interface on.
 
 ## Contributing
 1. Fork it!

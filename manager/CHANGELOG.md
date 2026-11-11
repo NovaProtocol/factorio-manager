@@ -3,6 +3,14 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [0.13.0] - TBD
+### Added
+- **Multi Manager Debug** is pinned alongside the connector. It is installed from its GitHub release and can be disabled while every server is stopped; neither required mod can be removed. The Mods page shows both as protected entries and disables their toggles while a hosted server is running
+- The manager now draws the debug channel on startup, so a fresh deployment has the operator RCON entry point without a manual upload
+### Changed
+- **The manager is a self-contained stack.** `compose.yaml`, the image definition and the entrypoint live in `manager/`; the root-level deployment copies are gone. A stack can point at that directory alone
+- The Server Connector is no longer toggle-blocked. It remains undeletable, but an operator may disable it while every server is stopped
+
 ## [0.12.0] - TBD
 ### Changed
 - **Joins no longer consult a cross-server body.** The manager does not infer a body from telemetry or push a home on join; each server gives the player its own body on its own surface, and the space server gives the remote controller. The connector pin is 0.32.7, whose server strip is pinned to the top with no title bar

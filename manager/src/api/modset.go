@@ -77,7 +77,24 @@ const (
 	udpNetMod     = "udp-net"
 	udpNetVersion = "1.0.1"
 	udpNetRelease = "https://github.com/NovaProtocol/udp-net/releases/download/v1.0.1/udp-net_1.0.1.zip"
+
+	// The operator's private debug channel. It is installed with the fleet but can be
+	// switched off while every server is stopped. It is never removable: the manager
+	// needs one known game-side entry point that does not depend on a player account.
+	debugMod     = "multi-manager-debug"
+	debugVersion = "0.1.1"
+	debugRelease = "https://github.com/NovaProtocol/multi-manager-debug/releases/download/v0.1.0/multi-manager-debug_0.1.1.zip"
 )
+
+// protectedMods are the two entries the manager owns. A pack can copy them, but no
+// endpoint is allowed to remove either one from the fleet's live set.
+func protectedMod(name string) bool {
+	return name == connectorMod || name == debugMod
+}
+
+func protectedModMessage(name string) string {
+	return fmt.Sprintf("%s is required by the manager and cannot be removed", name)
+}
 
 const converterMod = "server-connector-converter"
 
@@ -137,6 +154,10 @@ func refreshConnector() {
 
 func refreshUDPNet() {
 	refreshRelease(udpNetMod, udpNetVersion, udpNetRelease)
+}
+
+func refreshDebug() {
+	refreshRelease(debugMod, debugVersion, debugRelease)
 }
 
 // refreshRelease draws one pinned mod fresh from its GitHub release.
@@ -233,13 +254,15 @@ func upsertRelease(set *ModSet, name, version, release string) bool {
 		if set.Mods[i].Name != name {
 			continue
 		}
-		if set.Mods[i].Version == version && set.Mods[i].URL == release && set.Mods[i].Enabled {
+		if set.Mods[i].Version == version && set.Mods[i].URL == release {
 			return false
 		}
 		log.Printf("mods: %s moves from %s to %s", name, set.Mods[i].Version, version)
 		set.Mods[i].Version = version
 		set.Mods[i].URL = release
-		set.Mods[i].Enabled = true
+		// Keep the operator's enabled/disabled choice across a manager restart. The
+		// connector and the debug channel are deployable disabled; only their deletion
+		// is forbidden.
 		return true
 	}
 	log.Printf("mods: seeding the set with %s %s", name, version)
@@ -253,10 +276,12 @@ func ensureModSet() {
 	}
 	refreshConnector()
 	refreshUDPNet()
+	refreshDebug()
 
 	set := loadModSet()
 	changed := upsertRelease(&set, connectorMod, connectorVersion, connectorRelease)
 	changed = upsertRelease(&set, udpNetMod, udpNetVersion, udpNetRelease) || changed
+	changed = upsertRelease(&set, debugMod, debugVersion, debugRelease) || changed
 
 	if !changed {
 		return
@@ -578,6 +603,7 @@ func ListInstalledModsHandler(w http.ResponseWriter, r *http.Request) {
 			// "2.1" against the fleet's "2.1.22".
 			"compatibility": compatibleWithFleet(gameVersion),
 			"enabled":       mod.Enabled,
+			"protected":     protectedMod(mod.Name),
 			"installed_on":  where,
 		})
 	}
@@ -600,12 +626,13 @@ func ModToggleHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// The connector mod is what routes a player between these servers, and how the manager
-	// learns where anybody is. Turning it off is not a preference -- without it nobody can
-	// reach the world their body is on -- so it stays enabled whatever the page asks for.
-	if request.Name == connectorMod {
-		WriteResponse(w, fmt.Sprintf(
-			"%s is what routes players between these servers; it cannot be disabled", connectorMod))
+	// The connector and the debug channel are required entries, but the operator may
+	// switch either off while every server is stopped. Changing a live server's set is
+	// not allowed: the UI hides these controls then, and the API refuses it here rather
+	// than restarting a running world out from under its players.
+	if protectedMod(request.Name) && firstRunningHosted() != "" {
+		resp = fmt.Sprintf("Stop every server before toggling %s", request.Name)
+		w.WriteHeader(http.StatusConflict)
 		return
 	}
 
@@ -655,8 +682,8 @@ func ModDeleteHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if request.Name == connectorMod {
-		resp = fmt.Sprintf("%s is what routes players between these servers; it cannot be removed", connectorMod)
+	if protectedMod(request.Name) {
+		resp = protectedModMessage(request.Name)
 		w.WriteHeader(http.StatusConflict)
 		return
 	}
@@ -701,11 +728,12 @@ func ModDeleteAllHandler(w http.ResponseWriter, r *http.Request) {
 	setMu.Lock()
 	set := loadModSet()
 
-	// The connector mod survives: without it none of these servers can route
-	// anybody, and the page that would put it back is the page that stops working.
+	// The connector and the debug channel survive: the first routes players, and the
+	// second is the manager's known game-side diagnostic entry point. Neither can be
+	// recreated from a listing that no longer knows the server.
 	kept := []FleetMod{}
 	for _, mod := range set.Mods {
-		if mod.Name == connectorMod {
+		if protectedMod(mod.Name) {
 			kept = append(kept, mod)
 			continue
 		}
@@ -727,7 +755,7 @@ func ModDeleteAllHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	resp = "All mods removed except the connector"
+	resp = "All mods removed except the required connector and debug mods"
 }
 
 // ModUpdateHandler moves a fleet mod to a new release.
@@ -1185,6 +1213,9 @@ func ModPackModDeleteHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	editPack(w, muxVar(r, "modpack"), func(set *ModSet) error {
+		if protectedMod(request.Name) {
+			return fmt.Errorf("%s", protectedModMessage(request.Name))
+		}
 		kept := []FleetMod{}
 		for _, mod := range set.Mods {
 			if mod.Name != request.Name {
@@ -1203,7 +1234,7 @@ func ModPackModDeleteAllHandler(w http.ResponseWriter, r *http.Request) {
 	editPack(w, muxVar(r, "modpack"), func(set *ModSet) error {
 		kept := []FleetMod{}
 		for _, mod := range set.Mods {
-			if mod.Name == connectorMod {
+			if protectedMod(mod.Name) {
 				kept = append(kept, mod)
 			}
 		}

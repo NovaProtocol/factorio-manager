@@ -2,7 +2,7 @@ import Mod from "./Mod";
 import React from "react";
 
 
-const ModList = ({mods, factorioVersion, updateMod, toggleMod, deleteMod, addUpdatableMod = null, disabled = false}) => {
+const ModList = ({mods, factorioVersion, updateMod, toggleMod, deleteMod, addUpdatableMod = null, disabled = false, serversRunning = false}) => {
 
     return (
         <div className="overflow-x-auto w-full">
@@ -28,6 +28,7 @@ const ModList = ({mods, factorioVersion, updateMod, toggleMod, deleteMod, addUpd
                                  addUpdatableMod={addUpdatableMod}
                                  factorioVersion={factorioVersion}
                                  disabled={disabled}
+                                 serversRunning={serversRunning}
                             />
                     )
                 }

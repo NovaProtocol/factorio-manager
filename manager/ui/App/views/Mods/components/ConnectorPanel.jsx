@@ -5,13 +5,12 @@ import Panel from "../../../components/Panel";
 
 // The connector mod, on its own, in the shape the manager's other required mod gets.
 //
-// It is the mod the whole fleet depends on: it routes a player to the server that owns the
-// surface they are looking at, it is how the manager learns where anybody is, and it holds
-// the join rule. So it is shown for what it is -- pinned, and not something the page can
-// turn off -- rather than as one more row in the list that can be toggled away.
+// It routes a player to the server that owns the surface they are looking at, it is how
+// the manager learns where anybody is, and it holds the join rule. It cannot be removed,
+// but the operator can switch it off while every server is stopped.
 const CONNECTOR = "server-connector-mod";
 
-const ConnectorPanel = ({installedMods}) => {
+const ConnectorPanel = ({installedMods, onToggle, toggleDisabled = false}) => {
     const mod = (installedMods || []).find(entry => entry.name === CONNECTOR);
 
     const installed = Boolean(mod);
@@ -46,9 +45,13 @@ const ConnectorPanel = ({installedMods}) => {
                     </div>
                     <p className="hint">
                         Pinned by the manager: it is drawn fresh from its release on every start,
-                        and cannot be disabled or removed.
+                        and cannot be removed. Disable it only while every server is stopped.
                     </p>
                     <div className="flex flex-wrap items-center gap-2">
+                        <button className={`bg-gray-light py-1 px-2 inline-block accentuated text-black font-bold ${toggleDisabled ? "opacity-50 cursor-not-allowed" : "hover:glow-orange hover:bg-orange"}`}
+                                onClick={toggleDisabled ? undefined : onToggle}>
+                            {enabled ? "Disable" : "Enable"}
+                        </button>
                         <a className="bg-gray-light py-1 px-2 hover:glow-orange hover:bg-orange inline-block accentuated text-black font-bold"
                            href={release}>Download</a>
                         <a className="bg-gray-light py-1 px-2 hover:glow-orange hover:bg-orange inline-block accentuated text-black font-bold"
