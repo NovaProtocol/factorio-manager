@@ -1,8 +1,11 @@
 import Mod from "./Mod";
 import React from "react";
+import {BUILT_IN_MODS} from "./BuiltInModsPanel";
 
+const BUILT_IN_NAMES = new Set(BUILT_IN_MODS.map(item => item.name));
 
 const ModList = ({mods, factorioVersion, updateMod, toggleMod, deleteMod, addUpdatableMod = null, disabled = false, serversRunning = false}) => {
+    const visibleMods = (mods || []).filter(mod => !BUILT_IN_NAMES.has(mod.name));
 
     return (
         <div className="overflow-x-auto w-full">
@@ -19,7 +22,7 @@ const ModList = ({mods, factorioVersion, updateMod, toggleMod, deleteMod, addUpd
                 </thead>
                 <tbody>
                 {
-                    factorioVersion !== null && mods.map(
+                    factorioVersion !== null && visibleMods.map(
                         (mod, i) =>
                             <Mod mod={mod} key={i}
                                  updateMod={updateMod}
