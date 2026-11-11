@@ -6,7 +6,7 @@ import Dropzone from "./Dropzone";
 import {useProfile} from "../context/ProfileContext";
 
 const NewProfileModal = ({isOpen, close, onCreated}) => {
-    const {importProfile, create, activate} = useProfile();
+    const {importProfile, createWorld} = useProfile();
     const [mode, setMode] = useState("import");
     const [kind, setKind] = useState("multi");
     const [name, setName] = useState("");
@@ -42,8 +42,7 @@ const NewProfileModal = ({isOpen, close, onCreated}) => {
         try {
             const createdName = name.trim();
             if (mode === "new") {
-                const created = await create(createdName, "single");
-                await activate(created.name);
+                await createWorld(createdName, kind);
             } else {
                 await importProfile(createdName, file, kind, setProgress);
             }
@@ -121,12 +120,26 @@ const NewProfileModal = ({isOpen, close, onCreated}) => {
                         </div>
                     ) : (
                         <div className="mt-4">
-                            <div className="border border-orange p-4">
-                                <p className="text-dirty-white font-bold">Single Server</p>
-                                <p className="hint mt-1">
-                                    No save upload is needed. When you start this profile, the server
-                                    generates a fresh world with the installed mods and then loads it.
-                                </p>
+                            <p className="text-dirty-white font-bold mb-2">Profile type</p>
+                            <div className="grid gap-3 md:grid-cols-2">
+                                <button type="button"
+                                        className={`text-left p-4 border ${kind === "multi" ? "border-orange" : "border-gray-light"}`}
+                                        onClick={() => setKind("multi")}>
+                                    <p className="text-dirty-white font-bold">Multi Server</p>
+                                    <p className="hint mt-1">
+                                        Generate one world, then convert it into the six-server fleet.
+                                        Every planet surface is pre-created.
+                                    </p>
+                                </button>
+                                <button type="button"
+                                        className={`text-left p-4 border ${kind === "single" ? "border-orange" : "border-gray-light"}`}
+                                        onClick={() => setKind("single")}>
+                                    <p className="text-dirty-white font-bold">Single Server</p>
+                                    <p className="hint mt-1">
+                                        One ordinary Factorio instance. The server generates the save
+                                        on its first start.
+                                    </p>
+                                </button>
                             </div>
                             <div className="mt-4">
                                 <Field label="Profile name" hint="Lowercase letters, digits and hyphens.">
@@ -135,7 +148,14 @@ const NewProfileModal = ({isOpen, close, onCreated}) => {
                                            onChange={event => setName(event.target.value)}/>
                                 </Field>
                             </div>
-                            {busy && <p className="hint mt-2">Creating the profile and installing its mods…</p>}
+                            <p className="hint mt-2">
+                                {kind === "multi"
+                                    ? "The manager generates a source world with the fleet mods, creates every planet surface, and converts the result into six saves. This can take a little while."
+                                    : "No save upload is needed. Start the profile after it is created and the Solo server generates the world."}
+                            </p>
+                            {busy && <p className="hint mt-2">
+                                {kind === "multi" ? "Generating and converting the world…" : "Creating the profile…"}
+                            </p>}
                         </div>
                     )}
 

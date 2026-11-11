@@ -1,11 +1,14 @@
 import React, {useEffect, useState} from "react";
-import {useParams} from "react-router-dom";
+import {useNavigate, useParams} from "react-router-dom";
 import Panel from "../../components/Panel";
 import DataTable from "../../components/DataTable";
 import StatusBadge, {toneFor} from "../../components/StatusBadge";
+import Button from "../../components/Button";
 import {Loading} from "../../components/Feedback";
 import controlResource from "../../../api/resources/control";
 import profilesResource from "../../../api/resources/profiles";
+import {useAuth} from "../../context/AuthContext";
+import {useProfile} from "../../context/ProfileContext";
 
 const size = bytes => {
     if (!bytes) return "—";
@@ -16,9 +19,14 @@ const size = bytes => {
 
 const ProfileStatus = () => {
     const {name} = useParams();
+    const navigate = useNavigate();
+    const {user} = useAuth();
+    const {convert} = useProfile();
     const [state, setState] = useState(null);
     const [profile, setProfile] = useState(null);
     const [error, setError] = useState(null);
+    const [convertBusy, setConvertBusy] = useState(false);
+    const [convertError, setConvertError] = useState(null);
 
     useEffect(() => {
         let timer = null;
@@ -51,6 +59,21 @@ const ProfileStatus = () => {
     const conversion = state.conversion;
     const rows = state.servers || [];
     const single = profile?.type === "single";
+    const anyRunning = rows.some(server => server.running);
+    const isAdmin = user?.role === "admin";
+
+    const convertToMulti = async () => {
+        setConvertBusy(true);
+        setConvertError(null);
+        try {
+            const answer = await convert(name);
+            navigate(`/profile/${answer.profile}/status`);
+        } catch (err) {
+            setConvertError(err?.response?.data || "The Solo profile could not be converted.");
+        } finally {
+            setConvertBusy(false);
+        }
+    };
 
     return (
         <>
@@ -93,6 +116,36 @@ const ProfileStatus = () => {
                     </>
                 }
             />
+
+            {single && (
+                <Panel
+                    title="Convert to Multi Server"
+                    description="Creates a new Multi Server profile and leaves this Solo profile untouched."
+                    content={
+                        <>
+                            <p className="hint">
+                                The manager converts this world into a fleet, pre-creating every
+                                planet surface. The new profile is named <span className="text-dirty-white">
+                                    {name}_converted</span>, then <span className="text-dirty-white">
+                                    {name}_converted1</span> if the first name already exists.
+                            </p>
+                            {anyRunning && (
+                                <p className="hint mt-2 text-orange">
+                                    Stop the Solo server before converting.
+                                </p>
+                            )}
+                            {convertError && <p className="mt-3 text-red-light">{convertError}</p>}
+                            <div className="mt-4">
+                                <Button type="success" isLoading={convertBusy}
+                                        isDisabled={!isAdmin || anyRunning || conversion?.running}
+                                        onClick={convertToMulti}>
+                                    Convert to Multi Server
+                                </Button>
+                            </div>
+                        </>
+                    }
+                />
+            )}
 
             {conversion?.running && (
                 <Panel
