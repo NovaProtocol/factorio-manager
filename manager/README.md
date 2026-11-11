@@ -67,6 +67,8 @@ or a single "Server not running" panel while the fleet is down.
 * Profiles: import a world, create a new Solo world without an upload, generate a new Multi world, convert a Solo profile to Multi, switch (save and stop first), delete
 * The profile's mods, server settings, game settings, autosave history and advanced controls
   (Factorio version, per-server speed, instances)
+* A read-only Built-in Mods table for manager-pinned connector, UDP and debug mods
+* An optional Debug page on both profile types, with a stopped-only debug-mode switch
 * The manager log and every server log in one two-pane reader
 * Runtime overview, planets, platforms and research, gated on the fleet being up
 * Authentication for protecting against unauthorized users
