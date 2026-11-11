@@ -222,7 +222,7 @@ func CreateProfileHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if !profile.ValidName(body.Name) {
-		fail(w, http.StatusBadRequest, "a profile name is lowercase letters, digits and hyphens, up to 63 characters")
+		fail(w, http.StatusBadRequest, "a profile name is lowercase letters, digits, hyphens and underscores, up to 63 characters")
 		return
 	}
 

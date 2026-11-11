@@ -105,7 +105,7 @@ const NewProfileModal = ({isOpen, close, onCreated}) => {
                                 </button>
                             </div>
                             <div className="mt-4">
-                                <Field label="Profile name" hint="Lowercase letters, digits and hyphens.">
+                                <Field label="Profile name" hint="Lowercase letters, digits, hyphens and underscores.">
                                     <input className="form-control" value={name}
                                            placeholder="my-world"
                                            onChange={event => setName(event.target.value)}/>
@@ -142,7 +142,7 @@ const NewProfileModal = ({isOpen, close, onCreated}) => {
                                 </button>
                             </div>
                             <div className="mt-4">
-                                <Field label="Profile name" hint="Lowercase letters, digits and hyphens.">
+                                <Field label="Profile name" hint="Lowercase letters, digits, hyphens and underscores.">
                                     <input className="form-control" value={name}
                                            placeholder="my-new-world"
                                            onChange={event => setName(event.target.value)}/>

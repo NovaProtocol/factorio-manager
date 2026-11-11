@@ -128,9 +128,10 @@ func SetRoot(dir string) {
 	}
 }
 
-var namePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
+var namePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`)
 
-// ValidName is the whole path-safety rule: a profile name is one lowercase segment.
+// ValidName is the whole path-safety rule: a profile name is one lowercase segment. An
+// underscore is allowed because converted profiles are named with a _converted suffix.
 func ValidName(name string) bool { return namePattern.MatchString(name) }
 
 // PathsFor builds every path for a profile name. The name must be validated by the caller.

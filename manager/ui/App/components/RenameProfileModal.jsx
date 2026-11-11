@@ -37,7 +37,7 @@ const RenameProfileModal = ({profile, close, onRenamed}) => {
             isOpen={!!profile}
             content={
                 <>
-                    <Field label="New name" hint="Lowercase letters, digits and hyphens.">
+                    <Field label="New name" hint="Lowercase letters, digits, hyphens and underscores.">
                         <input className="form-control" value={name}
                                onChange={event => setName(event.target.value)}/>
                     </Field>
