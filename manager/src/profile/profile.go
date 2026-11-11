@@ -79,7 +79,6 @@ type Paths struct {
 	RuntimeDir  string
 	MetaDir     string
 	Manifest    string
-	Packs       string
 }
 
 // Summary is one row of the profile list.
@@ -109,10 +108,6 @@ type Mod struct {
 
 type modSet struct {
 	Mods []Mod `json:"mods"`
-}
-
-type packList struct {
-	Packs []any `json:"packs"`
 }
 
 var root = DefaultRoot
@@ -149,7 +144,6 @@ func PathsFor(name string) Paths {
 		RuntimeDir:  filepath.Join(dir, "runtime"),
 		MetaDir:     filepath.Join(dir, "meta"),
 		Manifest:    filepath.Join(dir, "mods.json"),
-		Packs:       filepath.Join(dir, "mod-packs.json"),
 	}
 }
 
@@ -270,11 +264,6 @@ func Create(name string, defaults Defaults) (Paths, error) {
 		return Paths{}, err
 	}
 	if err := os.WriteFile(paths.Manifest, encoded, 0o644); err != nil {
-		return Paths{}, err
-	}
-
-	packs, _ := json.MarshalIndent(packList{Packs: []any{}}, "", "  ")
-	if err := os.WriteFile(paths.Packs, packs, 0o644); err != nil {
 		return Paths{}, err
 	}
 

@@ -4,8 +4,6 @@ import modsResource from "../../../api/resources/mods";
 import Button from "../../components/Button";
 import server from "../../../api/resources/server";
 import UploadMod from "./components/UploadMod";
-import CreateModPack from "./components/CreateModPack";
-import ModPack from "./components/ModPack";
 import ModList from "./components/ModList";
 import BuiltInModsPanel from "./components/BuiltInModsPanel";
 import {useFleet} from "../../context/FleetContext";
@@ -19,7 +17,6 @@ const Mods = ({currentUser}) => {
     const readOnly = currentUser?.role !== 'admin';
 
     const [installedMods, setInstalledMods] = useState([]);
-    const [modPacks, setModPacks] = useState([])
     const [factorioVersion, setFactorioVersion] = useState(null);
     const [isDeletingAllMods, setIsDeletingAllMods] = useState(false);
     const [isUpdatingAllMods, setIsUpdatingAllMods] = useState(false);
@@ -33,11 +30,6 @@ const Mods = ({currentUser}) => {
         modsResource.installed()
             .then(setInstalledMods);
     };
-
-    const fetchModPacks = () => {
-        modsResource.packs.list()
-            .then(setModPacks)
-    }
 
     const deleteAllMods = () => {
         setIsDeletingAllMods(true);
@@ -64,7 +56,6 @@ const Mods = ({currentUser}) => {
             .then(data => {
                 setFactorioVersion(data.base_mod_version)
                 fetchInstalledMods();
-                fetchModPacks();
             })
 
     }, []);
@@ -129,27 +120,6 @@ const Mods = ({currentUser}) => {
                         <a className="bg-gray-light py-1 px-2 hover:glow-orange hover:bg-orange inline-block accentuated text-black font-bold"
                            href={modsResource.downloadAllURL}>Download all Mods</a>
                     </>
-                }
-            />
-
-            <Panel
-                title="Mod packs"
-                className="mb-6"
-                content={
-                    modPacks.map(
-                        (pack, i) =>
-                            <ModPack factorioVersion={factorioVersion}
-                                     key={i}
-                                     modPack={pack}
-                                     reloadMods={fetchInstalledMods}
-                                     reloadModPacks={fetchModPacks}
-                                     disabled={controlsDisabled}
-                                     readOnly={readOnly}
-                            />
-                    )
-                }
-                actions={
-                    !readOnly && <CreateModPack onSuccess={fetchModPacks}/>
                 }
             />
 

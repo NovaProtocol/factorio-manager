@@ -356,20 +356,6 @@ var fleetRoutes = Routes{
 	{"ModPortalInstallMod", "POST", "/mods/portal/install", RequireAdmin(ModPortalInstallHandler), false},
 	{"ModPortalInstallMultiple", "POST", "/mods/portal/install/multiple", RequireAdmin(ModPortalInstallMultipleHandler), false},
 
-	// Mod packs: a named copy of the fleet's set.
-	{"ModPacksList", "GET", "/mods/packs/list", ModPackListHandler, false},
-	{"ModPackCreate", "POST", "/mods/packs/create", RequireAdmin(ModPackCreateHandler), false},
-	{"ModPackDelete", "POST", "/mods/packs/{modpack}/delete", RequireAdmin(ModPackDeleteHandler), false},
-	{"ModPackDownload", "GET", "/mods/packs/{modpack}/download", ModPackDownloadHandler, false},
-	{"ModPackLoad", "POST", "/mods/packs/{modpack}/load", RequireAdmin(ModPackLoadHandler), false},
-	{"ModPackListMods", "GET", "/mods/packs/{modpack}/list", ModPackModListHandler, false},
-	{"ModPackToggleMod", "POST", "/mods/packs/{modpack}/mod/toggle", RequireAdmin(ModPackModToggleHandler), false},
-	{"ModPackDeleteMod", "POST", "/mods/packs/{modpack}/mod/delete", RequireAdmin(ModPackModDeleteHandler), false},
-	{"ModPackDeleteAllMod", "POST", "/mods/packs/{modpack}/mod/delete/all", RequireAdmin(ModPackModDeleteAllHandler), false},
-	{"ModPackUpdateMod", "POST", "/mods/packs/{modpack}/mod/update", RequireAdmin(ModPackModUpdateHandler), false},
-	{"ModPackModPortalInstallMod", "POST", "/mods/packs/{modpack}/portal/install", RequireAdmin(ModPackModPortalInstallHandler), false},
-	{"ModPackModPortalInstallMultiple", "POST", "/mods/packs/{modpack}/portal/install/multiple", RequireAdmin(ModPackModPortalInstallMultipleHandler), false},
-
 	// Users — admin only, except changing your own password
 	{"ListUsers", "GET", "/user/list", RequireAdmin(ListUsers), false},
 	{"AddUser", "POST", "/user/add", RequireAdmin(AddUser), false},

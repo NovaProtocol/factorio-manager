@@ -1,5 +1,5 @@
 import React, {useEffect, useRef, useState} from "react";
-import {Link} from "react-router-dom";
+import {Link, useNavigate} from "react-router-dom";
 import {FontAwesomeIcon} from "@fortawesome/react-fontawesome";
 import {faBars, faChevronDown} from "@fortawesome/free-solid-svg-icons";
 import ProfileSelect from "./ProfileSelect";
@@ -12,6 +12,7 @@ const TopBar = ({onMenu, user, onLogout}) => {
     const [pendingProfile, setPendingProfile] = useState(null);
     const [busy, setBusy] = useState(false);
     const menu = useRef(null);
+    const navigate = useNavigate();
     const {profiles, active, activate} = useProfile();
     const fleet = useFleet();
 
@@ -33,6 +34,7 @@ const TopBar = ({onMenu, user, onLogout}) => {
         try {
             await activate(name);
             await fleet.refresh();
+            navigate(`/profile/${encodeURIComponent(name)}/status`);
             window.flash(`Now on ${name}.`, "green");
         } catch (error) {
             window.flash(error?.response?.data || "Could not switch profiles.", "red");
