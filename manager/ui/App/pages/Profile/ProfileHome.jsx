@@ -92,7 +92,7 @@ const ProfileHome = () => {
                         ]}
                         rows={profiles}
                         rowKey={profile => profile.name}
-                        empty="No profiles yet. Import a save to create the first one."
+                        empty="No profiles yet. Import a save or make a new Solo world."
                     />
                 }
             />

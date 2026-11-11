@@ -3,7 +3,7 @@ import client from "../client";
 const profiles = {
     list: async () => (await client.get("/api/profiles")).data,
     active: async () => (await client.get("/api/profiles/active")).data,
-    create: async name => (await client.post("/api/profiles", {name})).data,
+    create: async (name, type) => (await client.post("/api/profiles", {name, type})).data,
     activate: async name => (await client.post(`/api/profiles/${encodeURIComponent(name)}/activate`)).data,
     rename: async (name, next) => (await client.post(`/api/profiles/${encodeURIComponent(name)}/rename`, {name: next})).data,
     deleteChallenge: async name => (await client.post(`/api/profiles/${encodeURIComponent(name)}/delete-challenge`)).data,
