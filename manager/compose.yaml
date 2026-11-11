@@ -14,7 +14,7 @@ services:
   fleet:
     build:
       context: .
-      dockerfile: Dockerfile.fleet
+      dockerfile: Dockerfile
     image: factorio-fleet:local
     container_name: fmp_fleet
     restart: unless-stopped

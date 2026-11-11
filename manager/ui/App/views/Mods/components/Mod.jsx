@@ -12,10 +12,12 @@ import modsResource from "../../../../api/resources/mods";
 import React, {useEffect, useState} from "react";
 import {coerce, gt, satisfies} from "semver";
 
-const Mod = ({mod, factorioVersion, toggleMod, deleteMod, updateMod, addUpdatableMod, disabled = false}) => {
+const Mod = ({mod, factorioVersion, toggleMod, deleteMod, updateMod, addUpdatableMod, disabled = false, serversRunning = false}) => {
 
     const [newVersion, setNewVersion] = useState(null)
     const [icon, setIcon] = useState(faArrowCircleUp)
+    const isProtected = mod.protected || mod.name === "server-connector-mod" || mod.name === "multi-manager-debug"
+    const canToggle = !disabled && !(serversRunning && isProtected)
 
     useEffect(() => {
         if (!disabled) {
@@ -84,13 +86,15 @@ const Mod = ({mod, factorioVersion, toggleMod, deleteMod, updateMod, addUpdatabl
                             : <FontAwesomeIcon className="text-red" icon={faTimes}/>
                         :
                         mod.enabled
-                            ? <FontAwesomeIcon className="cursor-pointer hover:text-green-light text-green"
+                            ? <FontAwesomeIcon className={`${canToggle ? "cursor-pointer hover:text-green-light" : "cursor-not-allowed opacity-50"} text-green`}
+                                               title={canToggle ? undefined : "Stop every server before changing a required mod"}
                                                icon={faToggleOn}
-                                               onClick={() => toggleMod(mod.name)}/>
+                                               onClick={canToggle ? () => toggleMod(mod.name) : undefined}/>
                             :
-                            <FontAwesomeIcon className="cursor-pointer hover:text-red-light text-red"
+                            <FontAwesomeIcon className={`${canToggle ? "cursor-pointer hover:text-red-light" : "cursor-not-allowed opacity-50"} text-red`}
+                                             title={canToggle ? undefined : "Stop every server before changing a required mod"}
                                              icon={faToggleOff}
-                                             onClick={() => toggleMod(mod.name)}/>
+                                             onClick={canToggle ? () => toggleMod(mod.name) : undefined}/>
                 }
             </td>
             <td className="table-cell">
@@ -111,10 +115,16 @@ const Mod = ({mod, factorioVersion, toggleMod, deleteMod, updateMod, addUpdatabl
                                                 icon={icon}/>}</td>
             <td className="table-cell">{mod.factorio_version}</td>
             {
-                !disabled &&
+                !disabled && !isProtected &&
                 <td className="table-cell">
                     <FontAwesomeIcon className={"text-red cursor-pointer hover:text-red-light"}
                                      onClick={() => deleteMod(mod.name)} icon={faTrashAlt}/>
+                </td>
+            }
+            {
+                !disabled && isProtected &&
+                <td className="table-cell text-gray-light" title="Required mods can be disabled but not removed">
+                    <FontAwesomeIcon icon={faCheck}/>
                 </td>
             }
         </tr>
