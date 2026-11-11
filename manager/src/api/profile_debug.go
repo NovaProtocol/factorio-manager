@@ -160,7 +160,7 @@ func ProfileDebugActionHandler(w http.ResponseWriter, r *http.Request) {
 		if !isRunning(node.ID) {
 			continue
 		}
-		if _, err := debugModCall(node, "query", "ping", map[string]any{}); err != nil {
+		if _, err := debugModCall(node, "probe", "ping", map[string]any{}); err != nil {
 			log.Printf("debug action: %s preflight: %v", node.ID, err)
 		}
 	}

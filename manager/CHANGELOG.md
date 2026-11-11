@@ -5,6 +5,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [0.14.0] - TBD
 ### Added
+- **Built-in Mods panel.** The Mods page ends with a read-only table of the manager-pinned connector, UDP and Server Manager Debug mods: name, mod version and Factorio version, with no compatibility, enable or delete controls.
+- **Optional Debug page for both profile types.** `/profile/<name>/debug` now has a debug-mode switch, available only while the profile is stopped. Turning it off disables the debug mod in the actual server; turning it on enables it. Multi profiles also keep the Ledger tools and gain a manager-owned Full connector sync action.
+- **Server Manager Debug Mod** is the display name now (portal slug remains `multi-manager-debug`, category internal). It gained generic prototype inspection for the 46 top-level classes and 260 prototype types exposed by the 2.1 prototype API, plus explicit Lua evaluation for future diagnostics. Project workflows such as Full connector sync stay in the manager.
 - **Multi Server profiles can generate their own world.** The manager runs Factorio `--create` in its own install with the profile's mods, then sends that source through the existing converter. The converter pre-generates every Space Age planet surface, so a source containing only Nauvis still becomes a six-world fleet with empty surfaces on every planet
 - **One-click Solo→Multi conversion.** The active, stopped Single Server profile gets a Convert to Multi Server action. It creates a new profile named `<solo>_converted`, then `_converted1`, `_converted2`, and so on; the source Solo profile is left untouched. The new profile is active and already has six live saves
 - The conversion test seeded distinct chests on Nauvis, Vulcanus, Fulgora, Gleba and Aquilo; all five chests and their item stacks survived the Solo→Multi conversion
@@ -15,7 +18,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ## [0.13.0] - TBD
 ### Added
 - **New Solo profiles can generate their own world.** "Make new save" creates a Single Server profile without an upload; the node generates `saves/nauvis.zip` with `--create` on the first start, using the profile's map settings and installed mods
-- **Multi Manager Debug** is pinned alongside the connector. It is installed from its GitHub release and can be disabled while every server is stopped; neither required mod can be removed. The Mods page shows both as protected entries and disables their toggles while a hosted server is running
+- **Server Manager Debug Mod** is pinned alongside the connector. It is installed from its GitHub release and can be disabled while every server is stopped; neither required mod can be removed. The Mods page shows both as protected entries and disables their toggles while a hosted server is running
 - The manager now draws the debug channel on startup, so a fresh deployment has the operator RCON entry point without a manual upload
 ### Changed
 - **The manager is a self-contained stack.** `compose.yaml`, the image definition and the entrypoint live in `manager/`; the root-level deployment copies are gone. A stack can point at that directory alone

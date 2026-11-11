@@ -166,6 +166,18 @@ func createActiveProfile(name, kind string, previous profile.Paths) (profile.Pat
 	setCurrentProfile(paths)
 	resetForProfile()
 	ensureModSet()
+	// A new profile starts with debug mode off. The archive is still installed so the
+	// operator can enable it from the Debug page without a download.
+	setMu.Lock()
+	set := loadModSet()
+	for i := range set.Mods {
+		if set.Mods[i].Name == debugMod {
+			set.Mods[i].Enabled = false
+			break
+		}
+	}
+	_ = saveModSet(set)
+	setMu.Unlock()
 	return paths, nil
 }
 
