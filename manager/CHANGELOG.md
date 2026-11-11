@@ -5,6 +5,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [0.13.0] - TBD
 ### Added
+- **New Solo profiles can generate their own world.** "Make new save" creates a Single Server profile without an upload; the node generates `saves/nauvis.zip` with `--create` on the first start, using the profile's map settings and installed mods
 - **Multi Manager Debug** is pinned alongside the connector. It is installed from its GitHub release and can be disabled while every server is stopped; neither required mod can be removed. The Mods page shows both as protected entries and disables their toggles while a hosted server is running
 - The manager now draws the debug channel on startup, so a fresh deployment has the operator RCON entry point without a manual upload
 ### Changed

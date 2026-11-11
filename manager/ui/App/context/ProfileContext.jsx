@@ -25,8 +25,8 @@ export const ProfileProvider = ({children}) => {
         }
     }, [user, refresh]);
 
-    const create = useCallback(async name => {
-        const created = await profilesResource.create(name);
+    const create = useCallback(async (name, type) => {
+        const created = await profilesResource.create(name, type);
         await refresh();
         return created;
     }, [refresh]);

@@ -6,7 +6,7 @@ import Dropzone from "./Dropzone";
 import {useProfile} from "../context/ProfileContext";
 
 const NewProfileModal = ({isOpen, close, onCreated}) => {
-    const {importProfile} = useProfile();
+    const {importProfile, create, activate} = useProfile();
     const [mode, setMode] = useState("import");
     const [kind, setKind] = useState("multi");
     const [name, setName] = useState("");
@@ -34,23 +34,32 @@ const NewProfileModal = ({isOpen, close, onCreated}) => {
     };
 
     const submit = async () => {
-        if (mode !== "import" || !name.trim() || !file) {
+        if (!name.trim() || (mode === "import" && !file)) {
             return;
         }
         setBusy(true);
         setError(null);
         try {
-            await importProfile(name.trim(), file, kind, setProgress);
-            const created = name.trim();
+            const createdName = name.trim();
+            if (mode === "new") {
+                const created = await create(createdName, "single");
+                await activate(created.name);
+            } else {
+                await importProfile(createdName, file, kind, setProgress);
+            }
             reset();
             close();
-            onCreated(created);
+            onCreated(createdName);
         } catch (err) {
-            setError(err?.response?.data || "The world could not be imported.");
+            setError(err?.response?.data || (mode === "new"
+                ? "The new world profile could not be created."
+                : "The world could not be imported."));
         } finally {
             setBusy(false);
         }
     };
+
+    const canSubmit = Boolean(name.trim()) && (mode === "new" || Boolean(file));
 
     return (
         <Modal
@@ -66,10 +75,10 @@ const NewProfileModal = ({isOpen, close, onCreated}) => {
                             <p className="hint mt-1">Bring an existing Factorio world into a new profile.</p>
                         </button>
                         <button type="button"
-                                className="text-left p-4 border border-gray-light opacity-50 cursor-not-allowed"
-                                aria-disabled="true">
+                                className={`text-left p-4 border ${mode === "new" ? "border-orange" : "border-gray-light"}`}
+                                onClick={() => setMode("new")}>
                             <p className="text-dirty-white font-bold">Make new save</p>
-                            <p className="hint mt-1">Planned, not implemented yet.</p>
+                            <p className="hint mt-1">Create a fresh Solo world and let the server generate it.</p>
                         </button>
                     </div>
 
@@ -111,13 +120,22 @@ const NewProfileModal = ({isOpen, close, onCreated}) => {
                             )}
                         </div>
                     ) : (
-                        <div className="mt-4 border border-gray-light p-4">
-                            <p className="text-orange font-bold">Not implemented yet</p>
-                            <p className="hint mt-1">
-                                This is planned but not a priority. It needs decisions around edge
-                                cases such as a world where only Nauvis is unlocked. No guarantee
-                                that this version will create a new save.
-                            </p>
+                        <div className="mt-4">
+                            <div className="border border-orange p-4">
+                                <p className="text-dirty-white font-bold">Single Server</p>
+                                <p className="hint mt-1">
+                                    No save upload is needed. When you start this profile, the server
+                                    generates a fresh world with the installed mods and then loads it.
+                                </p>
+                            </div>
+                            <div className="mt-4">
+                                <Field label="Profile name" hint="Lowercase letters, digits and hyphens.">
+                                    <input className="form-control" value={name}
+                                           placeholder="my-new-world"
+                                           onChange={event => setName(event.target.value)}/>
+                                </Field>
+                            </div>
+                            {busy && <p className="hint mt-2">Creating the profile and installing its mods…</p>}
                         </div>
                     )}
 
@@ -127,9 +145,9 @@ const NewProfileModal = ({isOpen, close, onCreated}) => {
             actions={<>
                 <Button size="sm" className="mr-2" onClick={dismiss} isDisabled={busy}>Cancel</Button>
                 <Button size="sm" type="success" isLoading={busy}
-                        isDisabled={mode !== "import" || !name.trim() || !file}
+                        isDisabled={!canSubmit}
                         onClick={submit}>
-                    Import profile
+                    {mode === "new" ? "Create profile" : "Import profile"}
                 </Button>
             </>}
         />

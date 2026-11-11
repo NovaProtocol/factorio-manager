@@ -208,10 +208,13 @@ func ActiveProfileHandler(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// CreateProfileHandler creates a profile with defaults; it does not activate it.
+// CreateProfileHandler creates a profile with defaults; it does not activate it. A
+// Single Server profile may be created without a save: the node's normal start path
+// runs Factorio with --create the first time the profile is started.
 func CreateProfileHandler(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Name string `json:"name"`
+		Type string `json:"type"`
 	}
 	if err := decodeBody(r, &body); err != nil {
 		fail(w, http.StatusBadRequest, "%s", err)
@@ -222,12 +225,17 @@ func CreateProfileHandler(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, "a profile name is lowercase letters, digits and hyphens, up to 63 characters")
 		return
 	}
-	paths, err := profile.Create(body.Name, profileDefaultsOfKind(profile.TypeMulti))
+
+	kind := profile.TypeMulti
+	if body.Type == profile.TypeSingle {
+		kind = profile.TypeSingle
+	}
+	paths, err := profile.Create(body.Name, profileDefaultsOfKind(kind))
 	if err != nil {
 		fail(w, http.StatusConflict, "%s", err)
 		return
 	}
-	WriteResponse(w, map[string]string{"name": paths.Name, "dir": paths.Dir})
+	WriteResponse(w, map[string]string{"name": paths.Name, "dir": paths.Dir, "type": kind})
 }
 
 // ActivateProfileHandler saves and stops the fleet, then switches the pointer. A failed
