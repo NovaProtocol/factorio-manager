@@ -31,6 +31,18 @@ export const ProfileProvider = ({children}) => {
         return created;
     }, [refresh]);
 
+    const createWorld = useCallback(async (name, type) => {
+        const created = await profilesResource.createWorld(name, type);
+        await refresh();
+        return created;
+    }, [refresh]);
+
+    const convert = useCallback(async name => {
+        const converted = await profilesResource.convert(name);
+        await refresh();
+        return converted;
+    }, [refresh]);
+
     const activate = useCallback(async name => {
         const answer = await profilesResource.activate(name);
         await refresh();
@@ -55,8 +67,8 @@ export const ProfileProvider = ({children}) => {
     }, [refresh]);
 
     const value = useMemo(() => ({
-        profiles, active, refresh, create, activate, remove, rename, importProfile,
-    }), [profiles, active, refresh, create, activate, remove, rename, importProfile]);
+        profiles, active, refresh, create, createWorld, convert, activate, remove, rename, importProfile,
+    }), [profiles, active, refresh, create, createWorld, convert, activate, remove, rename, importProfile]);
 
     return <ProfileContext.Provider value={value}>{children}</ProfileContext.Provider>;
 };

@@ -61,6 +61,82 @@ type Result struct {
 	UPS     float64
 }
 
+// CreateConfig is a fresh world, before it has a fleet around it. The manager's own
+// Factorio writes it with the fleet's mod set; conversion then cuts it into one save per
+// server and pre-generates every planet the save knows about.
+type CreateConfig struct {
+	FactorioDir string
+	WorkDir     string
+	SaveName    string
+	ModArchive  []byte
+	MapGen      []byte
+}
+
+// Create runs one Factorio --create in the manager's own install. It never starts a
+// server and never touches a node: this is the first half of a new Multi Server profile.
+func Create(ctx context.Context, cfg CreateConfig) ([]byte, error) {
+	if cfg.FactorioDir == "" {
+		return nil, fmt.Errorf("no Factorio directory")
+	}
+	if cfg.WorkDir == "" {
+		return nil, fmt.Errorf("no workspace")
+	}
+	if cfg.SaveName == "" {
+		return nil, fmt.Errorf("no save name")
+	}
+
+	for _, dir := range []string{"mods", "saves", "config"} {
+		path := filepath.Join(cfg.WorkDir, dir)
+		if err := os.RemoveAll(path); err != nil {
+			return nil, err
+		}
+		if err := os.MkdirAll(path, 0o755); err != nil {
+			return nil, err
+		}
+	}
+
+	if _, err := installMods(cfg.WorkDir, cfg.ModArchive, nil); err != nil {
+		return nil, fmt.Errorf("installing the fleet mods for the new world: %w", err)
+	}
+	if err := writeGameConfig(cfg.WorkDir, cfg.FactorioDir); err != nil {
+		return nil, err
+	}
+
+	target := filepath.Join(cfg.WorkDir, "saves", filepath.Base(cfg.SaveName))
+	if !strings.HasSuffix(target, ".zip") {
+		target += ".zip"
+	}
+
+	args := []string{
+		"--config", filepath.Join(cfg.WorkDir, "config", "config.ini"),
+		"--mod-directory", filepath.Join(cfg.WorkDir, "mods"),
+		"--create", target,
+	}
+	if len(cfg.MapGen) > 0 {
+		mapGen := filepath.Join(cfg.WorkDir, "config", "map-gen-settings.json")
+		if err := os.WriteFile(mapGen, cfg.MapGen, 0o644); err != nil {
+			return nil, err
+		}
+		args = append(args, "--map-gen-settings", mapGen)
+	}
+
+	cmd := exec.CommandContext(ctx, filepath.Join(cfg.FactorioDir, "bin", "x64", "factorio"), args...)
+	cmd.Dir = cfg.FactorioDir
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		return nil, fmt.Errorf("creating the world: %w: %s", err, strings.TrimSpace(string(output)))
+	}
+
+	raw, err := os.ReadFile(target)
+	if err != nil {
+		return nil, fmt.Errorf("reading the new world: %w", err)
+	}
+	if len(raw) == 0 {
+		return nil, fmt.Errorf("the new world is empty")
+	}
+	return raw, nil
+}
+
 // Run converts one save, start to finish, in the manager's own instance.
 func Run(ctx context.Context, cfg Config) (Result, error) {
 	work := cfg.WorkDir
