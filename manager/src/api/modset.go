@@ -68,15 +68,15 @@ const (
 	// rather than floating: every server has to run the same build of the mod that
 	// routes between them, or routing behaves differently depending on which planet a
 	// player is standing on.
-	connectorVersion = "0.41.0"
-	connectorRelease = "https://github.com/NovaProtocol/server-connector-mod/releases/download/v0.41.0/server-connector-mod_0.41.0.zip"
+	connectorVersion = "0.41.1"
+	connectorRelease = "https://github.com/NovaProtocol/server-connector-mod/releases/download/v0.41.1/server-connector-mod_0.41.1.zip"
 
 	// The connector's generic transport dependency. It is published separately so it can
 	// be reused outside this project; the manager still holds its GitHub release as the
 	// fallback because a node may not reach the mod portal.
 	udpNetMod     = "udp-net"
-	udpNetVersion = "1.0.0"
-	udpNetRelease = "https://github.com/NovaProtocol/udp-net/releases/download/v1.0.0/udp-net_1.0.0.zip"
+	udpNetVersion = "1.0.1"
+	udpNetRelease = "https://github.com/NovaProtocol/udp-net/releases/download/v1.0.1/udp-net_1.0.1.zip"
 )
 
 const converterMod = "server-connector-converter"
@@ -344,6 +344,9 @@ func saveModPacks(packs PackList) error {
 // arriving together would otherwise both decide the set had moved and push it twice,
 // and one of those pushes restarts every server for nothing.
 func pushFleetMods() {
+	if !hasActiveProfile() {
+		return
+	}
 	setMu.Lock()
 	defer setMu.Unlock()
 
