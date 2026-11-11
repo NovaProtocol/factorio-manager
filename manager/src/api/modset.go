@@ -82,8 +82,8 @@ const (
 	// switched off while every server is stopped. It is never removable: the manager
 	// needs one known game-side entry point that does not depend on a player account.
 	debugMod     = "multi-manager-debug"
-	debugVersion = "0.2.1"
-	debugRelease = "https://github.com/NovaProtocol/multi-manager-debug/releases/download/v0.2.1/multi-manager-debug_0.2.1.zip"
+	debugVersion = "0.2.2"
+	debugRelease = "https://github.com/NovaProtocol/multi-manager-debug/releases/download/v0.2.2/multi-manager-debug_0.2.2.zip"
 )
 
 // protectedMods are the two entries the manager owns. A pack can copy them, but no
