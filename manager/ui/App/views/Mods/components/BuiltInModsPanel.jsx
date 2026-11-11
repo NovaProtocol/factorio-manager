@@ -33,7 +33,6 @@ const BuiltInModsPanel = ({installedMods}) => {
                                     <tr key={item.name}>
                                         <td className="table-cell">
                                             <span className="text-dirty-white">{mod?.title || item.title}</span>
-                                            <span className="ml-2 text-gray-light">{item.name}</span>
                                         </td>
                                         <td className="table-cell">{mod?.version || "—"}</td>
                                         <td className="table-cell">{mod?.factorio_version || "—"}</td>
