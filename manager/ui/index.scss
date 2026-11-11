@@ -126,11 +126,11 @@ html {
 }
 
 .table-head {
-  @apply py-2 pr-4 text-xs uppercase tracking-wide text-gray-light;
+  @apply px-4 py-2 text-xs uppercase tracking-wide text-gray-light;
 }
 
 .table-cell {
-  @apply py-2 pr-4 text-sm;
+  @apply px-4 py-2 text-sm;
 }
 
 /* The profile pages have few rows and the host has screen space to spare. */
@@ -139,20 +139,15 @@ html {
 }
 
 .table-large .table-head {
-  @apply py-4 pr-4 text-sm font-bold;
+  @apply px-4 py-4 text-sm font-bold;
 }
 
 .table-large .table-cell {
-  @apply py-5 pr-4 text-base;
+  @apply px-4 py-5 text-base;
 }
 
 .table-large .table-cell:first-child {
   @apply text-lg;
-}
-
-.table-large .table-head:first-child,
-.table-large .table-cell:first-child {
-  @apply pl-4;
 }
 
 .tab {
