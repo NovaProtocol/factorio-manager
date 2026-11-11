@@ -460,7 +460,7 @@ func (n *Node) deleteMod(name string) error {
 	return writeModList(path, list)
 }
 
-// archiveMods streams every mod as one zip, which is what a mod pack download is.
+// archiveMods streams every installed mod as one zip.
 func (n *Node) archiveMods(w io.Writer) error {
 	matches, err := filepath.Glob(filepath.Join(n.modsDir(), "*.zip"))
 	if err != nil {

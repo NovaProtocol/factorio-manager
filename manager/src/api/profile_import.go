@@ -210,7 +210,7 @@ func copyModSet(from, to profile.Paths) error {
 		}
 	}
 
-	for _, pair := range [][2]string{{from.Manifest, to.Manifest}, {from.Packs, to.Packs}} {
+	for _, pair := range [][2]string{{from.Manifest, to.Manifest}} {
 		if _, err := os.Stat(pair[0]); err != nil {
 			continue
 		}

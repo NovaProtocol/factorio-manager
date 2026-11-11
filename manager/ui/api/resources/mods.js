@@ -49,50 +49,6 @@ const mods = {
             const response = await client.get(`/api/mods/portal/info/${mod}`);
             return response.data;
         }
-    },
-    packs: {
-        list: async () => {
-            const response = await client.get('/api/mods/packs/list');
-            return response.data;
-        },
-        create: async name => {
-            const response = await client.post('/api/mods/packs/create', {name});
-            return response.data;
-        },
-        delete: async name => {
-            const response = await client.post(`/api/mods/packs/${name}/delete`);
-            return response.data;
-        },
-        download: async name => {
-            const response = await client.get(`/api/mods/packs/${name}/download`);
-            return response.data;
-        },
-        load: async name => {
-            const response = await client.post(`/api/mods/packs/${name}/load`);
-            return response.data;
-        },
-        mods: {
-            list: async packName => {
-                const response = await client.get(`/api/mods/packs/${packName}/list`);
-                return response.data;
-            },
-            toggle: async (packName, modName) => {
-                const response = await client.post(`/api/mods/packs/${packName}/mod/toggle`, {
-                    name: modName
-                });
-                return response.data;
-            },
-            update: async (packName, {modName, downloadUrl, fileName}) => {
-                const response = await client.post(`/api/mods/packs/${packName}/mod/update`, {modName, downloadUrl, fileName})
-                return response.data;
-            },
-            delete: async (packName, modName) => {
-                const response = await client.post(`/api/mods/packs/${packName}/mod/delete`, {
-                    name: modName
-                });
-                return response.data;
-            },
-        }
     }
 }
 

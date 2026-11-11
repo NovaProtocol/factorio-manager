@@ -55,28 +55,6 @@ func TestUnreadableModSetIsIgnored(t *testing.T) {
 	}
 }
 
-// A pack keeps the set it was created from, so loading it later is exact.
-func TestModPacksRoundTrip(t *testing.T) {
-	withStateDir(t)
-
-	packs := PackList{Packs: []ModPack{{
-		Name:     "vanilla-ish",
-		Contents: ModSet{Mods: []FleetMod{{Name: "server-connector-mod", Version: "0.7.0", Enabled: true}}},
-	}}}
-
-	if err := saveModPacks(packs); err != nil {
-		t.Fatalf("saving failed: %v", err)
-	}
-
-	pack, found := findPack("vanilla-ish")
-	if !found {
-		t.Fatal("the pack did not come back")
-	}
-	if len(pack.Contents.Mods) != 1 || pack.Contents.Mods[0].Name != "server-connector-mod" {
-		t.Errorf("the pack lost its contents: %+v", pack.Contents)
-	}
-}
-
 // An uploaded zip's own info.json decides the mod's name and version, not the file
 // name: the game loads what is inside, so trusting the name would add a mod the
 // servers cannot then find.

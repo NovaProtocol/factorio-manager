@@ -13,7 +13,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - The conversion test seeded distinct chests on Nauvis, Vulcanus, Fulgora, Gleba and Aquilo; all five chests and their item stacks survived the Solo→Multi conversion
 ### Changed
 - Profile names allow underscores so the generated `_converted` suffix is valid. Existing names are unchanged
+- **The profile dropdown now opens what it selects.** Changing the active profile navigates to that profile's status page; previously the page stayed on the old profile's URL until it was opened from `/profile`
 - Empty converted planets have no landing pad. Request sync and connector startup handle the empty-pad case without an exception; `/debug` remains usable on the converted worlds
+### Removed
+- **Mod Packs.** The Mods page no longer has a Mod Packs panel, creation, loading, download, edit or delete controls. The manager no longer exposes pack routes, stores a pack list, or copies pack files between profiles
 
 ## [0.13.0] - TBD
 ### Added
