@@ -7,8 +7,7 @@ import UploadMod from "./components/UploadMod";
 import CreateModPack from "./components/CreateModPack";
 import ModPack from "./components/ModPack";
 import ModList from "./components/ModList";
-import ConnectorPanel from "./components/ConnectorPanel";
-import DebugPanel from "./components/DebugPanel";
+import BuiltInModsPanel from "./components/BuiltInModsPanel";
 import {useFleet} from "../../context/FleetContext";
 
 const Mods = ({currentUser}) => {
@@ -133,14 +132,6 @@ const Mods = ({currentUser}) => {
                 }
             />
 
-            <ConnectorPanel installedMods={installedMods}
-                            onToggle={() => toggleMod("server-connector-mod")}
-                            toggleDisabled={readOnly || anyRunning}/>
-
-            <DebugPanel installedMods={installedMods}
-                        onToggle={() => toggleMod("multi-manager-debug")}
-                        toggleDisabled={readOnly || anyRunning}/>
-
             <Panel
                 title="Mod packs"
                 className="mb-6"
@@ -161,6 +152,8 @@ const Mods = ({currentUser}) => {
                     !readOnly && <CreateModPack onSuccess={fetchModPacks}/>
                 }
             />
+
+            <BuiltInModsPanel installedMods={installedMods}/>
         </div>
     )
 }

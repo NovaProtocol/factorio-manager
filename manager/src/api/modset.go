@@ -82,8 +82,8 @@ const (
 	// switched off while every server is stopped. It is never removable: the manager
 	// needs one known game-side entry point that does not depend on a player account.
 	debugMod     = "multi-manager-debug"
-	debugVersion = "0.1.3"
-	debugRelease = "https://github.com/NovaProtocol/multi-manager-debug/releases/download/v0.1.3/multi-manager-debug_0.1.3.zip"
+	debugVersion = "0.2.0"
+	debugRelease = "https://github.com/NovaProtocol/multi-manager-debug/releases/download/v0.2.0/multi-manager-debug_0.2.0.zip"
 )
 
 // protectedMods are the two entries the manager owns. A pack can copy them, but no
@@ -279,9 +279,26 @@ func ensureModSet() {
 	refreshDebug()
 
 	set := loadModSet()
+	hadDebug := false
+	for _, mod := range set.Mods {
+		if mod.Name == debugMod {
+			hadDebug = true
+			break
+		}
+	}
 	changed := upsertRelease(&set, connectorMod, connectorVersion, connectorRelease)
 	changed = upsertRelease(&set, udpNetMod, udpNetVersion, udpNetRelease) || changed
 	changed = upsertRelease(&set, debugMod, debugVersion, debugRelease) || changed
+	if !hadDebug {
+		// Debug is optional. A new profile installs the pinned archive but leaves it
+		// disabled until the operator turns debug mode on from the profile's Debug page.
+		for i := range set.Mods {
+			if set.Mods[i].Name == debugMod {
+				set.Mods[i].Enabled = false
+				break
+			}
+		}
+	}
 
 	if !changed {
 		return
