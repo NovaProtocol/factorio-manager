@@ -64,7 +64,7 @@ or a single "Server not running" panel while the fleet is down.
 ## Features
 
 * Control of the world: start, force stop, manual save, save and stop
-* Profiles: import a world, create a new Solo world without an upload, switch (save and stop first), delete
+* Profiles: import a world, create a new Solo world without an upload, generate a new Multi world, convert a Solo profile to Multi, switch (save and stop first), delete
 * The profile's mods, server settings, game settings, autosave history and advanced controls
   (Factorio version, per-server speed, instances)
 * The manager log and every server log in one two-pane reader
