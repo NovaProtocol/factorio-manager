@@ -29,6 +29,7 @@ type envelope struct {
 	ID        string          `json:"id,omitempty"`
 	Fn        string          `json:"fn,omitempty"`
 	Args      []any           `json:"args,omitempty"`
+	ReplyTo   int             `json:"reply_to,omitempty"`
 	OK        *bool           `json:"ok,omitempty"`
 	Result    json.RawMessage `json:"result,omitempty"`
 	Error     string          `json:"error,omitempty"`
@@ -105,6 +106,19 @@ func (c Client) roundTrip(request []byte, id string) (json.RawMessage, error) {
 		return nil, fmt.Errorf("udp-net: dial %s: %w", addr, err)
 	}
 	defer conn.Close()
+
+	// The game normally echoes to event.source_port, but some builds do not expose
+	// that field to Lua. Carry the sender's ephemeral port explicitly so a reply can
+	// never fall back to the game's own 8999 listener.
+	if local, ok := conn.LocalAddr().(*net.UDPAddr); ok {
+		var requestEnvelope envelope
+		if err := json.Unmarshal(request, &requestEnvelope); err == nil {
+			requestEnvelope.ReplyTo = local.Port
+			if encoded, encodeErr := json.Marshal(requestEnvelope); encodeErr == nil {
+				request = encoded
+			}
+		}
+	}
 
 	if err := conn.SetDeadline(time.Now().Add(c.wait())); err != nil {
 		return nil, err
