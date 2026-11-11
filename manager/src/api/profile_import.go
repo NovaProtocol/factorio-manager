@@ -32,7 +32,7 @@ func ImportProfileHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !profile.ValidName(name) {
-		fail(w, http.StatusBadRequest, "the profile name is lowercase letters, digits and hyphens")
+		fail(w, http.StatusBadRequest, "the profile name is lowercase letters, digits, hyphens and underscores")
 		return
 	}
 	if len(raw) == 0 {
