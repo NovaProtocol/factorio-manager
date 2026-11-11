@@ -1,11 +1,13 @@
 import React from "react";
 import Panel from "../../../components/Panel";
 
-const BUILT_INS = [
+export const BUILT_IN_MODS = [
     {name: "server-connector-mod", title: "Server Connector"},
     {name: "udp-net", title: "UDP Net"},
     {name: "multi-manager-debug", title: "Server Manager Debug Mod"},
 ];
+
+const BUILT_IN_NAMES = new Set(BUILT_IN_MODS.map(item => item.name));
 
 const BuiltInModsPanel = ({installedMods}) => {
     const byName = Object.fromEntries((installedMods || []).map(mod => [mod.name, mod]));
@@ -27,7 +29,7 @@ const BuiltInModsPanel = ({installedMods}) => {
                             </tr>
                         </thead>
                         <tbody>
-                            {BUILT_INS.map(item => {
+                            {BUILT_IN_MODS.map(item => {
                                 const mod = byName[item.name];
                                 return (
                                     <tr key={item.name}>
