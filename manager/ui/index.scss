@@ -126,7 +126,7 @@ html {
 }
 
 .table-head {
-  @apply px-4 py-2 text-xs uppercase tracking-wide text-gray-light;
+  @apply px-4 py-2 text-left text-xs uppercase tracking-wide text-gray-light;
 }
 
 .table-cell {
@@ -139,7 +139,7 @@ html {
 }
 
 .table-large .table-head {
-  @apply px-4 py-4 text-sm font-bold;
+  @apply px-4 py-4 text-left text-sm font-bold;
 }
 
 .table-large .table-cell {
