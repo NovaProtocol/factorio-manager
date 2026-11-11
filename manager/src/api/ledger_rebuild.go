@@ -27,12 +27,44 @@ var ledgerRebuild = struct {
 	stage   string
 	error   string
 	at      time.Time
+	details []string
 }{}
 
 type ledgerRebuildReply struct {
 	Status  string   `json:"status"`
 	Summary string   `json:"summary"`
 	Details []string `json:"details,omitempty"`
+}
+
+func setRebuildStage(stage string) {
+	ledgerRebuild.Lock()
+	ledgerRebuild.stage = stage
+	ledgerRebuild.Unlock()
+}
+
+func noteRebuild(format string, args ...any) {
+	line := time.Now().Format("15:04:05") + "  " + fmt.Sprintf(format, args...)
+	log.Printf("ledger rebuild: %s", line)
+
+	ledgerRebuild.Lock()
+	ledgerRebuild.details = append(ledgerRebuild.details, line)
+	if len(ledgerRebuild.details) > 200 {
+		ledgerRebuild.details = ledgerRebuild.details[len(ledgerRebuild.details)-200:]
+	}
+	ledgerRebuild.Unlock()
+}
+
+func connectorStateStats(states map[string]connectorState) (planets int, cargo int64, requests int) {
+	for _, state := range states {
+		planets++
+		for _, item := range state.Cargo {
+			if item.Count > 0 {
+				cargo += item.Count
+			}
+		}
+		requests += len(state.Incoming) + len(state.Outgoing) + len(state.Buffer) + len(state.Pad)
+	}
+	return planets, cargo, requests
 }
 
 func startLedgerRebuild(w http.ResponseWriter, r *http.Request) {
@@ -51,8 +83,10 @@ func startLedgerRebuild(w http.ResponseWriter, r *http.Request) {
 	ledgerRebuild.stage = "starting"
 	ledgerRebuild.error = ""
 	ledgerRebuild.at = time.Now().UTC()
+	ledgerRebuild.details = nil
 	ledgerRebuild.Unlock()
 
+	noteRebuild("Rebuild requested.")
 	safeGo("ledger rebuild", runLedgerRebuild)
 	WriteResponse(w, ledgerRebuildReply{
 		Status:  "warn",
@@ -74,7 +108,11 @@ func ledgerRebuildState() ledgerRebuildReply {
 	if ledgerRebuild.error != "" {
 		summary = ledgerRebuild.error
 	}
-	return ledgerRebuildReply{Status: status, Summary: summary}
+	return ledgerRebuildReply{
+		Status:  status,
+		Summary: summary,
+		Details: append([]string(nil), ledgerRebuild.details...),
+	}
 }
 
 func runLedgerRebuild() {
@@ -90,6 +128,9 @@ func runLedgerRebuild() {
 		return
 	}
 
+	setRebuildStage("preparing")
+	noteRebuild("Active profile: %s.", active.Name)
+
 	// Keep the old database as a recovery point. A failed rebuild restores it.
 	old := ledgerPath()
 	backup := old + ".pre-rebuild"
@@ -100,6 +141,7 @@ func runLedgerRebuild() {
 			setRebuildError("could not preserve the old ledger: " + err.Error())
 			return
 		}
+		noteRebuild("Previous ledger preserved as %s.", filepath.Base(backup))
 	}
 	_ = os.Remove(old + "-wal")
 	_ = os.Remove(old + "-shm")
@@ -109,6 +151,7 @@ func runLedgerRebuild() {
 		return
 	}
 
+	setRebuildStage("space")
 	space, hasSpace := spaceInstance()
 	if hasSpace {
 		state, err := rebuildOne(space, nil)
@@ -117,6 +160,8 @@ func runLedgerRebuild() {
 			restoreLedgerBackup(backup)
 			return
 		}
+		planets, cargo, requests := connectorStateStats(state)
+		noteRebuild("space: read %d planet state(s), %d cargo unit(s), %d request(s).", planets, cargo, requests)
 		for _, planet := range ledgerExpectedPlanets() {
 			if err := ledgerApplyState(state[planet]); err != nil {
 				setRebuildError("space " + planet + ": " + err.Error())
@@ -124,12 +169,16 @@ func runLedgerRebuild() {
 				return
 			}
 		}
+		noteRebuild("space: ledger state applied.")
+	} else {
+		noteRebuild("No space instance; reading the planet sides only.")
 	}
 
 	for _, node := range registry.Hosted() {
 		if node.Kind != "planet" {
 			continue
 		}
+		setRebuildStage(node.ID)
 		state, err := rebuildOne(node, []string{node.ID})
 		if err != nil {
 			setRebuildError(node.ID + ": " + err.Error())
@@ -141,11 +190,11 @@ func runLedgerRebuild() {
 			restoreLedgerBackup(backup)
 			return
 		}
+		noteRebuild("%s: ledger state applied.", node.ID)
 	}
 
-	ledgerRebuild.Lock()
-	ledgerRebuild.stage = "complete"
-	ledgerRebuild.Unlock()
+	setRebuildStage("complete")
+	noteRebuild("Rebuild complete.")
 	_ = os.Remove(backup)
 	log.Printf("ledger: rebuilt %s from temporary connector reads", active.Name)
 }
@@ -155,7 +204,7 @@ func setRebuildError(message string) {
 	ledgerRebuild.stage = "failed"
 	ledgerRebuild.error = message
 	ledgerRebuild.Unlock()
-	log.Printf("ledger rebuild: %s", message)
+	noteRebuild("Failed: %s", message)
 }
 
 func restoreLedgerBackup(backup string) {
@@ -179,18 +228,22 @@ func rebuildOne(node nodes.Node, planets []string) (map[string]connectorState, e
 	copyName := node.ID + ".ledger-rebuild.zip"
 	source := filepath.Join(profileSavesDir(), node.ID+".zip")
 	target := filepath.Join(profileSavesDir(), copyName)
+	noteRebuild("%s: copying temporary save.", node.ID)
 	if err := copyLedgerSave(source, target); err != nil {
 		return nil, fmt.Errorf("copy save: %w", err)
 	}
 	defer os.Remove(target)
 
+	noteRebuild("%s: launching temporary server.", node.ID)
 	if err := registry.Post(node, "/start", map[string]string{"save": copyName}, nil, nodes.LifecycleTimeout); err != nil {
 		return nil, fmt.Errorf("start: %w", err)
 	}
 	defer func() {
 		_ = registry.Post(node, "/kill", map[string]string{}, nil, nodes.WriteTimeout)
 		waitForNotRunning(node, 30*time.Second)
+		noteRebuild("%s: temporary server stopped.", node.ID)
 	}()
+	noteRebuild("%s: temporary server started; waiting for connector.", node.ID)
 
 	// A save can open tick-paused; the pause endpoint uses its bootstrap RCON fallback
 	// exactly as a normal start does. No save is written after this.
@@ -226,7 +279,11 @@ func rebuildOne(node nodes.Node, planets []string) (map[string]connectorState, e
 			states[planet] = state
 		}
 		if ok {
+			noteRebuild("%s: connector answered.", node.ID)
 			return states, nil
+		}
+		if attempt == 0 || (attempt+1)%5 == 0 {
+			noteRebuild("%s: connector not ready (attempt %d/30), retrying.", node.ID, attempt+1)
 		}
 	}
 	return nil, fmt.Errorf("connector state did not answer: %v", last)

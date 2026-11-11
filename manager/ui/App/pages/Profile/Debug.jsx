@@ -66,7 +66,17 @@ const Debug = () => {
         setError(null);
         setResult(null);
         try {
-            setResult(await debugResource.run("ledger", action));
+            const started = await debugResource.run("ledger", action);
+            setResult(started);
+
+            if (action === "rebuild" && started.status === "warn") {
+                let current = started;
+                while (current.status === "warn") {
+                    await new Promise(resolve => setTimeout(resolve, 2000));
+                    current = await debugResource.ledgerStatus();
+                    setResult(current);
+                }
+            }
         } catch (err) {
             setError(err?.response?.data || "The ledger action did not finish.");
         } finally {
@@ -188,8 +198,8 @@ const Debug = () => {
                             </div>
                         )}
                         {result.details?.length > 0 && (
-                            <ul className="mt-3 space-y-1 text-sm text-gray-light">
-                                {result.details.map((detail, index) => <li key={index}>{detail}</li>)}
+                            <ul className="mt-3 max-h-72 space-y-1 overflow-y-auto text-sm text-gray-light">
+                                {result.details.map((detail, index) => <li key={index} className="whitespace-pre-wrap">{detail}</li>)}
                             </ul>
                         )}
                         {result.action && (
