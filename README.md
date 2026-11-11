@@ -69,8 +69,11 @@ settings, which are editable on **Profile → Server settings**.
 behaviour) or **Single Server** (`"type":"single"`). Both are created from the same New profile
 form. A Single Server profile may either import a save or use **Make new save**, which creates the
 profile without an upload; the node runs `--create` on the first start, using the profile's map
-settings and installed mods, and then loads `saves/nauvis.zip`. A Multi Server profile still
-requires an imported save because its six worlds have to be derived from one source.
+settings and installed mods, and then loads `saves/nauvis.zip`. A Multi Server profile may import
+a save or also use **Make new save**: the manager generates one source world, pre-creates every
+Space Age planet surface, and converts it into the six fleet saves. A Multi Server profile can
+also be created from a Single Server profile with **Convert to Multi Server**; the new profile is
+named `<solo>_converted`, then `<solo>_converted1` if necessary.
 
 A Single Server import does **no conversion**: it keeps the uploaded archive as
 `original_save.zip` and writes it unchanged to `saves/nauvis.zip`. The manager reads the save's

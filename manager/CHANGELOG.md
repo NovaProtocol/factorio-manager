@@ -3,6 +3,15 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [0.14.0] - TBD
+### Added
+- **Multi Server profiles can generate their own world.** The manager runs Factorio `--create` in its own install with the profile's mods, then sends that source through the existing converter. The converter pre-generates every Space Age planet surface, so a source containing only Nauvis still becomes a six-world fleet with empty surfaces on every planet
+- **One-click Solo→Multi conversion.** The active, stopped Single Server profile gets a Convert to Multi Server action. It creates a new profile named `<solo>_converted`, then `_converted1`, `_converted2`, and so on; the source Solo profile is left untouched. The new profile is active and already has six live saves
+- The conversion test seeded distinct chests on Nauvis, Vulcanus, Fulgora, Gleba and Aquilo; all five chests and their item stacks survived the Solo→Multi conversion
+### Changed
+- Profile names allow underscores so the generated `_converted` suffix is valid. Existing names are unchanged
+- Empty converted planets have no landing pad. Request sync and connector startup handle the empty-pad case without an exception; `/debug` remains usable on the converted worlds
+
 ## [0.13.0] - TBD
 ### Added
 - **New Solo profiles can generate their own world.** "Make new save" creates a Single Server profile without an upload; the node generates `saves/nauvis.zip` with `--create` on the first start, using the profile's map settings and installed mods
