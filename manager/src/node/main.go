@@ -610,6 +610,29 @@ func registerModInterface(mux *http.ServeMux, node *Node) {
 		writeJSON(w, http.StatusOK, value)
 	})
 
+	// A raw RCON command, for manager-owned diagnostics that need a mod's console
+	// command rather than its UDP interface. The ledger rebuild uses the connector's
+	// read-only /server-connector-connector command here.
+	mux.HandleFunc("POST /rcon", func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Command string `json:"command"`
+		}
+		if err := decode(r, &body); err != nil || strings.TrimSpace(body.Command) == "" {
+			errorJSON(w, http.StatusBadRequest, fmt.Errorf("command is required"))
+			return
+		}
+
+		value, err := node.submit("rcon "+body.Command, time.Minute, func() (any, error) {
+			out, err := node.rconCommand(body.Command)
+			return map[string]string{"output": out}, err
+		})
+		if err != nil {
+			errorJSON(w, http.StatusBadGateway, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, value)
+	})
+
 }
 
 func registerFiles(mux *http.ServeMux, node *Node) {
