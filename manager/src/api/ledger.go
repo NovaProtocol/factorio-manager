@@ -235,10 +235,22 @@ func ledgerApplyState(state connectorState) error {
 		if _, err := tx.Exec(fmt.Sprintf(`DELETE FROM %s WHERE side=?`, cargo), state.Role); err != nil {
 			return err
 		}
+		// A hub has one row per item/quality, but an inventory read can return several
+		// stacks of the same item. Aggregate before writing, or the ledger's primary key
+		// rejects the second stack during a rebuild.
+		totals := map[string]platformItem{}
 		for _, item := range state.Cargo {
 			if item.Item == "" || item.Count <= 0 {
 				continue
 			}
+			key := item.Item + "\x00" + ledgerQuality(item.Quality)
+			entry := totals[key]
+			entry.Item = item.Item
+			entry.Quality = item.Quality
+			entry.Count += item.Count
+			totals[key] = entry
+		}
+		for _, item := range totals {
 			if _, err := tx.Exec(fmt.Sprintf(`INSERT INTO %s
 			(side,item,quality,count,revision,source,event_id,updated_at)
 			VALUES(?,?,?,?,?,?,?,?)`, cargo),
@@ -262,10 +274,29 @@ func ledgerApplyState(state connectorState) error {
 			{"buffer", state.Buffer},
 		}
 		for _, section := range sections {
+			totals := map[string]platformRequest{}
 			for _, entry := range section.list {
 				if entry.Item == "" || entry.Count <= 0 {
 					continue
 				}
+				key := entry.Item + "\x00" + ledgerQuality(entry.Quality)
+				merged := totals[key]
+				merged.Item = entry.Item
+				merged.Quality = entry.Quality
+				merged.Count += entry.Count
+				merged.MaxCount += entry.MaxCount
+				if merged.RequestFrom == "" {
+					merged.RequestFrom = entry.RequestFrom
+				}
+				if merged.ImportFrom == "" {
+					merged.ImportFrom = entry.ImportFrom
+				}
+				if merged.MinimumDeliveryCount == nil {
+					merged.MinimumDeliveryCount = entry.MinimumDeliveryCount
+				}
+				totals[key] = merged
+			}
+			for _, entry := range totals {
 				if _, err := tx.Exec(fmt.Sprintf(`INSERT INTO %s
 				(side,section,item,quality,count,max_count,request_from,import_from,
 				 minimum_delivery_count,revision,event_id,updated_at)
