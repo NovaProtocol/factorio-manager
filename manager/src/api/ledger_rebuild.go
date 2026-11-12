@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -17,10 +18,10 @@ import (
 // Ledger rebuild.
 //
 // The active profile's ledger is rebuilt by starting one copied save at a time, reading
-// the connector state through the connector's read-only RCON command, and killing the
-// process without saving. Space is read for every planet; each planet is read for its own
-// side. This is intentionally not a second debug mod: the connector's own state read is
-// the only source of truth, and the temporary saves are copies.
+// the connector platforms through the Server Manager Debug Mod's RCON Lua operation, and
+// killing the process without saving. Space is read for every planet; each planet is read
+// for its own side. The debug mod is the execution channel; the manager owns what the dump
+// means, and the temporary saves are copies.
 //
 // RCON rather than the live UDP interface is deliberate here. The live caller retries
 // forever by design; a rebuild is a bounded operation and must be able to report that a
@@ -59,35 +60,190 @@ func noteRebuild(format string, args ...any) {
 	ledgerRebuild.Unlock()
 }
 
-// readConnectorStateRCON asks the connector for its full platform snapshot over RCON.
-// The connector's command returns {platforms:[...]}; each entry has the same shape as the
-// live connector_state message, so the ledger apply path does not change.
-func readConnectorStateRCON(node nodes.Node) (map[string]connectorState, error) {
-	var envelope struct {
-		Output string `json:"output"`
+// ledgerDumpLua is sent to the Server Manager Debug Mod through its RCON Lua
+// operation. It is deliberately generic game API work: the manager owns the decision to
+// rebuild the ledger, the debug mod owns reaching into the game. The two placeholders are
+// replaced with a quoted role and a Lua array of planet ids before it is sent.
+const ledgerDumpLua = `
+local role = __ROLE__
+local targets = __TARGETS__
+local SPACE_ICON = "[space-location=solar-system-edge]"
+local function cap(id) return id:sub(1,1):upper() .. id:sub(2) end
+local function quality_name(value)
+  if value == nil then return "normal" end
+  local ok, name = pcall(function() return value.name end)
+  if ok and type(name) == "string" and name ~= "" then return name end
+  return "normal"
+end
+local function source_name(value)
+  if value == nil then return nil end
+  if type(value) == "string" then return value end
+  local ok, name = pcall(function() return value.name end)
+  if ok and type(name) == "string" then return name end
+end
+local function find_platform(planet)
+  local names
+  if role == "planet" then
+    names = {"~Space Platforms", "Space Platforms"}
+  else
+    local named = cap(planet)
+    names = {
+      "~[planet=" .. planet .. "] " .. named .. " Hub",
+      "[planet=" .. planet .. "] " .. named .. " Hub",
+    }
+  end
+  for _, platform in pairs(game.forces.player.platforms or {}) do
+    for _, name in ipairs(names) do
+      if platform.name == name then return platform end
+    end
+  end
+end
+local function hub_inventory(hub)
+  if not hub or not hub.valid then return nil end
+  for _, key in ipairs({"cargo_unit", "cargo_landing_pad", "hub", "main", "chest"}) do
+    local value = defines.inventory[key]
+    if value then
+      local ok, inventory = pcall(function() return hub.get_inventory(value) end)
+      if ok and inventory then return inventory end
+    end
+  end
+  for _, value in pairs(defines.inventory) do
+    local ok, inventory = pcall(function() return hub.get_inventory(value) end)
+    if ok and inventory then return inventory end
+  end
+end
+local function cargo_of(platform)
+  local out = {}
+  local inventory = hub_inventory(platform.hub)
+  if not inventory then return out end
+  for index = 1, #inventory do
+    local stack = inventory[index]
+    if stack and stack.valid_for_read and stack.count > 0 then
+      out[#out + 1] = {item = stack.name, quality = quality_name(stack.quality), count = stack.count}
+    end
+  end
+  return out
+end
+local function request_point(hub)
+  if not hub or not hub.valid then return nil end
+  for _, value in pairs(defines.logistic_member_index) do
+    local ok, point = pcall(function() return hub.get_logistic_point(value) end)
+    if ok and point then return point end
+  end
+end
+local function read_section(point, names)
+  if not point then return {} end
+  for _, section in pairs(point.sections or {}) do
+    if section.is_manual then
+      for _, name in ipairs(names) do
+        if section.group == name then
+          local out = {}
+          for _, filter in pairs(section.filters or {}) do
+            local value = filter and filter.value
+            local count = tonumber(filter and filter.min) or 0
+            if value and value.name and count > 0 then
+              out[#out + 1] = {
+                item = value.name,
+                quality = quality_name(value.quality),
+                count = count,
+                max_count = tonumber(filter.max) or count,
+                request_from = source_name(filter.request_from),
+                import_from = source_name(filter.import_from),
+                minimum_delivery_count = filter.minimum_delivery_count,
+              }
+            end
+          end
+          return out
+        end
+      end
+    end
+  end
+  return {}
+end
+local function group_names(planet)
+  if role == "planet" then
+    return {"~Incoming (Space to Planet)", "Incoming (Space to Planet)"},
+      {"~Outgoing (Planet to Space)", "Outgoing (Planet to Space)"},
+      {"~Buffer", "Buffer"}
+  end
+  local named = cap(planet)
+  return {"~" .. SPACE_ICON .. " Space to [planet=" .. planet .. "] " .. named, SPACE_ICON .. " Space to [planet=" .. planet .. "] " .. named},
+    {"~[planet=" .. planet .. "] " .. named .. " to " .. SPACE_ICON .. " Space", "[planet=" .. planet .. "] " .. named .. " to " .. SPACE_ICON .. " Space"},
+    {"~[planet=" .. planet .. "] " .. named .. " Buffer", "[planet=" .. planet .. "] " .. named .. " Buffer"}
+end
+local platforms = {}
+for _, planet in ipairs(targets) do
+  local state = {planet = planet, role = role, exists = false, hub = false, clock = 0,
+    has_cargo = true, has_requests = true, cargo = {}, incoming = {}, outgoing = {}, buffer = {}, bay_seq = 0}
+  local platform = find_platform(planet)
+  if platform then
+    state.exists = true
+    state.hub = platform.hub ~= nil and platform.hub.valid
+    if state.hub then
+      state.cargo = cargo_of(platform)
+      local point = request_point(platform.hub)
+      local incoming, outgoing, buffer = group_names(planet)
+      state.incoming = read_section(point, incoming)
+      state.outgoing = read_section(point, outgoing)
+      state.buffer = read_section(point, buffer)
+    end
+  end
+  platforms[#platforms + 1] = state
+end
+return helpers.table_to_json({platforms = platforms})
+`
+
+func luaPlanetList(planets []string) string {
+	parts := make([]string, 0, len(planets))
+	for _, planet := range planets {
+		parts = append(parts, strconv.Quote(planet))
 	}
-	if err := registry.Post(node, "/rcon", map[string]string{
-		"command": "/server-connector-connector",
-	}, &envelope, 30*time.Second); err != nil {
+	return "{" + strings.Join(parts, ", ") + "}"
+}
+
+// readConnectorStatesViaDebug asks the debug mod, over RCON, to dump the connector
+// platforms the ledger needs. The debug mod is the RCON tool; the connector's live UDP
+// interface is not involved.
+func readConnectorStatesViaDebug(node nodes.Node, role string, planets []string) (map[string]connectorState, error) {
+	code := strings.ReplaceAll(ledgerDumpLua, "__ROLE__", strconv.Quote(role))
+	code = strings.ReplaceAll(code, "__TARGETS__", luaPlanetList(planets))
+
+	raw, err := debugModCall(node, "probe", "lua", map[string]any{"code": code})
+	if err != nil {
 		return nil, err
 	}
-	raw := strings.TrimSpace(envelope.Output)
+	raw = strings.TrimSpace(raw)
 	if raw == "" {
-		return nil, fmt.Errorf("%s returned no connector state", node.ID)
+		return nil, fmt.Errorf("%s returned no debug RPC output", node.ID)
 	}
 
-	var probe struct {
+	var rpc struct {
+		OK     bool   `json:"ok"`
+		Result string `json:"result"`
+		Error  string `json:"error"`
+	}
+	if err := json.NewDecoder(strings.NewReader(raw)).Decode(&rpc); err != nil {
+		return nil, fmt.Errorf("read debug RPC: %w", err)
+	}
+	if !rpc.OK {
+		if rpc.Error != "" {
+			return nil, fmt.Errorf("debug mod refused the dump: %s", rpc.Error)
+		}
+		return nil, fmt.Errorf("debug mod refused the dump")
+	}
+
+	var dump struct {
 		Platforms []connectorState `json:"platforms"`
 	}
-	if err := json.NewDecoder(strings.NewReader(raw)).Decode(&probe); err != nil {
-		return nil, fmt.Errorf("read connector state: %w", err)
+	if err := json.NewDecoder(strings.NewReader(rpc.Result)).Decode(&dump); err != nil {
+		return nil, fmt.Errorf("read debug dump: %w", err)
 	}
-	if len(probe.Platforms) == 0 {
-		return nil, fmt.Errorf("%s returned no platforms", node.ID)
+	if len(dump.Platforms) == 0 {
+		return nil, fmt.Errorf("%s returned no platform states", node.ID)
 	}
 
-	states := make(map[string]connectorState, len(probe.Platforms))
-	for _, state := range probe.Platforms {
+	states := make(map[string]connectorState, len(dump.Platforms))
+	for _, state := range dump.Platforms {
 		if state.Planet == "" {
 			return nil, fmt.Errorf("%s returned a platform without a planet", node.ID)
 		}
@@ -292,16 +448,20 @@ func rebuildOne(node nodes.Node, planets []string) (map[string]connectorState, e
 	_ = registry.Post(node, "/pause", map[string]bool{"paused": false}, nil, nodes.WriteTimeout)
 
 	// The node API returns once the process is started, not once RCON is listening.
-	// Poll the connector's read-only RCON command until the game answers.
+	// Poll the debug mod's RCON Lua operation until the game answers.
 	targets := planets
 	if targets == nil {
 		targets = ledgerExpectedPlanets()
 	}
-	noteRebuild("%s: reading connector over RCON.", node.ID)
+	role := "planet"
+	if node.Kind == "space" {
+		role = "space"
+	}
+	noteRebuild("%s: reading connector through the debug mod RCON.", node.ID)
 	var last error
 	for attempt := 0; attempt < 30; attempt++ {
 		time.Sleep(time.Second)
-		states, err := readConnectorStateRCON(node)
+		states, err := readConnectorStatesViaDebug(node, role, targets)
 		if err == nil {
 			missing := ""
 			for _, planet := range targets {
