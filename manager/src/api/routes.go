@@ -289,6 +289,7 @@ var fleetRoutes = Routes{
 	{"FleetDebugRun", "POST", "/fleet/debug/{check}", RequireAdmin(DebugRunHandler), false},
 	{"LedgerRebuildStatus", "GET", "/fleet/ledger/status", RequireAdmin(ledgerRebuildStatusHandler), false},
 	{"LedgerRebuildStart", "POST", "/fleet/ledger/rebuild", RequireAdmin(startLedgerRebuild), false},
+	{"LedgerOverview", "GET", "/profiles/{profile}/ledger", RequireAdmin(LedgerOverviewHandler), false},
 	// The Fleet's Factorio version: read it, set it (installing it in the manager and telling
 	// every hosted server), and check a typed version for the interface.
 	{"FleetVersion", "GET", "/fleet/version", RequireAdmin(FleetVersionHandler), false},
