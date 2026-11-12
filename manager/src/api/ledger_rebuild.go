@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -16,10 +17,14 @@ import (
 // Ledger rebuild.
 //
 // The active profile's ledger is rebuilt by starting one copied save at a time, reading
-// the connector state through the same UDP API the live mirror uses, and killing the
+// the connector state through the connector's read-only RCON command, and killing the
 // process without saving. Space is read for every planet; each planet is read for its own
-// side. This is intentionally not a second debug mod: the connector's own state call is
+// side. This is intentionally not a second debug mod: the connector's own state read is
 // the only source of truth, and the temporary saves are copies.
+//
+// RCON rather than the live UDP interface is deliberate here. The live caller retries
+// forever by design; a rebuild is a bounded operation and must be able to report that a
+// node is not ready instead of hanging behind a silent UDP socket.
 
 var ledgerRebuild = struct {
 	sync.Mutex
@@ -52,6 +57,43 @@ func noteRebuild(format string, args ...any) {
 		ledgerRebuild.details = ledgerRebuild.details[len(ledgerRebuild.details)-200:]
 	}
 	ledgerRebuild.Unlock()
+}
+
+// readConnectorStateRCON asks the connector for its full platform snapshot over RCON.
+// The connector's command returns {platforms:[...]}; each entry has the same shape as the
+// live connector_state message, so the ledger apply path does not change.
+func readConnectorStateRCON(node nodes.Node) (map[string]connectorState, error) {
+	var envelope struct {
+		Output string `json:"output"`
+	}
+	if err := registry.Post(node, "/rcon", map[string]string{
+		"command": "/server-connector-connector",
+	}, &envelope, 30*time.Second); err != nil {
+		return nil, err
+	}
+	raw := strings.TrimSpace(envelope.Output)
+	if raw == "" {
+		return nil, fmt.Errorf("%s returned no connector state", node.ID)
+	}
+
+	var probe struct {
+		Platforms []connectorState `json:"platforms"`
+	}
+	if err := json.NewDecoder(strings.NewReader(raw)).Decode(&probe); err != nil {
+		return nil, fmt.Errorf("read connector state: %w", err)
+	}
+	if len(probe.Platforms) == 0 {
+		return nil, fmt.Errorf("%s returned no platforms", node.ID)
+	}
+
+	states := make(map[string]connectorState, len(probe.Platforms))
+	for _, state := range probe.Platforms {
+		if state.Planet == "" {
+			return nil, fmt.Errorf("%s returned a platform without a planet", node.ID)
+		}
+		states[state.Planet] = state
+	}
+	return states, nil
 }
 
 func connectorStateStats(states map[string]connectorState) (planets int, cargo int64, requests int) {
@@ -249,44 +291,37 @@ func rebuildOne(node nodes.Node, planets []string) (map[string]connectorState, e
 	// exactly as a normal start does. No save is written after this.
 	_ = registry.Post(node, "/pause", map[string]bool{"paused": false}, nil, nodes.WriteTimeout)
 
-	// The node API returns once the process is started, not once the mod is listening.
-	// Poll the connector state until the UDP RPC answers.
+	// The node API returns once the process is started, not once RCON is listening.
+	// Poll the connector's read-only RCON command until the game answers.
+	targets := planets
+	if targets == nil {
+		targets = ledgerExpectedPlanets()
+	}
+	noteRebuild("%s: reading connector over RCON.", node.ID)
 	var last error
 	for attempt := 0; attempt < 30; attempt++ {
 		time.Sleep(time.Second)
-		states := map[string]connectorState{}
-		ok := true
-		targets := planets
-		if targets == nil {
-			targets = ledgerExpectedPlanets()
-		}
-		for _, planet := range targets {
-			raw, err := callModTimeout(node, 8*time.Second, "connector_state", planet)
-			if err != nil {
-				last = err
-				ok = false
-				break
+		states, err := readConnectorStateRCON(node)
+		if err == nil {
+			missing := ""
+			for _, planet := range targets {
+				if _, found := states[planet]; !found {
+					missing = planet
+					break
+				}
 			}
-			var state connectorState
-			if err := json.Unmarshal(raw, &state); err != nil {
-				last = err
-				ok = false
-				break
+			if missing == "" {
+				noteRebuild("%s: connector answered over RCON.", node.ID)
+				return states, nil
 			}
-			if state.Planet == "" {
-				state.Planet = planet
-			}
-			states[planet] = state
+			err = fmt.Errorf("connector state did not include %s", missing)
 		}
-		if ok {
-			noteRebuild("%s: connector answered.", node.ID)
-			return states, nil
-		}
+		last = err
 		if attempt == 0 || (attempt+1)%5 == 0 {
-			noteRebuild("%s: connector not ready (attempt %d/30), retrying.", node.ID, attempt+1)
+			noteRebuild("%s: connector not ready (attempt %d/30): %v", node.ID, attempt+1, last)
 		}
 	}
-	return nil, fmt.Errorf("connector state did not answer: %v", last)
+	return nil, fmt.Errorf("connector state did not answer over RCON: %v", last)
 }
 
 func waitForNotRunning(node nodes.Node, timeout time.Duration) {

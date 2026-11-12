@@ -15,6 +15,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Profile names allow underscores so the generated `_converted` suffix is valid. Existing names are unchanged
 - **The profile dropdown now opens what it selects.** Changing the active profile navigates to that profile's status page; previously the page stayed on the old profile's URL until it was opened from `/profile`
 - **Ledger rebuilds report progress.** The Debug page now shows a timestamped event list with the temporary server it launches, retry notices, connector answers, and cargo/request counts, instead of only a static "starting" message
+- **Ledger rebuild reads use RCON.** The rebuild asks the connector's read-only `/server-connector-connector` command for the platform snapshot instead of the live UDP interface, so a silent UDP listener cannot hold the rebuild open
 - Empty converted planets have no landing pad. Request sync and connector startup handle the empty-pad case without an exception; `/debug` remains usable on the converted worlds
 ### Removed
 - **Mod Packs.** The Mods page no longer has a Mod Packs panel, creation, loading, download, edit or delete controls. The manager no longer exposes pack routes, stores a pack list, or copies pack files between profiles
