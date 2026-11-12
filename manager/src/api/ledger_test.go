@@ -31,6 +31,7 @@ func TestLedgerAppliesCargoAndSnapshots(t *testing.T) {
 		HasRequests: true,
 		Cargo: platformItemList{
 			{Item: "stone", Quality: "normal", Count: 1000},
+			{Item: "stone", Quality: "normal", Count: 100},
 			{Item: "stone", Quality: "uncommon", Count: 20},
 		},
 		Incoming: platformRequestList{{Item: "iron-plate", Quality: "normal", Count: 50}},
@@ -51,7 +52,7 @@ func TestLedgerAppliesCargoAndSnapshots(t *testing.T) {
 		t.Fatalf("expected 2 cargo rows, got %#v", items)
 	}
 	total, err := ledgerTotal("nauvis", "planet")
-	if err != nil || total != 1020 {
+	if err != nil || total != 1120 {
 		t.Fatalf("total=%d err=%v", total, err)
 	}
 	snapshot := filepath.Join(t.TempDir(), "ledger.db")
