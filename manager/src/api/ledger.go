@@ -499,6 +499,19 @@ func ledgerSnapshot(path string) error {
 	return err
 }
 
+// ledgerCheckpoint folds the WAL into the main database file. A rebuild otherwise leaves
+// almost all of its data in ledger.db-wal: the file itself can look empty even though the
+// ledger is complete. The archive path checkpoints through ledgerSnapshot; this is for the
+// live ledger page and for the rebuild's own end state.
+func ledgerCheckpoint() error {
+	db, err := ledgerOpen()
+	if err != nil {
+		return err
+	}
+	_, err = db.Exec("PRAGMA wal_checkpoint(TRUNCATE)")
+	return err
+}
+
 func ledgerClose() {
 	ledgerMu.Lock()
 	defer ledgerMu.Unlock()

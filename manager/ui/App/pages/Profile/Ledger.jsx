@@ -70,7 +70,10 @@ const Ledger = () => {
                             </div>
                             <div>
                                 <p className="text-sm text-gray-light">Size</p>
-                                <p className="text-dirty-white">{data.exists ? size(data.size_bytes) : "Not created"}</p>
+                                <p className="text-dirty-white">
+                                    {data.exists ? size(data.size_bytes) : "Not created"}
+                                    {data.wal_bytes > 0 && <span className="ml-2 text-xs text-gray-light">includes WAL</span>}
+                                </p>
                             </div>
                             <div>
                                 <p className="text-sm text-gray-light">Schema / updated</p>

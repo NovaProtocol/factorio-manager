@@ -19,6 +19,7 @@ type ledgerOverview struct {
 	Path       string         `json:"path"`
 	Exists     bool           `json:"exists"`
 	SizeBytes  int64          `json:"size_bytes"`
+	WALBytes   int64          `json:"wal_bytes"`
 	Schema     int            `json:"schema"`
 	UpdatedAt  string         `json:"updated_at,omitempty"`
 	Status     string         `json:"status"`
@@ -85,6 +86,10 @@ func LedgerOverviewHandler(w http.ResponseWriter, r *http.Request) {
 		overview.Exists = true
 		overview.SizeBytes = info.Size()
 		overview.UpdatedAt = info.ModTime().UTC().Format(time.RFC3339)
+	}
+	if wal, err := os.Stat(overview.Path + "-wal"); err == nil {
+		overview.WALBytes = wal.Size()
+		overview.SizeBytes += wal.Size()
 	}
 
 	expected := ledgerExpectedPlanets()
