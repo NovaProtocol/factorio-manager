@@ -61,16 +61,12 @@ const Ledger = () => {
                 actions={<Button size="sm" onClick={load} isLoading={loading}>Refresh</Button>}
                 content={
                     <>
-                        <div className="grid gap-4 md:grid-cols-4">
+                        <div className="grid gap-4 md:grid-cols-3">
                             <div>
                                 <p className="text-sm text-gray-light">Status</p>
                                 <p className={`font-bold ${statusClass(data.status)}`}>
                                     {(data.status || "unknown").toUpperCase()}
                                 </p>
-                            </div>
-                            <div>
-                                <p className="text-sm text-gray-light">Database</p>
-                                <p className="text-dirty-white break-all"><code>{data.path}</code></p>
                             </div>
                             <div>
                                 <p className="text-sm text-gray-light">Size</p>
@@ -81,6 +77,10 @@ const Ledger = () => {
                                 <p className="text-dirty-white">
                                     {data.schema || "—"} · {data.updated_at ? new Date(data.updated_at).toLocaleString() : "—"}
                                 </p>
+                            </div>
+                            <div className="md:col-span-3">
+                                <p className="text-sm text-gray-light">Database</p>
+                                <p className="text-dirty-white break-all"><code>{data.path}</code></p>
                             </div>
                         </div>
                         {data.summary && <p className="mt-4 text-dirty-white">{data.summary}</p>}
