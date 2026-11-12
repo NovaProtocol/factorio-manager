@@ -13,6 +13,7 @@ import ProfileMods from "./pages/Profile/ProfileMods";
 import ProfileServerSettings from "./pages/Profile/ProfileServerSettings";
 import ProfileGameSettings from "./pages/Profile/ProfileGameSettings";
 import Autosaves from "./pages/Profile/Autosaves";
+import Ledger from "./pages/Profile/Ledger";
 import Advanced from "./pages/Profile/Advanced";
 import Debug from "./pages/Profile/Debug";
 import Logs from "./pages/Logs";
@@ -77,6 +78,7 @@ const App = () => (
                                 <Route path="settings" element={<ProfileServerSettings/>}/>
                                 <Route path="game-settings" element={<ProfileGameSettings/>}/>
                                 <Route path="autosaves" element={<Autosaves/>}/>
+                                <Route path="ledger" element={<Ledger/>}/>
                                 <Route path="advanced" element={<Advanced/>}/>
                                 <Route path="debug" element={<Debug/>}/>
                                 <Route path="runtime" element={<RuntimeLayout/>}>

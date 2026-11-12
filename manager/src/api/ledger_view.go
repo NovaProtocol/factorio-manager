@@ -1,0 +1,174 @@
+package api
+
+import (
+	"database/sql"
+	"fmt"
+	"net/http"
+	"os"
+	"sort"
+	"strconv"
+	"time"
+
+	"github.com/OpenFactorioServerManager/factorio-server-manager/profile"
+)
+
+// LedgerOverviewHandler is the read-only view behind Profile -> Ledger. It reports where
+// the active profile's ledger lives, what the check says, and one row per planet. It never
+// creates or changes the ledger.
+type ledgerOverview struct {
+	Path       string         `json:"path"`
+	Exists     bool           `json:"exists"`
+	SizeBytes  int64          `json:"size_bytes"`
+	Schema     int            `json:"schema"`
+	UpdatedAt  string         `json:"updated_at,omitempty"`
+	Status     string         `json:"status"`
+	Summary    string         `json:"summary"`
+	Details    []string       `json:"details,omitempty"`
+	CargoRows  int64          `json:"cargo_rows"`
+	CargoUnits int64          `json:"cargo_units"`
+	ReqRows    int64          `json:"request_rows"`
+	LayoutRows int64          `json:"layout_rows"`
+	Planets    []ledgerPlanet `json:"planets"`
+	Archives   ledgerArchives `json:"archives"`
+}
+
+type ledgerPlanet struct {
+	Planet       string `json:"planet"`
+	PlanetExists bool   `json:"planet_exists"`
+	SpaceExists  bool   `json:"space_exists"`
+	PlanetClock  uint64 `json:"planet_clock"`
+	SpaceClock   uint64 `json:"space_clock"`
+	Revision     int64  `json:"revision"`
+	UpdatedAt    string `json:"updated_at,omitempty"`
+	CargoRows    int64  `json:"cargo_rows"`
+	CargoUnits   int64  `json:"cargo_units"`
+	RequestRows  int64  `json:"request_rows"`
+	LayoutRows   int64  `json:"layout_rows"`
+}
+
+type ledgerArchives struct {
+	Checked int      `json:"checked"`
+	Missing []string `json:"missing"`
+}
+
+func LedgerOverviewHandler(w http.ResponseWriter, r *http.Request) {
+	name := muxVar(r, "profile")
+	if !hasActiveProfile() || activeProfile().Name != name {
+		fail(w, http.StatusConflict, "open %s before viewing its ledger", name)
+		return
+	}
+	meta, err := profile.LoadMeta(profile.PathsFor(name))
+	if err != nil {
+		fail(w, http.StatusInternalServerError, "could not read %s: %v", name, err)
+		return
+	}
+	if meta.Kind() != profile.TypeMulti {
+		fail(w, http.StatusConflict, "the connector ledger belongs to Multi Server profiles")
+		return
+	}
+
+	check := ledgerCheck()
+	overview := ledgerOverview{
+		Path:    ledgerPath(),
+		Status:  check.Status,
+		Summary: check.Summary,
+		Details: check.Details,
+		Planets: []ledgerPlanet{},
+		Archives: ledgerArchives{
+			Checked: ledgerArchiveCount(),
+			Missing: ledgerMissingArchives(),
+		},
+	}
+
+	info, statErr := os.Stat(overview.Path)
+	if statErr == nil {
+		overview.Exists = true
+		overview.SizeBytes = info.Size()
+		overview.UpdatedAt = info.ModTime().UTC().Format(time.RFC3339)
+	}
+
+	expected := ledgerExpectedPlanets()
+	sort.Strings(expected)
+	seen := map[string]bool{}
+	for _, planet := range expected {
+		seen[planet] = true
+		overview.Planets = append(overview.Planets, ledgerPlanet{Planet: planet})
+	}
+
+	if !overview.Exists {
+		WriteResponse(w, overview)
+		return
+	}
+
+	db, err := ledgerOpen()
+	if err != nil {
+		overview.Status = "error"
+		overview.Summary = "The ledger database could not be opened."
+		WriteResponse(w, overview)
+		return
+	}
+	var schema string
+	if err := db.QueryRow(`SELECT value FROM ledger_meta WHERE key='schema'`).Scan(&schema); err == nil {
+		overview.Schema, _ = strconv.Atoi(schema)
+	}
+
+	rows, err := db.Query(`SELECT planet, planet_exists, space_exists, planet_clock, space_clock,
+		revision, updated_at FROM ledger_planets`)
+	if err == nil {
+		defer rows.Close()
+		for rows.Next() {
+			var planet ledgerPlanet
+			var planetExists, spaceExists int
+			if err := rows.Scan(&planet.Planet, &planetExists, &spaceExists, &planet.PlanetClock,
+				&planet.SpaceClock, &planet.Revision, &planet.UpdatedAt); err != nil {
+				continue
+			}
+			planet.PlanetExists = planetExists != 0
+			planet.SpaceExists = spaceExists != 0
+			if !seen[planet.Planet] {
+				seen[planet.Planet] = true
+				overview.Planets = append(overview.Planets, planet)
+			} else {
+				for index := range overview.Planets {
+					if overview.Planets[index].Planet == planet.Planet {
+						overview.Planets[index] = planet
+						break
+					}
+				}
+			}
+		}
+	}
+
+	sort.Slice(overview.Planets, func(i, j int) bool {
+		return overview.Planets[i].Planet < overview.Planets[j].Planet
+	})
+	for index := range overview.Planets {
+		planet := &overview.Planets[index]
+		planet.CargoRows, planet.CargoUnits = ledgerTableCounts(db, planet.Planet, "cargo")
+		planet.RequestRows, _ = ledgerTableCounts(db, planet.Planet, "requests")
+		planet.LayoutRows, _ = ledgerTableCounts(db, planet.Planet, "layout")
+		overview.CargoRows += planet.CargoRows
+		overview.CargoUnits += planet.CargoUnits
+		overview.ReqRows += planet.RequestRows
+		overview.LayoutRows += planet.LayoutRows
+	}
+
+	WriteResponse(w, overview)
+}
+
+// ledgerTableCounts returns (rows, sum(count)) for a cargo table, or (rows, 0) for the
+// request and layout tables, which do not have a count column.
+func ledgerTableCounts(db *sql.DB, planet, suffix string) (int64, int64) {
+	var rows int64
+	if err := db.QueryRow(fmt.Sprintf(`SELECT COUNT(*) FROM %s`, ledgerTable(planet, suffix))).Scan(&rows); err != nil {
+		return 0, 0
+	}
+	if suffix != "cargo" {
+		return rows, 0
+	}
+	var units int64
+	if err := db.QueryRow(fmt.Sprintf(`SELECT COALESCE(SUM(count),0) FROM %s`, ledgerTable(planet, suffix))).Scan(&units); err != nil {
+		return rows, 0
+	}
+	return rows, units
+}
