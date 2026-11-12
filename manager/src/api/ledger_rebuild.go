@@ -391,6 +391,11 @@ func runLedgerRebuild() {
 		noteRebuild("%s: ledger state applied.", node.ID)
 	}
 
+	if err := ledgerCheckpoint(); err != nil {
+		noteRebuild("Ledger checkpoint failed: %v", err)
+	} else {
+		noteRebuild("Ledger checkpointed.")
+	}
 	setRebuildStage("complete")
 	noteRebuild("Rebuild complete.")
 	_ = os.Remove(backup)
