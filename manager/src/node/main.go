@@ -610,6 +610,28 @@ func registerModInterface(mux *http.ServeMux, node *Node) {
 		writeJSON(w, http.StatusOK, value)
 	})
 
+	// Raw RCON, for an internal diagnostic that needs a mod command rather than the mod's
+	// UDP call table. The manager uses it for tests; normal game paths do not come here.
+	mux.HandleFunc("POST /rcon", func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Command string `json:"command"`
+		}
+		if err := decode(r, &body); err != nil || strings.TrimSpace(body.Command) == "" {
+			errorJSON(w, http.StatusBadRequest, fmt.Errorf("command is required"))
+			return
+		}
+
+		value, err := node.submit("rcon "+body.Command, time.Minute, func() (any, error) {
+			out, err := node.rconCommand(body.Command)
+			return map[string]string{"output": out}, err
+		})
+		if err != nil {
+			errorJSON(w, http.StatusBadGateway, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, value)
+	})
+
 }
 
 func registerFiles(mux *http.ServeMux, node *Node) {
