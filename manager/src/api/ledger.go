@@ -371,19 +371,24 @@ func ledgerApplyPod(id, planet, role, direction string, cargo platformItemList) 
 	}
 	table := ledgerTable(planet, "cargo")
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	for _, item := range cargo {
-		if item.Item == "" || item.Count <= 0 {
-			continue
-		}
-		if _, err := tx.Exec(fmt.Sprintf(`INSERT INTO %s
-			(side,item,quality,count,revision,source,event_id,updated_at)
-			VALUES(?,?,?,?,?,?,?,?)
-			ON CONFLICT(side,item,quality) DO UPDATE SET
-				count=MAX(0, %s.count + excluded.count),
-				revision=excluded.revision, source=excluded.source,
-				event_id=excluded.event_id, updated_at=excluded.updated_at`, table, table),
-			role, item.Item, ledgerQuality(item.Quality), sign*item.Count, revision, "pod", id, now); err != nil {
-			return err
+	// A pod changes the connector pair, not one side of it. Recording only the emitting
+	// side left the planet canonical row stale while the space row moved, so a later
+	// ledger probe restored the old space cargo.
+	for _, side := range []string{"planet", "space"} {
+		for _, item := range cargo {
+			if item.Item == "" || item.Count <= 0 {
+				continue
+			}
+			if _, err := tx.Exec(fmt.Sprintf(`INSERT INTO %s
+				(side,item,quality,count,revision,source,event_id,updated_at)
+				VALUES(?,?,?,?,?,?,?,?)
+				ON CONFLICT(side,item,quality) DO UPDATE SET
+					count=MAX(0, %s.count + excluded.count),
+					revision=excluded.revision, source=excluded.source,
+					event_id=excluded.event_id, updated_at=excluded.updated_at`, table, table),
+				side, item.Item, ledgerQuality(item.Quality), sign*item.Count, revision, "pod", id, now); err != nil {
+				return err
+			}
 		}
 	}
 	return tx.Commit()

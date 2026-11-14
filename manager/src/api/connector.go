@@ -299,7 +299,9 @@ func ledgerApplyToNode(node nodes.Node) error {
 		side = "planet"
 	case "space":
 		planets = ledgerExpectedPlanets()
-		side = "space"
+		// The planet side is the canonical cargo for a connector pair. Applying the
+		// space side's own history to space restores exactly the drift the sync removes.
+		side = "planet"
 	default:
 		return nil
 	}
@@ -579,7 +581,13 @@ func handleConnectorUDP(kind string, raw []byte) {
 		if !known || event.Planet == "" || event.Item == "" {
 			return
 		}
-		expected, found := ledgerItemCount(event.Planet, event.Side, event.Item, event.Quality)
+		// A space probe is checked against the planet's canonical cargo. Checking each
+		// side against its own history preserves the drift instead of repairing it.
+		side := event.Side
+		if side == "space" {
+			side = "planet"
+		}
+		expected, found := ledgerItemCount(event.Planet, side, event.Item, event.Quality)
 		if !found || expected == event.Count {
 			return
 		}
