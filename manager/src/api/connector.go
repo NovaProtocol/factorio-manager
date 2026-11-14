@@ -509,12 +509,12 @@ func handleConnectorUDP(kind string, raw []byte) {
 		if err := json.Unmarshal(raw, &event); err != nil {
 			return
 		}
-		handleConnectorPod(event.ID, event.Planet, event.Role, event.Direction, event.Cargo, event.Weight)
+		handleConnectorPod(event.ID, event.Planet, event.Role, event.Direction, event.Cargo)
 		// The push carries the last few events with it, so one dropped datagram — or ten of
 		// them — cannot lose a delta: every event rides along until it has been applied. The
 		// dedupe by id makes a replay harmless.
 		for _, earlier := range event.Recent {
-			handleConnectorPod(earlier.ID, earlier.Planet, earlier.Role, earlier.Direction, earlier.Cargo, earlier.Weight)
+			handleConnectorPod(earlier.ID, earlier.Planet, earlier.Role, earlier.Direction, earlier.Cargo)
 		}
 
 	case "connector_deleted":
@@ -764,7 +764,7 @@ func applyConnector(target nodes.Node, state connectorState, preferPlanet bool) 
 
 	if state.Weight != nil && reply.Weight != nil {
 		if math.Abs(*state.Weight-*reply.Weight) > connectorWeightTolerance {
-			log.Printf("connector: %s %s weight %.3f != %.3f after apply; resyncing",
+			log.Printf("connector: %s %s weight %.3f != %.3f after state apply",
 				state.Planet, target.ID, *state.Weight, *reply.Weight)
 			// Off this goroutine: the resync takes the planet lock, and this apply holds it.
 			if connectorResyncEnabled {
@@ -775,8 +775,10 @@ func applyConnector(target nodes.Node, state connectorState, preferPlanet bool) 
 }
 
 // handleConnectorPod applies one pod delta to the counterpart. Cargo is a delta in both
-// directions: add for a delivery, remove for a launch.
-func handleConnectorPod(id, planet, role, direction string, cargo []platformItem, weight *float64) {
+// directions: add for a delivery, remove for a launch. Weight is deliberately not compared
+// here: a pod event is a delta, and the source weight can move again before the counterpart
+// finishes applying it. A weight receipt is only meaningful for a full state apply.
+func handleConnectorPod(id, planet, role, direction string, cargo []platformItem) {
 	if id == "" || planet == "" || (direction != "add" && direction != "remove") || len(cargo) == 0 {
 		return
 	}
@@ -851,13 +853,6 @@ func handleConnectorPod(id, planet, role, direction string, cargo []platformItem
 			return
 		}
 		logConnectorReply(reply, planet, target.ID)
-		if weight != nil && reply.Weight != nil && math.Abs(*weight-*reply.Weight) > connectorWeightTolerance {
-			log.Printf("connector diag: planet=%s pod=%s weight_mismatch expected=%.0f actual=%.0f (resync disabled)",
-				planet, id, *weight, *reply.Weight)
-			if connectorResyncEnabled {
-				safeGo("connector resync", func() { resyncConnector(planet) })
-			}
-		}
 	})
 }
 
