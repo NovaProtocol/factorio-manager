@@ -349,6 +349,12 @@ func runStartupSync(scopePlanet string, fix bool, only string) syncReport {
 					read.FailureReason = "planet read"
 				}
 			}
+			planetCargo := 0
+			if read.PlanetCargo != nil {
+				planetCargo = len(read.PlanetCargo.Cargo)
+			}
+			log.Printf("connector sync diag: %s planet groups=%v cargo=%d hub=%v failed=%v", planet,
+				read.PlanetGroups != nil, planetCargo, read.PlanetCargo != nil && read.PlanetCargo.Hub, read.Failed)
 			storeMu.Lock()
 			store[planet] = read
 			storeMu.Unlock()
@@ -401,6 +407,12 @@ func runStartupSync(scopePlanet string, fix bool, only string) syncReport {
 						read.FailureReason = "space read"
 					}
 				}
+				spaceCargo := 0
+				if read.SpaceCargo != nil {
+					spaceCargo = len(read.SpaceCargo.Cargo)
+				}
+				log.Printf("connector sync diag: %s space groups=%v cargo=%d hub=%v failed=%v", planet,
+					read.SpaceGroups != nil, spaceCargo, read.SpaceCargo != nil && read.SpaceCargo.Hub, read.Failed)
 			}
 		}()
 	}
