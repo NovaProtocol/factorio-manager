@@ -443,8 +443,26 @@ func FleetKillHandler(w http.ResponseWriter, r *http.Request) {
 // opened a save: a save taken while paused contains the pause, so every start would otherwise
 // come up frozen.
 func unpauseFleet() {
-	out := fleetAction("/pause", map[string]bool{"paused": false}, nodes.WriteTimeout, true)
-	log.Printf("pause: cleared on %v", out)
+	// The servers finish opening their saves at different times. One RCON attempt per
+	// server can land before its game is listening, and a failed attempt leaves that game
+	// paused, which in turn prevents the connector from ever reporting ready. Retry the
+	// whole fleet until every running server has accepted the unpause.
+	deadline := time.Now().Add(8 * time.Minute)
+	for {
+		out := fleetAction("/pause", map[string]bool{"paused": false}, nodes.WriteTimeout, true)
+		allOK := true
+		for _, result := range out {
+			if result != "ok" {
+				allOK = false
+				break
+			}
+		}
+		if allOK || time.Now().After(deadline) {
+			log.Printf("pause: cleared on %v", out)
+			return
+		}
+		time.Sleep(5 * time.Second)
+	}
 }
 
 func FleetPauseHandler(w http.ResponseWriter, r *http.Request) {
