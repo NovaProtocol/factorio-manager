@@ -316,16 +316,16 @@ func runStartupSync(scopePlanet string, fix bool, only string) syncReport {
 
 	store := map[string]*syncRead{}
 	var storeMu sync.Mutex
-	var wg sync.WaitGroup
+	var planetWG sync.WaitGroup
 
 	for _, planet := range planets {
 		node, known := registry.Get(planet)
 		if !known {
 			continue
 		}
-		wg.Add(1)
+		planetWG.Add(1)
 		go func(planet string, node nodes.Node) {
-			defer wg.Done()
+			defer planetWG.Done()
 			read := &syncRead{Planet: planet}
 			info, err := syncInfo(node)
 			if err != nil || info.Protocol != 2 {
@@ -360,11 +360,17 @@ func runStartupSync(scopePlanet string, fix bool, only string) syncReport {
 			storeMu.Unlock()
 		}(planet, node)
 	}
+	// The space read fills fields on the planet records, so the records have to exist
+	// first. Starting both halves together let the space loop see nil records and skip
+	// every planet, which made the pre-sync report zero actions and silently ignore a
+	// cargo mismatch.
+	planetWG.Wait()
 
 	if hasSpace {
-		wg.Add(1)
+		var spaceWG sync.WaitGroup
+		spaceWG.Add(1)
 		go func() {
-			defer wg.Done()
+			defer spaceWG.Done()
 			info, err := syncInfo(space)
 			if err != nil || info.Protocol != 2 {
 				for _, planet := range planets {
@@ -415,8 +421,8 @@ func runStartupSync(scopePlanet string, fix bool, only string) syncReport {
 					read.SpaceGroups != nil, spaceCargo, read.SpaceCargo != nil && read.SpaceCargo.Hub, read.Failed)
 			}
 		}()
+		spaceWG.Wait()
 	}
-	wg.Wait()
 
 	reads := make([]syncRead, 0, len(planets))
 	for _, planet := range planets {
