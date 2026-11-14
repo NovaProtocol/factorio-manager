@@ -503,21 +503,9 @@ func takeFleetSave(name string) error {
 
 	named := map[string]fleetSaveMeta{}
 	for _, node := range servers {
-		answer, err := callMod(node, "save", map[string]any{"name": node.ID})
-		if err == nil {
-			var reply struct {
-				OK   bool   `json:"ok"`
-				Name string `json:"name"`
-				Tick uint64 `json:"tick"`
-			}
-			if json.NewDecoder(strings.NewReader(string(answer))).Decode(&reply) == nil && reply.OK {
-				named[node.ID] = fleetSaveMeta{file: node.ID + ".zip", tick: reply.Tick}
-				continue
-			}
-		}
-
-		// Older mod builds have no save call. The console command writes the instance's
-		// own live save, which is the same file the bundle reads.
+		// The fleet is paused for the save. The console path works in that state; the
+		// connector's UDP save call does not, because a paused game runs no ticks and
+		// therefore drains no UDP packets.
 		if err := registry.Post(node, "/save", map[string]string{}, nil, nodes.WriteTimeout); err != nil {
 			return fmt.Errorf("%s did not write its save: %w", node.ID, err)
 		}

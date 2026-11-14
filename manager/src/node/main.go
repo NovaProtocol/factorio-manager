@@ -329,12 +329,16 @@ func registerProcess(mux *http.ServeMux, node *Node, cfg Config) {
 	})
 
 	// Ask the game to write its save now, so the manager's bundle is current rather
-	// than as old as the last autosave. The connector writes with game.server_save;
-	// no console command is involved.
+	// than as old as the last autosave. The console save is used here rather than the
+	// connector's UDP call because the fleet pauses before it saves: a tick-paused
+	// server cannot drain its UDP socket, so the UDP request can never be answered.
 	mux.HandleFunc("POST /save", func(w http.ResponseWriter, r *http.Request) {
 		value, err := node.submit("save", 3*time.Minute, func() (any, error) {
-			out, err := node.modCall("save", map[string]any{"name": node.instance})
-			return map[string]string{"output": out, "saved": node.savePath()}, err
+			out, err := node.rconCommand("/save " + node.instance)
+			if err != nil {
+				return nil, err
+			}
+			return map[string]string{"output": out, "saved": node.savePath()}, nil
 		})
 		if err != nil {
 			errorJSON(w, http.StatusBadGateway, err)
@@ -373,23 +377,24 @@ func registerProcess(mux *http.ServeMux, node *Node, cfg Config) {
 		}
 
 		value, err := node.submit("pause", time.Minute, func() (any, error) {
-			out, err := node.modCall("set_paused", body.Paused)
-			if err == nil {
-				return map[string]any{"output": out, "paused": body.Paused}, nil
-			}
-			// A save can open tick-paused. The mod then cannot receive UDP, so the
-			// ordinary path times out. The bootstrap command is the one RCON exception:
-			// it only toggles the pause, carries no data, and is never used once the world
-			// is running.
+			// RCON first. A save or a start can leave the world tick-paused, and while
+			// it is paused the mod cannot poll its UDP socket at all. The bootstrap
+			// command only toggles the pause, carries no data, and is the one RCON
+			// exception; the UDP call remains the fallback for a game whose RCON is not
+			// listening yet.
 			action := "pause"
 			if !body.Paused {
 				action = "unpause"
 			}
-			out, fallbackErr := node.rconCommand("/server-connector-bootstrap " + action)
-			if fallbackErr != nil {
-				return nil, fmt.Errorf("udp pause failed (%v); bootstrap %s failed: %w", err, action, fallbackErr)
+			out, err := node.rconCommand("/server-connector-bootstrap " + action)
+			if err == nil {
+				return map[string]any{"output": out, "paused": body.Paused, "bootstrap": true}, nil
 			}
-			return map[string]any{"output": out, "paused": body.Paused, "bootstrap": true}, nil
+			out, fallbackErr := node.modCall("set_paused", body.Paused)
+			if fallbackErr != nil {
+				return nil, fmt.Errorf("bootstrap %s failed (%v); udp pause failed: %w", action, err, fallbackErr)
+			}
+			return map[string]any{"output": out, "paused": body.Paused}, nil
 		})
 		if err != nil {
 			errorJSON(w, http.StatusBadGateway, err)
