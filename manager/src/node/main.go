@@ -389,7 +389,7 @@ func registerProcess(mux *http.ServeMux, node *Node, cfg Config) {
 			// RCON is the only path that works while the game is paused. A server that
 			// has just started may not be listening on RCON yet, so retry long enough to
 			// cover the load window instead of falling back to UDP that cannot work.
-			deadline := time.Now().Add(45 * time.Second)
+			deadline := time.Now().Add(10 * time.Second)
 			var out string
 			var err error
 			for {
