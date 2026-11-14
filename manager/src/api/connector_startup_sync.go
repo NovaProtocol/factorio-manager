@@ -286,7 +286,11 @@ func executeSyncAction(action syncAction) error {
 	return last
 }
 
+var connectorSyncMu sync.Mutex
+
 func runStartupSync(scopePlanet string, fix bool, only string) syncReport {
+	connectorSyncMu.Lock()
+	defer connectorSyncMu.Unlock()
 	if registry == nil {
 		return syncReport{LastAt: time.Now().UTC()}
 	}
