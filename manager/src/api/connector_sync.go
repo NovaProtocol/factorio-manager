@@ -364,29 +364,6 @@ func StartConnectorLayoutAudit() {
 	})
 }
 
-// StartConnectorSyncAudit is the recurring repair the live mirror cannot provide. Pod
-// deltas are best-effort; a lost datagram, a pod in flight during a save, or a game-side
-// inventory edit leaves the two connector hubs apart. Every five minutes the same
-// planet-wins read/plan/apply path used at startup compares requests, cargo and layout and
-// writes only the differences.
-func StartConnectorSyncAudit() {
-	safeGo("the connector sync audit", func() {
-		ticker := time.NewTicker(5 * time.Minute)
-		defer ticker.Stop()
-		for range ticker.C {
-			if registry == nil || activeProfileIsSingle() || connectorStartupActive() ||
-				firstRunningHosted() == "" {
-				continue
-			}
-			safeDo("the connector sync audit", func() {
-				report := runStartupSync("", true, "")
-				log.Printf("connector sync audit: %d action(s), %d written, %d failed",
-					report.Actions, report.Written, report.Failed)
-			})
-		}
-	})
-}
-
 func syncBayCount(layout *syncLayoutReply) (int, bool) {
 	if layout == nil || layout.Bays == nil {
 		return 0, false
