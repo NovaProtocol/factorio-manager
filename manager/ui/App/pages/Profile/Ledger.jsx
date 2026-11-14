@@ -21,11 +21,29 @@ const size = bytes => {
 
 const count = value => (value || 0).toLocaleString();
 
+const ItemIcon = ({item}) => {
+    const [failed, setFailed] = useState(false);
+    if (failed) {
+        return <span className="inline-flex h-6 w-6 items-center justify-center border border-gray-light text-[10px] text-gray-light">
+            {item.slice(0, 2).toUpperCase()}
+        </span>;
+    }
+    return <img className="h-6 w-6 object-contain" style={{imageRendering: "pixelated"}}
+                src={`/api/fleet/platforms/icon?item=${encodeURIComponent(item)}`}
+                alt="" width="24" height="24" onError={() => setFailed(true)}/>;
+};
+
 const Ledger = () => {
     const {name} = useParams();
     const [data, setData] = useState(null);
     const [error, setError] = useState(null);
     const [loading, setLoading] = useState(false);
+    const [planet, setPlanet] = useState("");
+    const [side, setSide] = useState("planet");
+    const [cargo, setCargo] = useState([]);
+    const [cargoLoading, setCargoLoading] = useState(false);
+    const [cargoError, setCargoError] = useState(null);
+    const [search, setSearch] = useState("");
 
     const load = async () => {
         setLoading(true);
@@ -43,6 +61,34 @@ const Ledger = () => {
         load();
     }, [name]);
 
+    const loadCargo = async (targetPlanet = planet, targetSide = side) => {
+        if (!targetPlanet) return;
+        setCargoLoading(true);
+        setCargoError(null);
+        try {
+            const result = await ledgerResource.cargo(name, targetPlanet, targetSide);
+            setCargo(result.items || []);
+        } catch (err) {
+            setCargoError(err?.response?.data || "Could not read the cargo rows.");
+        } finally {
+            setCargoLoading(false);
+        }
+    };
+
+    useEffect(() => {
+        if (!data?.planets?.length) return;
+        const first = data.planets[0].planet;
+        if (!planet) {
+            setPlanet(first);
+            return;
+        }
+        if (!data.planets.some(entry => entry.planet === planet)) {
+            setPlanet(first);
+            return;
+        }
+        loadCargo(planet, side);
+    }, [data, planet, side]);
+
     if (!data && !error) {
         return <Panel title="Ledger" content={<Loading label="Reading the ledger…"/>}/>;
     }
@@ -52,6 +98,9 @@ const Ledger = () => {
 
     const rows = data.planets || [];
     const missing = data.archives?.missing || [];
+    const query = search.trim().toLowerCase();
+    const filteredCargo = cargo.filter(entry =>
+        !query || `${entry.item} ${entry.quality}`.toLowerCase().includes(query));
 
     return (
         <>
@@ -122,6 +171,58 @@ const Ledger = () => {
                         rowKey={row => row.planet}
                         empty="No planets have a ledger yet."
                     />
+                }
+            />
+
+            <Panel
+                title="Cargo viewer"
+                description="Read one connector side's cargo rows. Item art is fetched from the Factorio wiki and cached by the manager for a week; missing art falls back to a label."
+                actions={<Button size="sm" onClick={() => loadCargo()} isLoading={cargoLoading}>Refresh items</Button>}
+                content={
+                    <>
+                        <div className="grid gap-3 md:grid-cols-3">
+                            <div>
+                                <label className="label" htmlFor="ledger-planet">Planet</label>
+                                <select id="ledger-planet" className="form-control" value={planet}
+                                        onChange={event => setPlanet(event.target.value)}>
+                                    {rows.map(row => <option key={row.planet} value={row.planet}>{row.planet}</option>)}
+                                </select>
+                            </div>
+                            <div>
+                                <label className="label" htmlFor="ledger-side">Connector side</label>
+                                <select id="ledger-side" className="form-control" value={side}
+                                        onChange={event => setSide(event.target.value)}>
+                                    <option value="planet">Planet side</option>
+                                    <option value="space">Space side</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label className="label" htmlFor="ledger-search">Filter</label>
+                                <input id="ledger-search" className="form-control" value={search}
+                                       placeholder="item or quality" onChange={event => setSearch(event.target.value)}/>
+                            </div>
+                        </div>
+                        {cargoError && <p className="mt-3 text-red-light">{cargoError}</p>}
+                        <p className="hint mt-3">
+                            {cargo.length} item type(s) on {planet || "—"} / {side}; showing {filteredCargo.length}.
+                        </p>
+                        <DataTable
+                            size="large"
+                            columns={[
+                                {
+                                    key: "item", label: "Item",
+                                    render: row => <span className="flex items-center gap-2">
+                                        <ItemIcon item={row.item}/><span>{row.item}</span>
+                                    </span>,
+                                },
+                                {key: "quality", label: "Quality"},
+                                {key: "count", label: "Count", align: "right", render: row => count(row.count)},
+                            ]}
+                            rows={filteredCargo}
+                            rowKey={row => `${row.item}|${row.quality}`}
+                            empty={cargoLoading ? "Reading cargo…" : "No cargo rows for this side."}
+                        />
+                    </>
                 }
             />
 

@@ -36,7 +36,7 @@ func TestPlatformIconUsesDiskCache(t *testing.T) {
 	if got := rec.Header().Get("X-Platform-Icon-Cache"); got != "hit" {
 		t.Fatalf("expected a cache hit, got %q", got)
 	}
-	if got := rec.Header().Get("Cache-Control"); got != "public, max-age=86400" {
+	if got := rec.Header().Get("Cache-Control"); got != "public, max-age=604800" {
 		t.Fatalf("unexpected cache control %q", got)
 	}
 }
