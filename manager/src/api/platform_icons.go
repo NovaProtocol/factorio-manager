@@ -15,7 +15,9 @@ import (
 )
 
 const (
-	platformIconTTL           = 24 * time.Hour
+	// Item art changes with a Factorio release, not between requests. Keep the
+	// server-side copy for a week and let the browser reuse it for the same period.
+	platformIconTTL           = 7 * 24 * time.Hour
 	platformIconMaxBytes      = 1 << 20
 	platformIconUserAgent     = "factorio-fleet-manager icon-cache"
 	platformIconMissingSuffix = "missing.v2"
@@ -193,7 +195,7 @@ func PlatformIconHandler(w http.ResponseWriter, r *http.Request) {
 	pngPath, missingPath := platformIconPaths(item)
 	if data, modified, ok := cachedPlatformIcon(pngPath); ok && time.Since(modified) < platformIconTTL {
 		w.Header().Set("X-Platform-Icon-Cache", "hit")
-		servePlatformIcon(w, r, item, data, modified, "public, max-age=86400")
+		servePlatformIcon(w, r, item, data, modified, "public, max-age=604800")
 		return
 	}
 	if _, modified, ok := cachedPlatformIcon(missingPath); ok && time.Since(modified) < platformIconTTL {
@@ -209,7 +211,7 @@ func PlatformIconHandler(w http.ResponseWriter, r *http.Request) {
 
 	if data, modified, ok := cachedPlatformIcon(pngPath); ok && time.Since(modified) < platformIconTTL {
 		w.Header().Set("X-Platform-Icon-Cache", "hit")
-		servePlatformIcon(w, r, item, data, modified, "public, max-age=86400")
+		servePlatformIcon(w, r, item, data, modified, "public, max-age=604800")
 		return
 	}
 	if _, modified, ok := cachedPlatformIcon(missingPath); ok && time.Since(modified) < platformIconTTL {
@@ -230,7 +232,7 @@ func PlatformIconHandler(w http.ResponseWriter, r *http.Request) {
 		}
 		_ = os.Remove(missingPath)
 		w.Header().Set("X-Platform-Icon-Cache", "miss")
-		servePlatformIcon(w, r, item, data, time.Now().UTC(), "public, max-age=86400")
+		servePlatformIcon(w, r, item, data, time.Now().UTC(), "public, max-age=604800")
 		return
 	}
 	if err != nil {

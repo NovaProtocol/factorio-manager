@@ -52,6 +52,75 @@ type ledgerArchives struct {
 	Missing []string `json:"missing"`
 }
 
+type ledgerCargoItem struct {
+	Item    string `json:"item"`
+	Quality string `json:"quality"`
+	Count   int64  `json:"count"`
+}
+
+// LedgerCargoHandler returns the raw cargo rows for one planet and one connector side.
+// It is the detail view behind the Ledger page; the overview only carries counts.
+func LedgerCargoHandler(w http.ResponseWriter, r *http.Request) {
+	name := muxVar(r, "profile")
+	if !hasActiveProfile() || activeProfile().Name != name {
+		fail(w, http.StatusConflict, "open %s before viewing its ledger", name)
+		return
+	}
+	meta, err := profile.LoadMeta(profile.PathsFor(name))
+	if err != nil {
+		fail(w, http.StatusInternalServerError, "could not read %s: %v", name, err)
+		return
+	}
+	if meta.Kind() != profile.TypeMulti {
+		fail(w, http.StatusConflict, "the connector ledger belongs to Multi Server profiles")
+		return
+	}
+
+	planet := r.URL.Query().Get("planet")
+	side := r.URL.Query().Get("side")
+	if side == "" {
+		side = "planet"
+	}
+	if side != "planet" && side != "space" {
+		fail(w, http.StatusBadRequest, "side must be planet or space")
+		return
+	}
+	known := false
+	for _, candidate := range ledgerExpectedPlanets() {
+		if candidate == planet {
+			known = true
+			break
+		}
+	}
+	if !known {
+		fail(w, http.StatusBadRequest, "unknown planet %q", planet)
+		return
+	}
+
+	db, err := ledgerOpen()
+	if err != nil {
+		fail(w, http.StatusInternalServerError, "could not open the ledger: %v", err)
+		return
+	}
+	rows, err := db.Query(fmt.Sprintf(`SELECT item,quality,count FROM %s WHERE side=? ORDER BY item,quality`,
+		ledgerTable(planet, "cargo")), side)
+	if err != nil {
+		fail(w, http.StatusInternalServerError, "could not read cargo: %v", err)
+		return
+	}
+	defer rows.Close()
+
+	items := []ledgerCargoItem{}
+	for rows.Next() {
+		var item ledgerCargoItem
+		if err := rows.Scan(&item.Item, &item.Quality, &item.Count); err != nil {
+			continue
+		}
+		items = append(items, item)
+	}
+	WriteResponse(w, map[string]any{"planet": planet, "side": side, "items": items})
+}
+
 func LedgerOverviewHandler(w http.ResponseWriter, r *http.Request) {
 	name := muxVar(r, "profile")
 	if !hasActiveProfile() || activeProfile().Name != name {
