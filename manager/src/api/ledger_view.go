@@ -52,10 +52,17 @@ type ledgerArchives struct {
 	Missing []string `json:"missing"`
 }
 
-type ledgerCargoItem struct {
-	Item    string `json:"item"`
-	Quality string `json:"quality"`
+type ledgerCargoRequest struct {
+	Section string `json:"section"`
 	Count   int64  `json:"count"`
+}
+
+type ledgerCargoItem struct {
+	Item      string               `json:"item"`
+	Quality   string               `json:"quality"`
+	Count     int64                `json:"count"`
+	Requested int64                `json:"requested"`
+	Requests  []ledgerCargoRequest `json:"requests,omitempty"`
 }
 
 // LedgerCargoHandler returns the raw cargo rows for one planet and one connector side.
@@ -111,13 +118,45 @@ func LedgerCargoHandler(w http.ResponseWriter, r *http.Request) {
 	defer rows.Close()
 
 	items := []ledgerCargoItem{}
+	byKey := map[string]int{}
 	for rows.Next() {
 		var item ledgerCargoItem
 		if err := rows.Scan(&item.Item, &item.Quality, &item.Count); err != nil {
 			continue
 		}
 		items = append(items, item)
+		byKey[item.Item+"|"+item.Quality] = len(items) - 1
 	}
+
+	requestRows, err := db.Query(fmt.Sprintf(`SELECT item,quality,section,count FROM %s
+		WHERE side=? ORDER BY item,quality,section`, ledgerTable(planet, "requests")), side)
+	if err != nil {
+		fail(w, http.StatusInternalServerError, "could not read requests: %v", err)
+		return
+	}
+	defer requestRows.Close()
+	for requestRows.Next() {
+		var item, quality, section string
+		var requestCount int64
+		if err := requestRows.Scan(&item, &quality, &section, &requestCount); err != nil {
+			continue
+		}
+		key := item + "|" + quality
+		index, known := byKey[key]
+		if !known {
+			items = append(items, ledgerCargoItem{Item: item, Quality: quality})
+			index = len(items) - 1
+			byKey[key] = index
+		}
+		items[index].Requested += requestCount
+		items[index].Requests = append(items[index].Requests, ledgerCargoRequest{Section: section, Count: requestCount})
+	}
+	sort.Slice(items, func(i, j int) bool {
+		if items[i].Item != items[j].Item {
+			return items[i].Item < items[j].Item
+		}
+		return items[i].Quality < items[j].Quality
+	})
 	WriteResponse(w, map[string]any{"planet": planet, "side": side, "items": items})
 }
 
