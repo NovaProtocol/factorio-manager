@@ -232,9 +232,13 @@ func FleetSaveAndStopHandler(w http.ResponseWriter, r *http.Request) {
 // fleet nobody can play.
 func saveWorld(kind string) (saveSchedule, error) {
 	saveMu.Lock()
-	if saveRunning {
+	// A scheduled save can land while a start or a manual save is still writing. Serialise
+	// the calls instead of failing the second one: every server is paused by the first save
+	// anyway, so the caller only has to wait for that one to finish.
+	for saveRunning {
 		saveMu.Unlock()
-		return saveSchedule{}, fmt.Errorf("a save is already running")
+		time.Sleep(500 * time.Millisecond)
+		saveMu.Lock()
 	}
 	saveRunning = true
 	saveMu.Unlock()

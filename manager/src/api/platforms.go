@@ -205,6 +205,19 @@ func mergePlatformMeta(copy *platformCopy, entry platformMeta) {
 	copy.Updated = time.Now().UTC()
 }
 
+// markUpdated records an actual platform/connector event for the freshness endpoint. The
+// old platform_meta stream is retired; connector_state and connector_pod are the live
+// platform traffic now, so they are what makes an instance fresh.
+func (s *platformStore) markUpdated(instance string) {
+	if instance == "" {
+		return
+	}
+	s.mu.Lock()
+	s.updated[instance] = time.Now().UTC()
+	s.dirty = true
+	s.mu.Unlock()
+}
+
 func (s *platformStore) ingestMeta(instance string, entries []platformMeta) {
 	if instance == "" {
 		return
@@ -420,6 +433,9 @@ func handlePlatformUDP(raw []byte) {
 	instance := head.Instance
 	if instance == "" {
 		instance = head.Origin
+	}
+	if instance != "" && (strings.HasPrefix(head.Kind, "connector_") || strings.HasPrefix(head.Kind, "platform_")) {
+		platformState.markUpdated(instance)
 	}
 
 	switch head.Kind {
