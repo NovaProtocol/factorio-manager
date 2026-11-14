@@ -386,9 +386,21 @@ func registerProcess(mux *http.ServeMux, node *Node, cfg Config) {
 			if !body.Paused {
 				action = "unpause"
 			}
-			out, err := node.rconCommand("/server-connector-bootstrap " + action)
-			if err == nil {
-				return map[string]any{"output": out, "paused": body.Paused, "bootstrap": true}, nil
+			// RCON is the only path that works while the game is paused. A server that
+			// has just started may not be listening on RCON yet, so retry long enough to
+			// cover the load window instead of falling back to UDP that cannot work.
+			deadline := time.Now().Add(45 * time.Second)
+			var out string
+			var err error
+			for {
+				out, err = node.rconCommand("/server-connector-bootstrap " + action)
+				if err == nil {
+					return map[string]any{"output": out, "paused": body.Paused, "bootstrap": true}, nil
+				}
+				if time.Now().After(deadline) {
+					break
+				}
+				time.Sleep(500 * time.Millisecond)
 			}
 			out, fallbackErr := node.modCall("set_paused", body.Paused)
 			if fallbackErr != nil {
