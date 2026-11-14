@@ -2,7 +2,6 @@ import React, {useEffect, useState} from "react";
 import {Link, useParams} from "react-router-dom";
 import Panel from "../../components/Panel";
 import Button from "../../components/Button";
-import DataTable from "../../components/DataTable";
 import {Loading} from "../../components/Feedback";
 import ledgerResource from "../../../api/resources/ledger";
 
@@ -21,16 +20,16 @@ const size = bytes => {
 
 const count = value => (value || 0).toLocaleString();
 
-const ItemIcon = ({item}) => {
+const ItemIcon = ({item, className = "h-6 w-6"}) => {
     const [failed, setFailed] = useState(false);
     if (failed) {
-        return <span className="inline-flex h-6 w-6 items-center justify-center border border-gray-light text-[10px] text-gray-light">
+        return <span className={`inline-flex ${className} items-center justify-center border border-gray-light text-[10px] text-gray-light`}>
             {item.slice(0, 2).toUpperCase()}
         </span>;
     }
-    return <img className="h-6 w-6 object-contain" style={{imageRendering: "pixelated"}}
+    return <img className={`${className} object-contain`} style={{imageRendering: "pixelated"}}
                 src={`/api/fleet/platforms/icon?item=${encodeURIComponent(item)}`}
-                alt="" width="24" height="24" onError={() => setFailed(true)}/>;
+                alt="" onError={() => setFailed(true)}/>;
 };
 
 const Ledger = () => {
@@ -40,9 +39,9 @@ const Ledger = () => {
     const [loading, setLoading] = useState(false);
     const [planet, setPlanet] = useState("");
     const [side, setSide] = useState("planet");
-    const [cargo, setCargo] = useState([]);
-    const [cargoLoading, setCargoLoading] = useState(false);
-    const [cargoError, setCargoError] = useState(null);
+    const [items, setItems] = useState([]);
+    const [itemsLoading, setItemsLoading] = useState(false);
+    const [itemsError, setItemsError] = useState(null);
     const [search, setSearch] = useState("");
 
     const load = async () => {
@@ -61,17 +60,17 @@ const Ledger = () => {
         load();
     }, [name]);
 
-    const loadCargo = async (targetPlanet = planet, targetSide = side) => {
+    const loadItems = async (targetPlanet = planet, targetSide = side) => {
         if (!targetPlanet) return;
-        setCargoLoading(true);
-        setCargoError(null);
+        setItemsLoading(true);
+        setItemsError(null);
         try {
             const result = await ledgerResource.cargo(name, targetPlanet, targetSide);
-            setCargo(result.items || []);
+            setItems(result.items || []);
         } catch (err) {
-            setCargoError(err?.response?.data || "Could not read the cargo rows.");
+            setItemsError(err?.response?.data || "Could not read the connector items.");
         } finally {
-            setCargoLoading(false);
+            setItemsLoading(false);
         }
     };
 
@@ -86,7 +85,7 @@ const Ledger = () => {
             setPlanet(first);
             return;
         }
-        loadCargo(planet, side);
+        loadItems(planet, side);
     }, [data, planet, side]);
 
     if (!data && !error) {
@@ -96,11 +95,11 @@ const Ledger = () => {
         return <Panel title="Ledger" content={<p className="text-red-light">{error}</p>}/>;
     }
 
-    const rows = data.planets || [];
-    const missing = data.archives?.missing || [];
+    const planets = data.planets || [];
     const query = search.trim().toLowerCase();
-    const filteredCargo = cargo.filter(entry =>
+    const filteredItems = items.filter(entry =>
         !query || `${entry.item} ${entry.quality}`.toLowerCase().includes(query));
+    const shortCount = filteredItems.filter(entry => entry.requested > 0 && entry.count < entry.requested).length;
 
     return (
         <>
@@ -148,36 +147,9 @@ const Ledger = () => {
             />
 
             <Panel
-                title="Planets"
-                description="Cargo and request rows currently held for each planet. Cargo units are the sum of the planet and space sides."
-                flush={true}
-                content={
-                    <DataTable
-                        columns={[
-                            {key: "planet", label: "Planet"},
-                            {key: "planet_exists", label: "Planet side", render: row => row.planet_exists ? "present" : "missing"},
-                            {key: "space_exists", label: "Space side", render: row => row.space_exists ? "present" : "missing"},
-                            {key: "cargo_rows", label: "Cargo rows", align: "right", render: row => count(row.cargo_rows)},
-                            {key: "cargo_units", label: "Cargo units", align: "right", render: row => count(row.cargo_units)},
-                            {key: "request_rows", label: "Requests", align: "right", render: row => count(row.request_rows)},
-                            {key: "layout_rows", label: "Layout", align: "right", render: row => count(row.layout_rows)},
-                            {key: "revision", label: "Revision", align: "right", render: row => count(row.revision)},
-                            {
-                                key: "updated_at", label: "Updated",
-                                render: row => row.updated_at ? new Date(row.updated_at).toLocaleString() : "—",
-                            },
-                        ]}
-                        rows={rows}
-                        rowKey={row => row.planet}
-                        empty="No planets have a ledger yet."
-                    />
-                }
-            />
-
-            <Panel
-                title="Cargo viewer"
-                description="Read one connector side's cargo rows. Item art is fetched from the Factorio wiki and cached by the manager for a week; missing art falls back to a label."
-                actions={<Button size="sm" onClick={() => loadCargo()} isLoading={cargoLoading}>Refresh items</Button>}
+                title="Connector cargo"
+                description="Live cargo on one connector side, with the requested amount beside it. A red card means the hub is below its request."
+                actions={<Button size="sm" onClick={() => loadItems()} isLoading={itemsLoading}>Refresh items</Button>}
                 content={
                     <>
                         <div className="grid gap-3 md:grid-cols-3">
@@ -185,7 +157,7 @@ const Ledger = () => {
                                 <label className="label" htmlFor="ledger-planet">Planet</label>
                                 <select id="ledger-planet" className="form-control" value={planet}
                                         onChange={event => setPlanet(event.target.value)}>
-                                    {rows.map(row => <option key={row.planet} value={row.planet}>{row.planet}</option>)}
+                                    {planets.map(row => <option key={row.planet} value={row.planet}>{row.planet}</option>)}
                                 </select>
                             </div>
                             <div>
@@ -202,45 +174,36 @@ const Ledger = () => {
                                        placeholder="item or quality" onChange={event => setSearch(event.target.value)}/>
                             </div>
                         </div>
-                        {cargoError && <p className="mt-3 text-red-light">{cargoError}</p>}
+                        {itemsError && <p className="mt-3 text-red-light">{itemsError}</p>}
                         <p className="hint mt-3">
-                            {cargo.length} item type(s) on {planet || "—"} / {side}; showing {filteredCargo.length}.
+                            {filteredItems.length} item type(s) on {planet || "—"} / {side}
+                            {shortCount > 0 ? ` — ${shortCount} below request` : " — no shortages"}.
                         </p>
-                        <DataTable
-                            size="large"
-                            columns={[
-                                {
-                                    key: "item", label: "Item",
-                                    render: row => <span className="flex items-center gap-2">
-                                        <ItemIcon item={row.item}/><span>{row.item}</span>
-                                    </span>,
-                                },
-                                {key: "quality", label: "Quality"},
-                                {key: "count", label: "Count", align: "right", render: row => count(row.count)},
-                            ]}
-                            rows={filteredCargo}
-                            rowKey={row => `${row.item}|${row.quality}`}
-                            empty={cargoLoading ? "Reading cargo…" : "No cargo rows for this side."}
-                        />
-                    </>
-                }
-            />
-
-            <Panel
-                title="Fleet archives"
-                description="Every fleet archive should carry its own ledger. A missing ledger means restoring that archive cannot rewind the connector state."
-                content={
-                    <>
-                        <p className="text-dirty-white">
-                            {data.archives?.checked || 0} archive(s) checked, {missing.length} missing a ledger.
-                        </p>
-                        {missing.length > 0 ? (
-                            <ul className="mt-3 space-y-1 text-sm text-gray-light">
-                                {missing.map(archive => <li key={archive}>{archive}</li>)}
-                            </ul>
-                        ) : (
-                            <p className="mt-3 text-green">Every checked archive contains a ledger.</p>
-                        )}
+                        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                            {filteredItems.map(row => {
+                                const short = row.requested > 0 && row.count < row.requested;
+                                return (
+                                    <div key={`${row.item}|${row.quality}`}
+                                         className={`flex items-center gap-3 border p-3 ${short ? "border-red" : "border-gray-medium"}`}
+                                         style={short ? {backgroundColor: "rgba(254,90,90,0.10)"} : undefined}
+                                         title={(row.requests || []).map(request => `${request.section}: ${count(request.count)}`).join(" · ")}>
+                                        <ItemIcon item={row.item} className="h-10 w-10 shrink-0"/>
+                                        <div className="min-w-0 flex-1">
+                                            <p className="truncate text-dirty-white">{row.item}</p>
+                                            <p className="text-xs text-gray-light">{row.quality || "normal"}</p>
+                                            <p className={`text-sm ${short ? "text-red-light" : "text-dirty-white"}`}>
+                                                {count(row.count)}
+                                                {row.requested > 0 && <span className="text-gray-light"> / request {count(row.requested)}</span>}
+                                            </p>
+                                            {short && <p className="text-xs text-red-light">short {count(row.requested - row.count)}</p>}
+                                        </div>
+                                    </div>
+                                );
+                            })}
+                        </div>
+                        {!itemsLoading && filteredItems.length === 0 &&
+                            <p className="mt-4 text-gray-light">No items for this connector side.</p>}
+                        {itemsLoading && <p className="mt-4 text-gray-light">Reading connector items…</p>}
                     </>
                 }
             />
