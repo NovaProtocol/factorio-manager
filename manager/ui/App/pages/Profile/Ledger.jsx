@@ -38,7 +38,6 @@ const Ledger = () => {
     const [error, setError] = useState(null);
     const [loading, setLoading] = useState(false);
     const [planet, setPlanet] = useState("");
-    const [side, setSide] = useState("planet");
     const [items, setItems] = useState([]);
     const [itemsLoading, setItemsLoading] = useState(false);
     const [itemsError, setItemsError] = useState(null);
@@ -60,12 +59,12 @@ const Ledger = () => {
         load();
     }, [name]);
 
-    const loadItems = async (targetPlanet = planet, targetSide = side) => {
+    const loadItems = async (targetPlanet = planet) => {
         if (!targetPlanet) return;
         setItemsLoading(true);
         setItemsError(null);
         try {
-            const result = await ledgerResource.cargo(name, targetPlanet, targetSide);
+            const result = await ledgerResource.cargo(name, targetPlanet);
             setItems(result.items || []);
         } catch (err) {
             setItemsError(err?.response?.data || "Could not read the connector items.");
@@ -85,8 +84,8 @@ const Ledger = () => {
             setPlanet(first);
             return;
         }
-        loadItems(planet, side);
-    }, [data, planet, side]);
+        loadItems(planet);
+    }, [data, planet]);
 
     if (!data && !error) {
         return <Panel title="Ledger" content={<Loading label="Reading the ledger…"/>}/>;
@@ -148,24 +147,16 @@ const Ledger = () => {
 
             <Panel
                 title="Connector cargo"
-                description="Live cargo on one connector side, with the requested amount beside it. A red card means the hub is below its request."
+                description="The canonical ledger cargo for this connector, with the requested amount beside it. A red card means the ledger is below its request."
                 actions={<Button size="sm" onClick={() => loadItems()} isLoading={itemsLoading}>Refresh items</Button>}
                 content={
                     <>
-                        <div className="grid gap-3 md:grid-cols-3">
+                        <div className="grid gap-3 md:grid-cols-2">
                             <div>
                                 <label className="label" htmlFor="ledger-planet">Planet</label>
                                 <select id="ledger-planet" className="form-control" value={planet}
                                         onChange={event => setPlanet(event.target.value)}>
                                     {planets.map(row => <option key={row.planet} value={row.planet}>{row.planet}</option>)}
-                                </select>
-                            </div>
-                            <div>
-                                <label className="label" htmlFor="ledger-side">Connector side</label>
-                                <select id="ledger-side" className="form-control" value={side}
-                                        onChange={event => setSide(event.target.value)}>
-                                    <option value="planet">Planet side</option>
-                                    <option value="space">Space side</option>
                                 </select>
                             </div>
                             <div>
@@ -176,7 +167,7 @@ const Ledger = () => {
                         </div>
                         {itemsError && <p className="mt-3 text-red-light">{itemsError}</p>}
                         <p className="hint mt-3">
-                            {filteredItems.length} item type(s) on {planet || "—"} / {side}
+                            {filteredItems.length} item type(s) on {planet || "—"}
                             {shortCount > 0 ? ` — ${shortCount} below request` : " — no shortages"}.
                         </p>
                         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
@@ -202,7 +193,7 @@ const Ledger = () => {
                             })}
                         </div>
                         {!itemsLoading && filteredItems.length === 0 &&
-                            <p className="mt-4 text-gray-light">No items for this connector side.</p>}
+                            <p className="mt-4 text-gray-light">No items in this ledger.</p>}
                         {itemsLoading && <p className="mt-4 text-gray-light">Reading connector items…</p>}
                     </>
                 }
