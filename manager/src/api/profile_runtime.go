@@ -71,7 +71,6 @@ func ProfileRuntimeResearchHandler(w http.ResponseWriter, r *http.Request) {
 		"completed":    len(view.Researched),
 		"queue":        queue,
 		"planets":      view.Planets,
-		"levels":       view.Levels,
 		"history_note": "Factorio does not expose completion timestamps; this is the completed technology list.",
 	})
 }

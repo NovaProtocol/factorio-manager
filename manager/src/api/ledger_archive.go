@@ -226,6 +226,9 @@ func restoreLedgerEntry(archive *zip.Reader, name string) error {
 	_ = os.Remove(target + "-wal")
 	_ = os.Remove(target + "-shm")
 	ledgerReset()
+	// The archive carries its own research levels, so a rewind restores them with the cargo
+	// rather than leaving the fleet on levels from the world that was just replaced.
+	researchForget()
 	return nil
 }
 

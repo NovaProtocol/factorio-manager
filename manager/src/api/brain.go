@@ -567,19 +567,8 @@ type researchMerger struct {
 	copied   map[string]bool
 	allGiven map[string]bool
 
-	// The fleet's level for every level-based technology: the highest any server has
-	// reported. A level is work a planet really produced, so the fleet keeps the best of
-	// it and a server behind the bar is pulled up -- never the other way round. It is
-	// derived from the readings on every poll, so it needs no storage of its own and a
-	// manager restart re-derives it from the servers.
-	levels map[string]int
-
 	last    map[string]nodes.Research // each server's last reading, for the interface
 	written map[string]string         // the last write sent to each server, so it is not repeated
-
-	// The last level written into each server, so the same raise is not re-sent for the
-	// same reading, and a server that fell behind is written again as soon as it does.
-	levelsSent map[string]map[string]int
 }
 
 // researchEpsilon is how close a bar has to be to the shared one to count as equal.
@@ -597,8 +586,6 @@ var research = researchMerger{
 	written:        map[string]string{},
 	copied:         map[string]bool{},
 	allGiven:       map[string]bool{},
-	levels:         map[string]int{},
-	levelsSent:     map[string]map[string]int{},
 }
 
 // resetResearch forgets every reading and every pushed value. It is called when the active
@@ -617,8 +604,6 @@ func resetResearch() {
 	research.switchAttempts = map[string]int{}
 	research.copied = map[string]bool{}
 	research.allGiven = map[string]bool{}
-	research.levels = map[string]int{}
-	research.levelsSent = map[string]map[string]int{}
 	research.last = map[string]nodes.Research{}
 	research.written = map[string]string{}
 	pendingSelection = nil
@@ -708,16 +693,14 @@ func mergeResearch(states map[string]ServerState) {
 	research.resetLevels(readings, order)
 	research.bank(readings, order)
 
-	// The fleet's level for each technology, before anything is pushed: this is the value
-	// every server below it is pulled up to.
-	research.mergeLevels(readings)
-
 	if research.finish() {
 		research.chooseCurrent(readings, order)
 	}
 
+	// The levels are not pushed from here: the ledger owns them, written by the game's own
+	// report rather than by a poll. What is still pushed is the *completed* set, which is a
+	// different value and the one the poll reads.
 	pushResearch(readings, order)
-	pushLevels(readings, order)
 	research.seedCustom(states)
 }
 
@@ -743,12 +726,10 @@ func (m *researchMerger) seedCustom(states map[string]ServerState) {
 			if m.copied[id] || len(names) == 0 {
 				continue
 			}
-			levels := map[string]int{}
-			for name, level := range m.levels {
-				levels[name] = level
-			}
+			// The ledger's levels travel with the copy, so a sandbox starts with the same
+			// technology levels the fleet has reached rather than needing its own science.
 			payload := map[string]any{"researched": names}
-			if len(levels) > 0 {
+			if levels := ledgerResearchSnapshot(); len(levels) > 0 {
 				payload["levels"] = levels
 			}
 			if err := registry.Post(node, "/research", payload, nil, nodes.WriteTimeout); err != nil {
@@ -1061,114 +1042,10 @@ type researchView struct {
 	Progress   float64            `json:"progress"`
 	Researched []string           `json:"researched"`
 	Planets    map[string]float64 `json:"planets,omitempty"`
-	Levels     map[string]int     `json:"levels,omitempty"`
 }
 
-// mergeLevels takes the fleet's level for each technology: the highest reading wins.
-//
-// A level is work a planet really produced, and a split world must not discard it -- the
-// same reason the progress bar sums instead of taking whichever server is furthest along.
-// Only level-based technologies are reported at all, so nothing here has to know which
-// ones those are. The map is recomputed every poll rather than accumulated, so a level
-// that the games no longer agree on cannot linger.
-func (m *researchMerger) mergeLevels(readings map[string]nodes.Research) {
-	levels := map[string]int{}
-
-	for _, reading := range readings {
-		for name, level := range reading.Levels {
-			if level > levels[name] {
-				levels[name] = level
-			}
-		}
-	}
-
-	m.levels = levels
-}
-
-// pushLevels lifts every server up to the fleet's level.
-//
-// Three rules, each of which is why this cannot be a single full-map write:
-//
-//   - Only raise. A server at or above the fleet's level has already had its work counted
-//     and is left alone; writing the fleet value over it would undo what it earned. The
-//     mod enforces the same rule, so a race between the read and the write cannot lower it.
-//   - Only what the server can take. A level write enables a technology, so a server that
-//     has not unlocked it is skipped rather than forced open; the next tier pulls it in.
-//   - Only what changed. What was last written into each server is remembered, so a poll
-//     that reads before the write has landed does not send the same raise again forever,
-//     while a server that is genuinely behind is written as soon as it reports so.
-func pushLevels(readings map[string]nodes.Research, order []string) {
-	if len(research.levels) == 0 {
-		return
-	}
-
-	pushed := 0
-
-	for _, id := range order {
-		node, ok := registry.Get(id)
-		if !ok {
-			continue
-		}
-
-		wanted := map[string]int{}
-		for name, level := range research.levels {
-			if level <= readingLevel(readings[id], name) {
-				continue
-			}
-			if !readingReady(readings[id], name) {
-				continue
-			}
-			wanted[name] = level
-		}
-
-		if research.levelsSent[id] == nil {
-			research.levelsSent[id] = map[string]int{}
-		}
-		for name, level := range wanted {
-			if research.levelsSent[id][name] == level {
-				delete(wanted, name)
-			}
-		}
-		if len(wanted) == 0 {
-			continue
-		}
-
-		if err := registry.Post(node, "/research", map[string]any{"levels": wanted}, nil, nodes.WriteTimeout); err != nil {
-			log.Printf("research: %s did not take its levels: %v", id, err)
-			continue
-		}
-
-		for name, level := range wanted {
-			research.levelsSent[id][name] = level
-		}
-		pushed++
-	}
-
-	if pushed > 0 {
-		log.Printf("research: levels pushed to %d servers (%d technologies at the fleet's level)", pushed, len(research.levels))
-	}
-}
-
-// readingLevel is what one server reported for a technology, or 0.
-func readingLevel(reading nodes.Research, name string) int {
-	if reading.Levels == nil {
-		return 0
-	}
-	return reading.Levels[name]
-}
-
-// readingReady says whether a server can have a level written into it.
-//
-// A technology that is not enabled and not researched is locked there, and a level write
-// sets `enabled = true` -- so writing it would force progression the game did not ask for.
-// Readiness is the mod's own answer about this server, not a guess from a level being
-// present: that is what keeps a refused write from being queued again on every poll.
-func readingReady(reading nodes.Research, name string) bool {
-	if reading.Ready != nil {
-		return reading.Ready[name]
-	}
-	return reading.Levels != nil && reading.Levels[name] > 0
-}
+// mergeLevels and pushLevels are gone: research levels belong to the ledger now, where they
+// are written by the game's own report rather than by a poll. See ledger_research.go.
 
 func (m *researchMerger) view() researchView {
 	readings := m.last
@@ -1177,7 +1054,6 @@ func (m *researchMerger) view() researchView {
 		Current:  m.current,
 		Progress: m.shared[m.current],
 		Planets:  map[string]float64{},
-		Levels:   map[string]int{},
 	}
 
 	for name := range m.done {
@@ -1189,10 +1065,6 @@ func (m *researchMerger) view() researchView {
 		if reading.Current != "" {
 			view.Planets[id] = reading.Progress
 		}
-	}
-
-	for name, level := range m.levels {
-		view.Levels[name] = level
 	}
 
 	return view

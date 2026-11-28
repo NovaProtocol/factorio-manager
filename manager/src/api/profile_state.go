@@ -166,6 +166,7 @@ func resetForProfile() {
 	statusMu.Unlock()
 
 	resetResearch()
+	researchForget()
 	resetPlatformState()
 	ledgerReset()
 

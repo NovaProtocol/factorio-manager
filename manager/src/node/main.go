@@ -488,13 +488,11 @@ func registerModInterface(mux *http.ServeMux, node *Node) {
 		writeJSON(w, http.StatusOK, state.Research)
 	})
 
-	// The shared research coming back. The manager owns the merge; a node applies
-	// what it is told.
+	// The shared research coming back. The ledger owns both values; a node applies what it
+	// is told and decides nothing.
 	mux.HandleFunc("POST /research", func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			Researched []string       `json:"researched"`
-			Current    string         `json:"current"`
-			Progress   float64        `json:"progress"`
 			Levels     map[string]int `json:"levels"`
 		}
 		if err := decode(r, &body); err != nil {
@@ -550,22 +548,14 @@ func registerModInterface(mux *http.ServeMux, node *Node) {
 				levels += len(slice)
 			}
 
-			// Where the research in progress stands, sent on its own so it cannot
-			// push a batch over the cap.
-			if body.Current != "" {
-				if _, err := node.modCall("apply_research", map[string]any{
-					"current":  body.Current,
-					"progress": body.Progress,
-				}); err != nil {
-					return nil, err
-				}
-			}
+			// Where the research in progress stands is not sent: each planet researches
+			// what it likes, and the fleet shares the levels it has earned instead.
 
 			// The cache is about to be wrong, so the next pass refreshes it rather
 			// than the manager reading back what it just wrote.
 			node.expireCache()
 
-			return map[string]any{"applied": applied, "levels": levels, "current": body.Current}, nil
+			return map[string]any{"applied": applied, "levels": levels}, nil
 		})
 		if err != nil {
 			errorJSON(w, http.StatusBadGateway, err)

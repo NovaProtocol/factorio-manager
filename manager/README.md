@@ -33,8 +33,10 @@ with its own mod and config copy, so it never writes into the live install or th
 - Multi profiles: six core instances plus custom instances, per-server speeds, shared research,
   fleet archives, connector state and a Multi-only Ledger page.
 - Shared research: one bar summed across the servers, and one fleet level per level-based
-  technology. A level is the highest any server reports and every server below it is raised to
-  it; nothing is ever lowered. The Research page shows the shared levels.
+  technology, owned by the ledger (`ledger_research`). A level is the highest any server
+  reports and every server below it is raised to it; nothing is ever lowered. Each planet
+  researches whatever it likes and its current research is shown on the Ledger page but never
+  written to another planet.
 - Solo profiles: one `nauvis` process; connector in telemetry/speed mode, no fleet topology or
   runtime pages.
 - Mods: shared fleet mod set, portal installs, built-in mods panel. Mod Packs are removed; use
