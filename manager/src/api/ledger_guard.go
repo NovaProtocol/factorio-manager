@@ -65,6 +65,12 @@ type ledgerGuardVerdict struct {
 // `known` is the ledger's count and `recorded` says the ledger actually holds that row: an
 // item the ledger has never recorded has no authority to enforce, so it is left alone.
 func judgeLedgerItem(planet, side, item, quality string, reported, known int64, recorded bool) ledgerGuardVerdict {
+	// An incomplete or impossible reading is not a reading. A hub cannot hold minus ten
+	// spidertrons, and a guard that answered it would write that to a hub named "".
+	if planet == "" || item == "" || reported < 0 || known < 0 {
+		return ledgerGuardVerdict{}
+	}
+
 	where := fmt.Sprintf("%s %s/%s", ledgerItemSide(planet, side), item, ledgerQuality(quality))
 
 	if !recorded {
@@ -93,9 +99,15 @@ func judgeLedgerItem(planet, side, item, quality string, reported, known int64, 
 	// Over the limit by a runaway multiple: that is this bug, not cargo. The limit is the
 	// request when there is one and the ledger's own count otherwise -- the request is the
 	// number the hub was asked to hold, so a hub 3x past it is not carrying cargo.
+	// The limit is the request when the ledger has one. With no request there is nothing to
+	// be a multiple of, and the ledger's own count is a poor proxy: a row of 100 against a
+	// hub's 100,000 would read as a runaway for an item nobody ever requested. So a missing
+	// request means a correction, never a shutdown.
 	limit := known
 	if request, ok := ledgerItemRequest(planet, side, item, quality); ok && request > 0 {
 		limit = request
+	} else {
+		limit = 0
 	}
 	if limit > 0 {
 		ratio := float64(reported) / float64(limit)

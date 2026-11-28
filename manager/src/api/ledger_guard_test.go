@@ -198,3 +198,36 @@ func TestJudgeNeverEmptiesAHub(t *testing.T) {
 		t.Error("it still has to be reported, or the row is lost silently")
 	}
 }
+
+// The probe has to record the side it probed, or the two rows drift apart for good.
+//
+// Measured on the live fleet: the probe corrected the hub but wrote nothing to the ledger, so
+// the space row kept its own history -- 7 items differed on nauvis, 5 on aquilo, permanently.
+func TestProbeRecordsItsOwnSide(t *testing.T) {
+	newLedgerProfile(t)
+
+	if err := ledgerSetItem("nauvis", "planet", "space-science-pack", "normal", 48020, "state"); err != nil {
+		t.Fatal(err)
+	}
+	if err := ledgerSetItem("nauvis", "space", "space-science-pack", "normal", 39519, "state"); err != nil {
+		t.Fatal(err)
+	}
+
+	// A space probe reports what its hub holds; the guard decides and the row it came from
+	// takes the ledger's count.
+	known, recorded := ledgerCargoRow("nauvis", "planet", "space-science-pack", "normal")
+	verdict := judgeLedgerItem("nauvis", "space", "space-science-pack", "normal", 39519, known, recorded)
+	if !verdict.Correct || verdict.Count != 48020 {
+		t.Fatalf("verdict = %+v, want a correction to 48020", verdict)
+	}
+	ledgerRecordCargoItem("space", "nauvis", "space-science-pack", "normal", verdict.Count)
+
+	p, _ := ledgerCargoRow("nauvis", "planet", "space-science-pack", "normal")
+	s, _ := ledgerCargoRow("nauvis", "space", "space-science-pack", "normal")
+	if p != s {
+		t.Errorf("rows still differ: planet=%d space=%d", p, s)
+	}
+	if s != 48020 {
+		t.Errorf("space row = %d, want the ledger's 48020", s)
+	}
+}

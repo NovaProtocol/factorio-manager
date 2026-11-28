@@ -683,6 +683,10 @@ func handleConnectorUDP(kind string, raw []byte) {
 			}); err != nil {
 				ledgerLogf("ERROR: correction %s %s/%s failed: %v. Action: not applied", instance, event.Item, event.Quality, err)
 			}
+			// The hub on the probing side now holds the ledger's count, so the row that side
+			// is read from records it. Without this the space row keeps its own history and
+			// the two rows drift apart for good: measured 7 items on nauvis, 5 on aquilo.
+			ledgerRecordCargoItem(event.Side, event.Planet, event.Item, event.Quality, verdict.Count)
 		})
 	}
 }
