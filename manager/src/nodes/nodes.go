@@ -156,10 +156,6 @@ type Research struct {
 	// Level of the current research: an infinite one advances without changing its name.
 	Level int    `json:"level"`
 	Tick  uint64 `json:"tick"`
-	// Every level-based technology this server has, and its level.
-	Levels map[string]int `json:"levels,omitempty"`
-	// Which of those this server can take a write for.
-	Ready map[string]bool `json:"levels_ready,omitempty"`
 }
 
 type Event struct {
