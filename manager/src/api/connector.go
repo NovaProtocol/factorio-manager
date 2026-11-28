@@ -630,28 +630,36 @@ func handleConnectorUDP(kind string, raw []byte) {
 		if !known || event.Planet == "" || event.Item == "" {
 			return
 		}
-		// A space probe is checked against the planet's canonical cargo. Checking each
-		// side against its own history preserves the drift instead of repairing it.
-		side := event.Side
-		if side == "space" {
-			side = "planet"
-		}
+		// The planet side is the canonical cargo for a connector pair, so that is what a
+		// space hub is compared against -- but the space *row* is repaired too. Comparing
+		// the probe only against the planet row left the space row never written by this
+		// path: it kept whatever it last held while the hub followed the planet side, and
+		// the two then disagreed with nothing to notice it. The record is the row the probe
+		// came from, not the value the hub is corrected to.
+		side := "planet"
 		expected, found := ledgerItemCount(event.Planet, side, event.Item, event.Quality)
-		if !found || expected == event.Count {
+		if !found {
 			return
 		}
-		log.Printf("ledger: %s %s %s/%s probe=%d expected=%d; correcting",
-			instance, event.Planet, event.Item, event.Quality, event.Count, expected)
-		safeGo("ledger correction", func() {
-			var reply struct {
-				OK bool `json:"ok"`
-			}
-			if err := callSync(target, "ledger_apply_item", &reply, map[string]any{
-				"planet": event.Planet, "item": event.Item, "quality": event.Quality, "count": expected,
-			}); err != nil {
-				log.Printf("ledger: correction %s %s/%s failed: %v", instance, event.Item, event.Quality, err)
-			}
-		})
+		if expected != event.Count {
+			log.Printf("ledger: %s %s %s/%s side=%s probe=%d expected=%d; correcting",
+				instance, event.Planet, event.Item, event.Quality, event.Side, event.Count, expected)
+			safeGo("ledger correction", func() {
+				var reply struct {
+					OK bool `json:"ok"`
+				}
+				if err := callSync(target, "ledger_apply_item", &reply, map[string]any{
+					"planet": event.Planet, "item": event.Item, "quality": event.Quality, "count": expected,
+				}); err != nil {
+					log.Printf("ledger: correction %s %s/%s failed: %v", instance, event.Item, event.Quality, err)
+				}
+			})
+		}
+		// Whatever the hub reports for the space side, the ledger's row for that side is set
+		// to the canonical count, so a drifted row heals instead of persisting.
+		if event.Side == "space" {
+			ledgerRecordCargoItem(event.Side, event.Planet, event.Item, event.Quality, expected)
+		}
 	}
 }
 

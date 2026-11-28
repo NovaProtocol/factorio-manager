@@ -480,6 +480,47 @@ func ledgerTotal(planet, side string) (int64, error) {
 	return total, nil
 }
 
+// ledgerRecordCargo writes a whole hub's cargo into the ledger as the canonical count for
+// that side. It is what keeps the ledger's row and the hub it describes from disagreeing
+// after something other than a pod has rewritten the hub.
+func ledgerRecordCargo(side, planet string, cargo platformItemList) {
+	if planet == "" || (side != "planet" && side != "space") {
+		return
+	}
+	// Aggregate first: a hub can hold several stacks of one item, and the primary key is
+	// (side, item, quality), so writing them one at a time would reject the second.
+	totals := map[string]platformItem{}
+	for _, entry := range cargo {
+		if entry.Item == "" || entry.Count <= 0 {
+			continue
+		}
+		key := entry.Item + "\x00" + ledgerQuality(entry.Quality)
+		merged := totals[key]
+		merged.Item = entry.Item
+		merged.Quality = entry.Quality
+		merged.Count += entry.Count
+		totals[key] = merged
+	}
+
+	for _, entry := range totals {
+		if err := ledgerSetItem(planet, side, entry.Item, entry.Quality, entry.Count, "sync"); err != nil {
+			ledgerLogError("record cargo "+planet+" "+entry.Item, err)
+		}
+	}
+}
+
+// ledgerRecordCargoItem writes one item's canonical count for one side. It is how a drifted
+// row heals without touching the hub: the probe says what the hub holds, the planet side
+// says what it should hold, and the row records the answer.
+func ledgerRecordCargoItem(side, planet, item, quality string, count int64) {
+	if planet == "" || item == "" || (side != "planet" && side != "space") {
+		return
+	}
+	if err := ledgerSetItem(planet, side, item, quality, count, "sync"); err != nil {
+		ledgerLogError("record cargo "+planet+" "+item, err)
+	}
+}
+
 func ledgerItemCount(planet, side, item, quality string) (int64, bool) {
 	db, err := ledgerOpen()
 	if err != nil {
