@@ -59,6 +59,11 @@ type Node struct {
 	lastTelemetryTick uint64
 	lastTelemetryAt   time.Time
 
+	// The last research reading that actually succeeded. A failed read is a lost
+	// round trip, not an empty technology tree, and the manager would otherwise skip
+	// this server and show it as having no research.
+	lastResearch *Research
+
 	// The seed every world this fleet makes is generated from.
 	mapSeed string
 }

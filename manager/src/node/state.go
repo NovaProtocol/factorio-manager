@@ -34,6 +34,10 @@ type Research struct {
 	// name.
 	Level int    `json:"level"`
 	Tick  uint64 `json:"tick"`
+	// Every level-based technology this server has and the level it is at. Kept apart from
+	// Researched because an infinite research is advanced, never completed, so it is not in
+	// that list at all -- which is how one planet's levels used to stay on that planet.
+	Levels map[string]int `json:"levels,omitempty"`
 }
 
 type Telemetry struct {
@@ -166,6 +170,12 @@ func (n *Node) housekeep() {
 		n.state.state.Platforms = nil
 		n.state.state.LastError = ""
 		n.state.mu.Unlock()
+
+		// A stopped server has no tree to report, so the last reading is not carried
+		// across a stop either: the next start loads whatever save is there.
+		n.mu.Lock()
+		n.lastResearch = nil
+		n.mu.Unlock()
 		return
 	}
 
@@ -183,9 +193,19 @@ func (n *Node) housekeep() {
 	if err != nil {
 		state.LastError = err.Error()
 		log.Printf("[%s] housekeeping could not read research: %v", n.instance, err)
+		// A transient timeout is not an empty tree. Reporting nil here wiped the cache,
+		// so one failed UDP round trip made the whole fleet's research view flicker to
+		// zero and made the manager skip this server on that poll.
+		state.Research = n.cachedResearch()
 	} else {
 		research.Instance = n.instance
+		// The level read is its own pass, so a tree that read cleanly can still carry no
+		// levels; the last map that was read is better than none.
+		if research.Levels == nil {
+			research.Levels = n.cachedLevels()
+		}
 		state.Research = &research
+		n.rememberResearch(&research)
 	}
 
 	// Telemetry, platforms and events come back over RCON. The mod's data paths are RCON
@@ -224,7 +244,136 @@ func (n *Node) housekeep() {
 // pages and assembles them here rather than depending on one oversized reply
 // surviving the trip.
 func (n *Node) readResearch() (Research, error) {
-	return readResearchPages(n.modCall)
+	research, err := readResearchPages(n.modCall)
+	if err != nil {
+		return research, err
+	}
+
+	levels, levelErr := n.readResearchLevels()
+	if levelErr != nil {
+		// The technology list and the level list are two reads; one failing must not
+		// discard the other, which is why the level map is reported separately.
+		log.Printf("[%s] housekeeping could not read research levels: %v", n.instance, levelErr)
+		return research, nil
+	}
+	research.Levels = levels
+
+	return research, nil
+}
+
+// readResearchLevels reads every level-based technology, a page at a time.
+//
+// The levels are a separate read because the technology list only carries what is
+// *researched*: an infinite research is advanced rather than finished, so it is not in
+// that list and its level was never reported anywhere. Pages are the same size as the
+// technology list for the same reason -- a hundred names with their levels is more than
+// one RCON frame carries.
+func (n *Node) readResearchLevels() (map[string]int, error) {
+	return readResearchLevelPages(n.modCall)
+}
+
+// readResearchLevelPages is the paging itself, with the mod call passed in so it can be
+// exercised without a running game.
+func readResearchLevelPages(call func(string, ...any) (string, error)) (map[string]int, error) {
+	const page = 64
+
+	levels := map[string]int{}
+	offset := 0
+
+	for {
+		raw, err := call("research_levels", map[string]any{"offset": offset, "limit": page})
+		if err != nil {
+			return levels, err
+		}
+
+		var chunk struct {
+			Items json.RawMessage `json:"items"`
+			Count int             `json:"count"`
+			Total int             `json:"total"`
+		}
+		if err := decodeFirst(raw, &chunk); err != nil {
+			return levels, err
+		}
+
+		entries, err := decodeLevels(chunk.Items)
+		if err != nil {
+			return levels, err
+		}
+		for name, level := range entries {
+			levels[name] = level
+		}
+
+		// An empty page is the end even when the count disagrees, for the same reason the
+		// technology list trusts the page: a mismatch must not loop forever.
+		if chunk.Total == 0 || offset+chunk.Count >= chunk.Total || len(entries) == 0 {
+			break
+		}
+		offset += chunk.Count
+	}
+
+	return levels, nil
+}
+
+// decodeLevels accepts either shape the game can produce, like decodeList: an empty page
+// arrives as {} and a populated one as an array of entries.
+func decodeLevels(raw json.RawMessage) (map[string]int, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+
+	var list []struct {
+		Name  string `json:"name"`
+		Level int    `json:"level"`
+	}
+	if err := json.Unmarshal(raw, &list); err == nil {
+		out := make(map[string]int, len(list))
+		for _, entry := range list {
+			if entry.Name != "" {
+				out[entry.Name] = entry.Level
+			}
+		}
+		return out, nil
+	}
+
+	var keyed map[string]struct {
+		Name  string `json:"name"`
+		Level int    `json:"level"`
+	}
+	if err := json.Unmarshal(raw, &keyed); err != nil {
+		return nil, err
+	}
+	out := make(map[string]int, len(keyed))
+	for _, entry := range keyed {
+		if entry.Name != "" {
+			out[entry.Name] = entry.Level
+		}
+	}
+	return out, nil
+}
+
+// rememberResearch keeps the last reading that actually succeeded.
+func (n *Node) rememberResearch(research *Research) {
+	n.mu.Lock()
+	n.lastResearch = research
+	n.mu.Unlock()
+}
+
+// cachedResearch is what the node still knows when a read fails.
+func (n *Node) cachedResearch() *Research {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.lastResearch
+}
+
+// cachedLevels is the last level map that was read successfully, so a failed read in the
+// same window leaves the levels a server already reported intact.
+func (n *Node) cachedLevels() map[string]int {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.lastResearch == nil {
+		return nil
+	}
+	return n.lastResearch.Levels
 }
 
 // readResearchPages is the paging itself, with the mod call passed in so it can be
