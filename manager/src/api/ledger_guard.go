@@ -76,6 +76,20 @@ func judgeLedgerItem(planet, side, item, quality string, reported, known int64, 
 		return ledgerGuardVerdict{}
 	}
 
+	// A zero on the ledger side is not an instruction to empty a hub.
+	//
+	// A pod delta can drive a row to 0 while the hub still holds the items -- measured on the
+	// live fleet, `agricultural-science-pack` at 0 in the ledger against 2,000 in the hub. A
+	// sync whose whole purpose is to keep the two sides equal must never resolve that by
+	// deleting the inventory: the row is what is wrong, so it is reported and left for a
+	// rebuild instead of being enforced.
+	if known == 0 && reported > 0 {
+		msg := fmt.Sprintf("%s reported %s, ledger stores 0. Action: not writing it; the ledger row looks lost, rebuild the ledger",
+			where, commaInt(reported))
+		ledgerLogf("WARNING: %s.", msg)
+		return ledgerGuardVerdict{Reason: msg}
+	}
+
 	// Over the limit by a runaway multiple: that is this bug, not cargo. The limit is the
 	// request when there is one and the ledger's own count otherwise -- the request is the
 	// number the hub was asked to hold, so a hub 3x past it is not carrying cargo.

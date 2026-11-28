@@ -967,6 +967,12 @@ func LoadFleetSaveHandler(w http.ResponseWriter, r *http.Request) {
 			pushFleetMods()
 			normaliseSettings()
 			awaitConnectorStartup(120 * time.Second)
+			// A loaded archive carries its own ledger, and that ledger is the authority for
+			// this world -- but it was written from a live state that may have drifted, so it
+			// is rebuilt from the hubs first, by the same rule a fresh one uses: the least
+			// count of each item across the two sides. Load is the only other moment a hub is
+			// a source.
+			ledgerRebuildFromHubs(restored)
 			for _, id := range restored {
 				if node, known := registry.Get(id); known {
 					if err := ledgerApplyToNode(node); err != nil {
