@@ -312,18 +312,29 @@ func ledgerApplyToNode(node nodes.Node) error {
 		if err != nil {
 			return fmt.Errorf("%s %s manifest: %w", planet, side, err)
 		}
+		applied := 0
 		for _, item := range items {
+			// The ledger is the authority, but only for what it actually holds: a row it has
+			// never recorded is skipped rather than written as 0, which is how a full hub
+			// was emptied on a start.
+			known, recorded := ledgerCargoRow(planet, side, item.Item, item.Quality)
+			if !recorded {
+				continue
+			}
+
 			var reply struct {
 				OK bool `json:"ok"`
 			}
 			if err := callSync(node, "ledger_apply_item", &reply, map[string]any{
-				"planet": planet, "item": item.Item, "quality": item.Quality, "count": item.Count,
+				"planet": planet, "item": item.Item, "quality": item.Quality, "count": known,
 			}); err != nil {
 				return fmt.Errorf("%s %s %s/%s: %w", node.ID, planet, item.Item, item.Quality, err)
 			}
 			if !reply.OK {
-				return fmt.Errorf("%s %s %s/%s refused by the mod", node.ID, planet, item.Item, item.Quality)
+				ledgerLogf("ERROR: %s refused %s %s/%s. Action: not applied", node.ID, planet, item.Item, item.Quality)
+				continue
 			}
+			applied++
 		}
 		for _, item := range items {
 			allKeys = append(allKeys, map[string]any{
@@ -343,8 +354,8 @@ func ledgerApplyToNode(node nodes.Node) error {
 		if latest := ledgerRevision(planet); latest > revision {
 			revision = latest
 		}
-		if len(items) > 0 {
-			log.Printf("ledger: %s %s applied %d item(s)", node.ID, planet, len(items))
+		if applied > 0 {
+			log.Printf("ledger: %s %s applied %d item(s)", node.ID, planet, applied)
 		}
 	}
 
@@ -630,36 +641,27 @@ func handleConnectorUDP(kind string, raw []byte) {
 		if !known || event.Planet == "" || event.Item == "" {
 			return
 		}
-		// The planet side is the canonical cargo for a connector pair, so that is what a
-		// space hub is compared against -- but the space *row* is repaired too. Comparing
-		// the probe only against the planet row left the space row never written by this
-		// path: it kept whatever it last held while the hub followed the planet side, and
-		// the two then disagreed with nothing to notice it. The record is the row the probe
-		// came from, not the value the hub is corrected to.
-		side := "planet"
-		expected, found := ledgerItemCount(event.Planet, side, event.Item, event.Quality)
-		if !found {
+		// The ledger is the authority, so a probe only has to say what the hub holds: the guard
+		// decides whether that is a disagreement to correct, a runaway to stop, or agreement.
+		knownCount, recorded := ledgerCargoRow(event.Planet, "planet", event.Item, event.Quality)
+		verdict := judgeLedgerItem(event.Planet, event.Side, event.Item, event.Quality, event.Count, knownCount, recorded)
+		if verdict.Shutdown {
+			safeGo("ledger shutdown", func() { ledgerShutdownInstance(instance, verdict.Reason) })
 			return
 		}
-		if expected != event.Count {
-			log.Printf("ledger: %s %s %s/%s side=%s probe=%d expected=%d; correcting",
-				instance, event.Planet, event.Item, event.Quality, event.Side, event.Count, expected)
-			safeGo("ledger correction", func() {
-				var reply struct {
-					OK bool `json:"ok"`
-				}
-				if err := callSync(target, "ledger_apply_item", &reply, map[string]any{
-					"planet": event.Planet, "item": event.Item, "quality": event.Quality, "count": expected,
-				}); err != nil {
-					log.Printf("ledger: correction %s %s/%s failed: %v", instance, event.Item, event.Quality, err)
-				}
-			})
+		if !verdict.Correct {
+			return
 		}
-		// Whatever the hub reports for the space side, the ledger's row for that side is set
-		// to the canonical count, so a drifted row heals instead of persisting.
-		if event.Side == "space" {
-			ledgerRecordCargoItem(event.Side, event.Planet, event.Item, event.Quality, expected)
-		}
+		safeGo("ledger correction", func() {
+			var reply struct {
+				OK bool `json:"ok"`
+			}
+			if err := callSync(target, "ledger_apply_item", &reply, map[string]any{
+				"planet": event.Planet, "item": event.Item, "quality": event.Quality, "count": verdict.Count,
+			}); err != nil {
+				ledgerLogf("ERROR: correction %s %s/%s failed: %v. Action: not applied", instance, event.Item, event.Quality, err)
+			}
+		})
 	}
 }
 

@@ -1,0 +1,172 @@
+package api
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+)
+
+// setRequestRow writes one request row, which is the limit a hub is measured against. The
+// manager has no request writer of its own -- requests arrive from the mod -- so a test that
+// needs a limit writes the row itself rather than growing the API for it.
+func setRequestRow(t *testing.T, planet, side, item, quality string, max int64) {
+	t.Helper()
+	db, err := ledgerOpen()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ledgerEnsurePlanet(db, planet); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(fmt.Sprintf(`INSERT INTO %s
+		(side,section,item,quality,count,max_count,request_from,import_from,
+		 minimum_delivery_count,revision,event_id,updated_at)
+		VALUES(?,?,?,?,?,?,NULL,NULL,NULL,0,'',?)
+		ON CONFLICT(side,section,item,quality) DO UPDATE SET max_count=excluded.max_count`,
+		ledgerTable(planet, "requests")),
+		side, "incoming", item, ledgerQuality(quality), max, max, "test"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The ledger is the authority once it exists: a hub that disagrees is corrected to it.
+func TestJudgeCorrectsAHubToTheLedger(t *testing.T) {
+	newLedgerProfile(t)
+
+	if err := ledgerSetItem("nauvis", "planet", "spidertron", "normal", 10, "state"); err != nil {
+		t.Fatal(err)
+	}
+	known, recorded := ledgerCargoRow("nauvis", "planet", "spidertron", "normal")
+	if !recorded || known != 10 {
+		t.Fatalf("ledger row = %d recorded=%v, want 10 true", known, recorded)
+	}
+
+	// A modest disagreement is corrected to the ledger.
+	verdict := judgeLedgerItem("nauvis", "planet", "spidertron", "normal", 12, known, recorded)
+	if !verdict.Correct || verdict.Shutdown {
+		t.Fatalf("verdict = %+v, want a correction", verdict)
+	}
+	if verdict.Count != 10 {
+		t.Errorf("corrected to %d, want the ledger's 10", verdict.Count)
+	}
+
+	// 100 against 10 is the operator's own example, and it is a shutdown rather than a write:
+	// a hub ten times past the ledger is not a disagreement, it is a bug.
+	runaway := judgeLedgerItem("nauvis", "planet", "spidertron", "normal", 100, known, recorded)
+	if !runaway.Shutdown {
+		t.Fatalf("verdict = %+v, want a shutdown for 10x", runaway)
+	}
+}
+
+// A row the ledger has never recorded has no authority: writing 0 for it is how a full hub was
+// emptied on a fleet start.
+func TestJudgeLeavesAMissingRowAlone(t *testing.T) {
+	newLedgerProfile(t)
+
+	known, recorded := ledgerCargoRow("nauvis", "planet", "agricultural-science-pack", "normal")
+	if recorded {
+		t.Fatal("the row should not exist in a fresh ledger")
+	}
+	verdict := judgeLedgerItem("nauvis", "planet", "agricultural-science-pack", "normal", 2000, known, recorded)
+	if verdict.Correct || verdict.Shutdown {
+		t.Fatalf("verdict = %+v, want no action for an item the ledger never recorded", verdict)
+	}
+}
+
+// Agreement is the steady state and must not log or write.
+func TestJudgeAgrees(t *testing.T) {
+	newLedgerProfile(t)
+
+	if err := ledgerSetItem("nauvis", "planet", "stone", "normal", 60000, "state"); err != nil {
+		t.Fatal(err)
+	}
+	known, recorded := ledgerCargoRow("nauvis", "planet", "stone", "normal")
+	verdict := judgeLedgerItem("nauvis", "planet", "stone", "normal", 60000, known, recorded)
+	if verdict.Correct || verdict.Shutdown {
+		t.Errorf("verdict = %+v, want agreement", verdict)
+	}
+}
+
+// A hub multiples over its request count is a bug, not cargo: it stops the instance instead of
+// writing the ledger's value over it.
+func TestJudgeStopsARunaway(t *testing.T) {
+	newLedgerProfile(t)
+
+	// The operator's own example: a hub reporting 110,342 space science pack against a
+	// request of 10,338 is 10.67x over, and is not cargo.
+	if err := ledgerSetItem("nauvis", "planet", "space-science-pack", "normal", 10338, "state"); err != nil {
+		t.Fatal(err)
+	}
+	setRequestRow(t, "nauvis", "planet", "space-science-pack", "normal", 10338)
+	known, recorded := ledgerCargoRow("nauvis", "planet", "space-science-pack", "normal")
+
+	verdict := judgeLedgerItem("nauvis", "planet", "space-science-pack", "normal", 110342, known, recorded)
+	if !verdict.Shutdown {
+		t.Fatalf("verdict = %+v, want a shutdown for 10.67x over the request", verdict)
+	}
+	if !strings.Contains(verdict.Reason, "10.67x") {
+		t.Errorf("reason = %q, want it to name the multiple", verdict.Reason)
+	}
+	if !strings.Contains(verdict.Reason, "100,004") {
+		t.Errorf("reason = %q, want it to name the excess", verdict.Reason)
+	}
+	if verdict.Correct {
+		t.Error("a runaway must not also be written as a correction")
+	}
+}
+
+// Normal in-flight surplus is over the request and must NOT shut anything down: the guard is
+// against a runaway, not against cargo in transit.
+func TestJudgeToleratesNormalSurplus(t *testing.T) {
+	newLedgerProfile(t)
+
+	if err := ledgerSetItem("nauvis", "planet", "calcite", "normal", 80500, "state"); err != nil {
+		t.Fatal(err)
+	}
+	setRequestRow(t, "nauvis", "planet", "calcite", "normal", 80500)
+	known, recorded := ledgerCargoRow("nauvis", "planet", "calcite", "normal")
+
+	verdict := judgeLedgerItem("nauvis", "planet", "calcite", "normal", 82996, known, recorded)
+	if verdict.Shutdown {
+		t.Fatalf("verdict = %+v, want a correction for a 1.03x surplus", verdict)
+	}
+	if !verdict.Correct {
+		t.Error("a surplus above the ledger's count is still corrected to the ledger")
+	}
+}
+
+// The ledger is built from the side that has the least of each item, because that is the side
+// that has shipped some away rather than the one holding a drifted surplus.
+func TestBuildTakesTheLeastSide(t *testing.T) {
+	newLedgerProfile(t)
+
+	ledgerBuildCargoFromLeast("nauvis",
+		platformItemList{
+			{Item: "space-science-pack", Quality: "normal", Count: 50000},
+			{Item: "calcite", Quality: "normal", Count: 90000},
+		},
+		platformItemList{
+			{Item: "space-science-pack", Quality: "normal", Count: 470924},
+			{Item: "calcite", Quality: "normal", Count: 78000},
+		})
+
+	if got, ok := ledgerCargoRow("nauvis", "planet", "space-science-pack", "normal"); !ok || got != 50000 {
+		t.Errorf("space-science-pack = %d, want the least 50000", got)
+	}
+	if got, ok := ledgerCargoRow("nauvis", "planet", "calcite", "normal"); !ok || got != 78000 {
+		t.Errorf("calcite = %d, want the least 78000", got)
+	}
+}
+
+// An item present on only one side is still built from that side: the other never recorded it.
+func TestBuildUsesTheOnlySideThatHasIt(t *testing.T) {
+	newLedgerProfile(t)
+
+	ledgerBuildCargoFromLeast("aquilo",
+		platformItemList{},
+		platformItemList{{Item: "metallurgic-science-pack", Quality: "normal", Count: 95082}})
+
+	if got, ok := ledgerCargoRow("aquilo", "planet", "metallurgic-science-pack", "normal"); !ok || got != 95082 {
+		t.Errorf("= %d, want 95082 from the only side that reported it", got)
+	}
+}

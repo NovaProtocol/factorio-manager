@@ -521,6 +521,73 @@ func ledgerRecordCargoItem(side, planet, item, quality string, count int64) {
 	}
 }
 
+// ledgerCargoRow reads one item's canonical count for a side, and whether the ledger actually
+// holds that row. The second half matters: an item the ledger has never recorded has no
+// authority to enforce, and treating "no row" as "should hold 0" is what emptied a hub.
+func ledgerCargoRow(planet, side, item, quality string) (int64, bool) {
+	db, err := ledgerOpen()
+	if err != nil {
+		return 0, false
+	}
+	var count int64
+	var updated string
+	err = db.QueryRow(fmt.Sprintf(`SELECT count, updated_at FROM %s WHERE side=? AND item=? AND quality=?`,
+		ledgerTable(planet, "cargo")), side, item, ledgerQuality(quality)).Scan(&count, &updated)
+	if err != nil || updated == "" {
+		return 0, false
+	}
+	return count, true
+}
+
+// ledgerItemRequest is the item's requested count on that side, which is the limit a hub is
+// measured against. Absent means the ledger has no request for it, so there is no limit.
+func ledgerItemRequest(planet, side, item, quality string) (int64, bool) {
+	db, err := ledgerOpen()
+	if err != nil {
+		return 0, false
+	}
+	var request int64
+	err = db.QueryRow(fmt.Sprintf(`SELECT COALESCE(SUM(max_count),0) FROM %s WHERE side=? AND item=? AND quality=?`,
+		ledgerTable(planet, "requests")), side, item, ledgerQuality(quality)).Scan(&request)
+	if err != nil {
+		return 0, false
+	}
+	return request, true
+}
+
+// ledgerBuildCargoFromLeast writes a planet's cargo from the side that has the least of each
+// item.
+//
+// This is the only moment a hub is a source: while the ledger does not exist yet. A side that
+// has shipped some away is the honest reading, and the side holding a surplus is the drifted
+// one, so the least of the two is what a fresh ledger starts from. Once it is written the
+// ledger is the authority and both hubs are corrected to it.
+func ledgerBuildCargoFromLeast(planet string, planetCargo, spaceCargo platformItemList) {
+	least := map[string]platformItem{}
+	collect := func(list platformItemList) {
+		for _, entry := range list {
+			if entry.Item == "" || entry.Count < 0 {
+				continue
+			}
+			key := entry.Item + "\x00" + ledgerQuality(entry.Quality)
+			if current, seen := least[key]; !seen || entry.Count < current.Count {
+				least[key] = platformItem{Item: entry.Item, Quality: entry.Quality, Count: entry.Count}
+			}
+		}
+	}
+	collect(planetCargo)
+	collect(spaceCargo)
+
+	for _, entry := range least {
+		for _, side := range []string{"planet", "space"} {
+			if err := ledgerSetItem(planet, side, entry.Item, entry.Quality, entry.Count, "build"); err != nil {
+				ledgerLogError("build cargo "+planet+" "+entry.Item, err)
+			}
+		}
+	}
+	ledgerLogf("BUILT: %s cargo from the least side, %d item(s). Action: ledger is now the authority", planet, len(least))
+}
+
 func ledgerItemCount(planet, side, item, quality string) (int64, bool) {
 	db, err := ledgerOpen()
 	if err != nil {
