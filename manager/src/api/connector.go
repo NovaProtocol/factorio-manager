@@ -663,9 +663,17 @@ func handleConnectorUDP(kind string, raw []byte) {
 		if !known || event.Planet == "" || event.Item == "" {
 			return
 		}
-		// The ledger is the authority, so a probe only has to say what the hub holds: the guard
-		// decides whether that is a disagreement to correct, a runaway to stop, or agreement.
-		knownCount, recorded := ledgerCargoRow(event.Planet, "planet", event.Item, event.Quality)
+		// The ledger is the authority, and it holds a row per side. A hub is compared with ITS
+		// OWN row: the two sides hold different amounts by design -- one has shipped some away
+		// and the other has not -- so judging a space reading against the planet row and then
+		// writing the planet's number into the space row makes the space row permanently wrong.
+		// Measured: the space-side vulcanus hub held 31,004 calcite while its row said 45,880,
+		// the planet's count, copied there by this very line.
+		side := event.Side
+		if side != "space" {
+			side = "planet"
+		}
+		knownCount, recorded := ledgerCargoRow(event.Planet, side, event.Item, event.Quality)
 		verdict := judgeLedgerItem(event.Planet, event.Side, event.Item, event.Quality, event.Count, knownCount, recorded)
 		if verdict.Shutdown {
 			safeGo("ledger shutdown", func() { ledgerShutdownInstance(instance, verdict.Reason) })
