@@ -315,15 +315,13 @@ func ledgerApplyToNode(node nodes.Node) error {
 		// Read the hub once, before writing anything: the ledger is the authority, but a
 		// disagreement has to be judged against what the hub actually holds, and a runaway
 		// has to stop the instance before the write lands rather than after it.
-		held := map[string]int64{}
-		var read struct {
-			OK    bool           `json:"ok"`
-			Cargo []platformItem `json:"cargo"`
-		}
-		if err := callSync(node, "sync_read_cargo", &read, planet); err == nil && read.OK {
-			for _, entry := range read.Cargo {
-				held[entry.Item+"\x00"+ledgerQuality(entry.Quality)] += entry.Count
-			}
+		held, readOK := readHubCargo(node, planet)
+		if !readOK {
+			// A read that failed is not a hub holding nothing. Writing blind would correct
+			// every item against a fabricated zero and log a false warning about each, so the
+			// planet is skipped and said to be skipped.
+			ledgerLogf("ERROR: could not read the %s hub. Action: no items applied to it this pass", planet)
+			continue
 		}
 
 		applied := 0
@@ -1250,4 +1248,28 @@ func reconcileConnectors() {
 	reconcileMu.Lock()
 	defer reconcileMu.Unlock()
 	runStartupSync("", true, "")
+}
+
+// readHubCargo reads one connector hub's cargo, which is what a ledger apply judges against.
+//
+// The read is over UDP and does drop, so it is tried more than once and its failure is
+// reported separately from its contents: an unreadable hub is not a hub holding nothing, and
+// treating it as one would correct every item against a fabricated zero.
+func readHubCargo(node nodes.Node, planet string) (map[string]int64, bool) {
+	held := map[string]int64{}
+
+	var read struct {
+		OK    bool           `json:"ok"`
+		Cargo []platformItem `json:"cargo"`
+	}
+	for attempt := 0; attempt < 3; attempt++ {
+		err := callSync(node, "sync_read_cargo", &read, planet)
+		if err == nil && read.OK {
+			for _, entry := range read.Cargo {
+				held[entry.Item+"\x00"+ledgerQuality(entry.Quality)] += entry.Count
+			}
+			return held, true
+		}
+	}
+	return held, false
 }
