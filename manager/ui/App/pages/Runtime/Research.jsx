@@ -34,9 +34,6 @@ const Research = () => {
     }
 
     const percent = Math.round((state.progress || 0) * 100);
-    const levels = Object.entries(state.levels || {})
-        .map(([tech, level]) => ({tech, level}))
-        .sort((a, b) => b.level - a.level || a.tech.localeCompare(b.tech));
 
     return (
         <>
@@ -54,20 +51,6 @@ const Research = () => {
                         </>
                     )}
                 </>
-            }/>
-
-            <Panel title="Shared levels" description="The highest level any server has reached. Every server below it is raised to it." flush={true} content={
-                <div className="max-h-[28rem] overflow-y-auto">
-                    <DataTable
-                        columns={[
-                            {key: "tech", label: "Technology"},
-                            {key: "level", label: "Level"},
-                        ]}
-                        rows={levels}
-                        rowKey={row => row.tech}
-                        empty="No level-based technologies yet."
-                    />
-                </div>
             }/>
 
             <Panel title="Completed research" description={state.history_note} flush={true} content={
