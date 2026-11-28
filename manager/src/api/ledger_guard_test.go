@@ -170,3 +170,31 @@ func TestBuildUsesTheOnlySideThatHasIt(t *testing.T) {
 		t.Errorf("= %d, want 95082 from the only side that reported it", got)
 	}
 }
+
+// A zero on the ledger side must not empty a hub.
+//
+// Measured on the live fleet: pod deltas drove `agricultural-science-pack` to 0 in the ledger
+// while the hub held 2,000, and the apply then deleted all 2,000. A sync whose purpose is to
+// keep the sides equal never resolves that by deleting the inventory.
+func TestJudgeNeverEmptiesAHub(t *testing.T) {
+	newLedgerProfile(t)
+
+	if err := ledgerSetItem("nauvis", "planet", "agricultural-science-pack", "normal", 0, "pod"); err != nil {
+		t.Fatal(err)
+	}
+	known, recorded := ledgerCargoRow("nauvis", "planet", "agricultural-science-pack", "normal")
+	if !recorded {
+		t.Fatal("the zero row exists and is recorded")
+	}
+
+	verdict := judgeLedgerItem("nauvis", "planet", "agricultural-science-pack", "normal", 2000, known, recorded)
+	if verdict.Correct {
+		t.Fatalf("verdict = %+v: a lost ledger row must not be enforced over a full hub", verdict)
+	}
+	if verdict.Shutdown {
+		t.Errorf("verdict = %+v: a lost row is not a runaway", verdict)
+	}
+	if verdict.Reason == "" {
+		t.Error("it still has to be reported, or the row is lost silently")
+	}
+}
