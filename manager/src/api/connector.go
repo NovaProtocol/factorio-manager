@@ -953,7 +953,31 @@ func handleConnectorPod(id, planet, role, direction string, cargo []platformItem
 			return
 		}
 		logConnectorReply(reply, planet, target.ID)
+
+		// The counterpart has just taken the delta, so its row records what it now holds. The
+		// ledger delta moved the emitting side only; without this the mirror and the ledger
+		// would describe the same hub from two different bases, which is what let the pair
+		// drift apart.
+		other := targetSide(role)
+		for _, item := range cargo {
+			if item.Item == "" || item.Count <= 0 {
+				continue
+			}
+			known, recorded := ledgerCargoRow(planet, other, item.Item, item.Quality)
+			if !recorded {
+				continue
+			}
+			ledgerRecordCargoItem(other, planet, item.Item, item.Quality, known)
+		}
 	})
+}
+
+// targetSide is the side of the connector pair a mirror write lands on.
+func targetSide(role string) string {
+	if role == "planet" {
+		return "space"
+	}
+	return "planet"
 }
 
 // handleConnectorDeleted mirrors a deletion and builds both sides again. The window stops

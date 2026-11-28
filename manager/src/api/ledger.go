@@ -388,10 +388,15 @@ func ledgerApplyPod(id, planet, role, direction string, cargo platformItemList) 
 	}
 	table := ledgerTable(planet, "cargo")
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	// A pod changes the connector pair, not one side of it. Recording only the emitting
-	// side left the planet canonical row stale while the space row moved, so a later
-	// ledger probe restored the old space cargo.
-	for _, side := range []string{"planet", "space"} {
+	// A pod delta belongs to the side that emitted it, and to that side alone.
+	//
+	// It used to be applied to BOTH sides, and that is the root of the over-supply: a delta
+	// and an absolute write disagree about what they describe. The delta only moves the row it
+	// came from; the counterpart's row is written by the mirror's own measurement of that hub,
+	// and by the reconcile when the two must be brought level. Applying one hub's change to the
+	// other's row as well made the pair drift with every pod, which is what grew without bound
+	// until the runaway guard caught it and stopped the fleet.
+	for _, side := range []string{role} {
 		for _, item := range cargo {
 			if item.Item == "" || item.Count <= 0 {
 				continue
@@ -400,7 +405,7 @@ func ledgerApplyPod(id, planet, role, direction string, cargo platformItemList) 
 				(side,item,quality,count,revision,source,event_id,updated_at)
 				VALUES(?,?,?,?,?,?,?,?)
 				ON CONFLICT(side,item,quality) DO UPDATE SET
-					count=MAX(0, %s.count + excluded.count),
+					count=MAX(0, %s.count + CAST(excluded.count AS INTEGER)),
 					revision=excluded.revision, source=excluded.source,
 					event_id=excluded.event_id, updated_at=excluded.updated_at`, table, table),
 				side, item.Item, ledgerQuality(item.Quality), sign*item.Count, revision, "pod", id, now); err != nil {
