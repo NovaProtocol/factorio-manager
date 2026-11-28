@@ -312,6 +312,20 @@ func ledgerApplyToNode(node nodes.Node) error {
 		if err != nil {
 			return fmt.Errorf("%s %s manifest: %w", planet, side, err)
 		}
+		// Read the hub once, before writing anything: the ledger is the authority, but a
+		// disagreement has to be judged against what the hub actually holds, and a runaway
+		// has to stop the instance before the write lands rather than after it.
+		held := map[string]int64{}
+		var read struct {
+			OK    bool           `json:"ok"`
+			Cargo []platformItem `json:"cargo"`
+		}
+		if err := callSync(node, "sync_read_cargo", &read, planet); err == nil && read.OK {
+			for _, entry := range read.Cargo {
+				held[entry.Item+"\x00"+ledgerQuality(entry.Quality)] += entry.Count
+			}
+		}
+
 		applied := 0
 		for _, item := range items {
 			// The ledger is the authority, but only for what it actually holds: a row it has
@@ -322,11 +336,21 @@ func ledgerApplyToNode(node nodes.Node) error {
 				continue
 			}
 
+			verdict := judgeLedgerItem(planet, side, item.Item, item.Quality,
+				held[item.Item+"\x00"+ledgerQuality(item.Quality)], known, recorded)
+			if verdict.Shutdown {
+				ledgerShutdownInstance(planet, verdict.Reason)
+				return nil
+			}
+			if !verdict.Correct {
+				continue
+			}
+
 			var reply struct {
 				OK bool `json:"ok"`
 			}
 			if err := callSync(node, "ledger_apply_item", &reply, map[string]any{
-				"planet": planet, "item": item.Item, "quality": item.Quality, "count": known,
+				"planet": planet, "item": item.Item, "quality": item.Quality, "count": verdict.Count,
 			}); err != nil {
 				return fmt.Errorf("%s %s %s/%s: %w", node.ID, planet, item.Item, item.Quality, err)
 			}
