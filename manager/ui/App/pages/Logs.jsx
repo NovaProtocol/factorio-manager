@@ -30,7 +30,13 @@ const Logs = () => {
                 const ledger = await logsResource.ledger();
                 setLedgerLines(ledger.lines || []);
             } catch (err) {
-                setLedgerLines(["Could not read the ledger log: " + (err?.response?.data || err.message)]);
+                // A manager restart, or a dropped request, must not throw away the lines that
+                // are already on screen: the log is kept and only a first read that never
+                // succeeded is reported as a failure.
+                if (ledgerLines.length === 0) {
+                    setLedgerLines(["Could not read the ledger log yet (" +
+                        (err?.response?.data || err.message) + "); retrying."]);
+                }
             } finally {
                 if (!paused) {
                     timer = setTimeout(refresh, 3000);
