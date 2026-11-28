@@ -29,13 +29,14 @@ func TestReadResearchLevelsAssembles(t *testing.T) {
 			if count > 0 {
 				items += ","
 			}
-			items += fmt.Sprintf(`{"name":"tech-%03d","level":%d,"ready":true}`, index, index%40)
+			// Every other technology is locked, so readiness has to survive the paging.
+			items += fmt.Sprintf(`{"name":"tech-%03d","level":%d,"ready":%t}`, index, index%40, index%2 == 0)
 			count++
 		}
 		return fmt.Sprintf(`{"items":[%s],"count":%d,"total":%d}`, items, count, total), nil
 	}
 
-	levels, err := readResearchLevelPages(call)
+	levels, ready, err := readResearchLevelPages(call)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,12 +44,21 @@ func TestReadResearchLevelsAssembles(t *testing.T) {
 	if len(levels) != total {
 		t.Fatalf("assembled %d technologies, want %d", len(levels), total)
 	}
+	if len(ready) != total {
+		t.Fatalf("assembled readiness for %d technologies, want %d", len(ready), total)
+	}
 	if calls != 3 {
 		t.Errorf("made %d calls for %d items in pages of 64, want 3", calls, total)
 	}
 	if levels["tech-000"] != 0 || levels["tech-149"] != 149%40 {
 		t.Errorf("the assembled map lost entries: tech-000=%d tech-149=%d",
 			levels["tech-000"], levels["tech-149"])
+	}
+	if !ready["tech-000"] {
+		t.Error("tech-000 was reported ready and the map does not say so")
+	}
+	if ready["tech-149"] {
+		t.Error("tech-149 was reported locked and the map says it is ready")
 	}
 }
 
@@ -60,12 +70,12 @@ func TestReadResearchLevelsStopsOnAnEmptyPage(t *testing.T) {
 	call := func(string, ...any) (string, error) {
 		calls++
 		if calls == 1 {
-			return `{"items":[{"name":"a","level":2},{"name":"b","level":3}],"count":2,"total":900}`, nil
+			return `{"items":[{"name":"a","level":2,"ready":true},{"name":"b","level":3,"ready":false}],"count":2,"total":900}`, nil
 		}
 		return `{"items":{},"count":0,"total":900}`, nil
 	}
 
-	levels, err := readResearchLevelPages(call)
+	levels, ready, err := readResearchLevelPages(call)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,30 +85,33 @@ func TestReadResearchLevelsStopsOnAnEmptyPage(t *testing.T) {
 	if len(levels) != 2 {
 		t.Errorf("kept %d technologies, want 2", len(levels))
 	}
+	if !ready["a"] || ready["b"] {
+		t.Errorf("readiness came back as %v, want a=true b=false", ready)
+	}
 
 	empty := func(string, ...any) (string, error) {
 		return `{"items":{},"count":0,"total":0}`, nil
 	}
-	levels, err = readResearchLevelPages(empty)
+	levels, ready, err = readResearchLevelPages(empty)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(levels) != 0 {
-		t.Errorf("got %d technologies, want none", len(levels))
+	if len(levels) != 0 || len(ready) != 0 {
+		t.Errorf("got %d technologies and %d readiness entries, want none", len(levels), len(ready))
 	}
 }
 
 // The game cannot tell an empty array from an empty table, so both shapes have to be
 // understood: a decoder that knows only one loses a whole level map without failing.
 func TestDecodeLevelsAcceptsBothShapes(t *testing.T) {
-	cases := map[string]map[string]int{
-		`[{"name":"health","level":3}]`:     {"health": 3},
-		`{"1":{"name":"health","level":3}}`: {"health": 3},
-		`{}`:                                nil,
-		`[]`:                                nil,
-		`null`:                              nil,
-		``:                                  nil,
-		`[{"name":"a","level":1},{"name":"a","level":2}]`: {"a": 2},
+	cases := map[string]map[string]levelEntry{
+		`[{"name":"health","level":3,"ready":true}]`:     {"health": {Level: 3, Ready: true}},
+		`{"1":{"name":"health","level":3,"ready":true}}`: {"health": {Level: 3, Ready: true}},
+		`{}`:   nil,
+		`[]`:   nil,
+		`null`: nil,
+		``:     nil,
+		`[{"name":"a","level":1,"ready":true},{"name":"a","level":2,"ready":false}]`: {"a": {Level: 2, Ready: false}},
 	}
 
 	for raw, want := range cases {
@@ -109,9 +122,9 @@ func TestDecodeLevelsAcceptsBothShapes(t *testing.T) {
 		if len(got) != len(want) {
 			t.Errorf("%q decoded to %v, want %v", raw, got, want)
 		}
-		for name, level := range want {
-			if got[name] != level {
-				t.Errorf("%q: %s decoded to %d, want %d", raw, name, got[name], level)
+		for name, entry := range want {
+			if got[name] != entry {
+				t.Errorf("%q: %s decoded to %+v, want %+v", raw, name, got[name], entry)
 			}
 		}
 	}
