@@ -274,6 +274,14 @@ func executeSyncAction(action syncAction) error {
 			reply, err = syncApplyLayout(node, action.Planet, action.Bays, layout)
 		}
 		if err == nil && reply != nil && reply.Verified {
+			// The hub now holds this, so the ledger's row for that side has to say so.
+			// Without this the ledger keeps whatever it last recorded for a space row while
+			// the hub is rewritten from the planet's cargo: the two then disagree forever,
+			// because only the drift-correction path ever writes a row, and it writes the
+			// planet side.
+			if action.CargoSet {
+				ledgerRecordCargo(action.Server, action.Planet, action.Cargo)
+			}
 			return nil
 		}
 		if err != nil {
