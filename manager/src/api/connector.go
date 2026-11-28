@@ -299,9 +299,12 @@ func ledgerApplyToNode(node nodes.Node) error {
 		side = "planet"
 	case "space":
 		planets = ledgerExpectedPlanets()
-		// The planet side is the canonical cargo for a connector pair. Applying the
-		// space side's own history to space restores exactly the drift the sync removes.
-		side = "planet"
+		// The ledger holds a row per side, and each hub is written from its own. Using the
+		// planet row here is what recreated the surplus this whole path exists to remove:
+		// the space hub was set to the planet's count, and the mirror then returned the
+		// difference -- measured 16,500 calcite reappearing on vulcanus with nothing in the
+		// log to explain it, because the write that put it there was this one.
+		side = "space"
 	default:
 		return nil
 	}
