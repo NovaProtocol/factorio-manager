@@ -4,9 +4,30 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/OpenFactorioServerManager/factorio-server-manager/nodes"
 )
+
+func climbingFor(t *testing.T, planet, side, item string, from, to int64) {
+	t.Helper()
+	key := readingKey(planet, side, item, "normal")
+
+	// A baseline reading, then the same item seen climbing over the window. The window start is
+	// back-dated so the elapsed time is real, and the last reading is one step BELOW the value
+	// the test will hand the judge -- so the judge's own sighting is the growth it acts on.
+	climbing(planet, side, item, "normal", from, ledgerGrowthWindow)
+	readingsMu.Lock()
+	readings[key] = reading{count: to - 1, at: time.Now(), since: time.Now().Add(-ledgerGrowthWindow), base: from}
+	readingsMu.Unlock()
+	if !climbing(planet, side, item, "normal", to, ledgerGrowthWindow) {
+		t.Fatalf("%s did not register as climbing", item)
+	}
+	// Leave the store as the judge will find it: climbed, and due one more reading.
+	readingsMu.Lock()
+	readings[key] = reading{count: to - 1, at: time.Now(), since: time.Now().Add(-ledgerGrowthWindow), base: from}
+	readingsMu.Unlock()
+}
 
 // setRequestRow writes one request row, which is the limit a hub is measured against. The
 // manager has no request writer of its own -- requests arrive from the mod -- so a test that
@@ -65,6 +86,7 @@ func TestJudgeCorrectsAHubToTheLedger(t *testing.T) {
 
 	// The same disagreement on an item with a request IS a shutdown.
 	setRequestRow(t, "nauvis", "planet", "spidertron", "normal", 10)
+	climbingFor(t, "nauvis", "planet", "spidertron", 10, 100)
 	runaway := judgeLedgerItem("nauvis", "planet", "spidertron", "normal", 100, known, recorded)
 	if !runaway.Shutdown {
 		t.Fatalf("verdict = %+v, want a shutdown for 10x over a request of 10", runaway)
@@ -111,6 +133,7 @@ func TestJudgeStopsARunaway(t *testing.T) {
 		t.Fatal(err)
 	}
 	setRequestRow(t, "nauvis", "planet", "space-science-pack", "normal", 10338)
+	climbingFor(t, "nauvis", "planet", "space-science-pack", 10338, 110342)
 	known, recorded := ledgerCargoRow("nauvis", "planet", "space-science-pack", "normal")
 
 	verdict := judgeLedgerItem("nauvis", "planet", "space-science-pack", "normal", 110342, known, recorded)
@@ -297,5 +320,32 @@ func TestProbeJudgesItsOwnSide(t *testing.T) {
 	v := judgeLedgerItem("vulcanus", "space", "calcite", "normal", 31004, known, recorded)
 	if v.Correct || v.Shutdown {
 		t.Errorf("verdict = %+v: the hub matches its own row, so there is nothing to do", v)
+	}
+}
+
+// A stored over-supply must never stop an instance.
+//
+// Measured on the live fleet: the save itself holds biter-egg at 500 against a request of 100,
+// flat on both hubs and both rows for minutes. The guard stopped the instance for it, the
+// watchdog killed the fleet without saving, and it fired again on the next start -- because
+// restarting cannot change what the save contains. No threshold fixes that: a bigger number just
+// means it takes longer to reach.
+func TestStoredOversupplyNeverShutsDown(t *testing.T) {
+	newLedgerProfile(t)
+	newLedgerRow(t, "nauvis", "planet", "biter-egg", "normal", 500, "state")
+	setRequestRow(t, "nauvis", "planet", "biter-egg", "normal", 100)
+
+	// Five readings, identical, as a settled world reports it.
+	for i := 0; i < 5; i++ {
+		v := judged(t, "nauvis", "planet", "biter-egg", 500)
+		if v.Shutdown {
+			t.Fatalf("verdict = %+v: a count the save was taken with is not a bug", v)
+		}
+	}
+
+	// It is still corrected to the ledger -- it is only the shutdown that is refused.
+	v := judged(t, "nauvis", "planet", "biter-egg", 900)
+	if v.Shutdown {
+		t.Fatalf("verdict = %+v: one report over the request is not growth", v)
 	}
 }
