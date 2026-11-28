@@ -42,6 +42,7 @@ var (
 	watchHold   string // "", "paused" or "killed"
 	quietStreak int
 	deadStreak  int
+	hungStreak  int
 	busyUntil   time.Time
 )
 
@@ -76,6 +77,7 @@ func watchdog(states map[string]ServerState) {
 	running := []nodes.Node{}
 	quiet := []string{}
 	dead := []string{}
+	hungStops := []string{}
 
 	for _, node := range registry.List() {
 		state, known := states[node.ID]
@@ -88,11 +90,22 @@ func watchdog(states map[string]ServerState) {
 			continue
 		}
 
-		// Only a server the manager meant to be running can be missing. A stopped server, a
-		// provisioning one, or one nobody has formed an opinion about is not a fault -- and
-		// treating it as one is what used to kill a deliberately stopped fleet.
+		// A server the manager meant to be running can go quiet or die, and both are faults.
+		// One it meant to stop is also watched, but only in one direction: a stop that has
+		// left a game running is a stop that has hung, and a hung stop blocks the save
+		// schedule forever ("the world cannot be saved while X stopped"). Measured: a wedged
+		// stop sat for eighteen minutes with five games still up.
+		//
+		// A server that stopped *and has actually stopped* is not a fault, and neither is one
+		// nobody has formed an opinion about -- treating either as one is what once killed a
+		// deliberately stopped fleet.
 		switch expectedFor(node.ID) {
 		case "running":
+		case "stopped":
+			if state.Running && state.Reachable {
+				hungStops = append(hungStops, node.ID)
+			}
+			continue
 		default:
 			continue
 		}
@@ -125,12 +138,29 @@ func watchdog(states map[string]ServerState) {
 	}
 
 	// A fleet with nothing running has nothing to protect: a stopped world is not a fault,
-	// and the holds from an earlier fault do not apply to it.
-	if len(running) == 0 {
+	// and the holds from an earlier fault do not apply to it. A hung stop is the exception --
+	// games left up by a stop that never finished are exactly what there is to finish.
+	if len(running) == 0 && len(hungStops) == 0 {
 		watchHold = ""
 		watchMu.Unlock()
 		return
 	}
+
+	// A stop that has left games running is retried as a stop. It is not a crash and not a
+	// deliberate stop, so neither of the holds below applies; it is the manager finishing the
+	// operation it was already asked to do.
+	if len(hungStops) > 0 {
+		hungStreak++
+		watchMu.Unlock()
+		if hungStreak >= watchdogPolls {
+			hungStreak = 0
+			log.Printf("watchdog: stop did not finish, %v still running; stopping them again", hungStops)
+			out := fleetAction("/stop", map[string]string{}, nodes.LifecycleTimeout, true)
+			log.Printf("watchdog: stop retried: %v", out)
+		}
+		return
+	}
+	hungStreak = 0
 
 	hold := watchHold
 	quietStreakNow, deadStreakNow := quietStreak, deadStreak

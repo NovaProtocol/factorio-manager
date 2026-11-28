@@ -933,10 +933,17 @@ func handleConnectorPod(id, planet, role, direction string, cargo []platformItem
 			"id":     id,
 		})
 		if err != nil {
-			connectorPodMu.Lock()
-			delete(connectorPodDone, id)
-			connectorPodMu.Unlock()
-			log.Printf("connector: %s %s %s failed: %v", planet, direction, target.ID, err)
+			// Do NOT forget the id here. A pod event is replayed by the mod for 60 seconds,
+			// and forgetting it on a failed apply makes every replay a fresh attempt: against a
+			// counterpart that is stopped that never succeeds, and the retries filled the node
+			// queue until a fleet stop could not get a job in. Measured: 228 retries a second,
+			// starving the /stop that was waiting behind them.
+			//
+			// A failed apply is not retried on this side at all. The ledger already recorded the
+			// delta, and the counterpart is reconciled from the ledger when it is next up, which
+			// is a full absolute state rather than a replay of the same delta.
+			log.Printf("connector: %s %s %s pod %s not applied (%v); leaving it to the ledger reconcile",
+				planet, direction, target.ID, id, err)
 			return
 		}
 
