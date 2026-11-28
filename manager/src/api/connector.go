@@ -954,20 +954,21 @@ func handleConnectorPod(id, planet, role, direction string, cargo []platformItem
 		}
 		logConnectorReply(reply, planet, target.ID)
 
-		// The counterpart has just taken the delta, so its row records what it now holds. The
-		// ledger delta moved the emitting side only; without this the mirror and the ledger
-		// would describe the same hub from two different bases, which is what let the pair
-		// drift apart.
+		// The counterpart's row has to describe what the counterpart now holds, and only that
+		// hub can be read for it: the delta moved the emitting side, so copying that side's row
+		// into the other one is arithmetic about the wrong hub. It is also what put the surplus
+		// back -- a space hub holding 16,120 calcite had its own row overwritten with the
+		// planet's 45,880, and the next mirror returned the difference.
 		other := targetSide(role)
-		for _, item := range cargo {
-			if item.Item == "" || item.Count <= 0 {
-				continue
+		if held, ok := readHubCargo(target, planet); ok {
+			for _, item := range cargo {
+				if item.Item == "" || item.Count <= 0 {
+					continue
+				}
+				if count, present := held[item.Item+"\x00"+ledgerQuality(item.Quality)]; present {
+					ledgerRecordCargoItem(other, planet, item.Item, item.Quality, count)
+				}
 			}
-			known, recorded := ledgerCargoRow(planet, other, item.Item, item.Quality)
-			if !recorded {
-				continue
-			}
-			ledgerRecordCargoItem(other, planet, item.Item, item.Quality, known)
 		}
 	})
 }
