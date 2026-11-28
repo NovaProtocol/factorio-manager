@@ -350,6 +350,8 @@ func runLedgerRebuild() {
 	}
 
 	setRebuildStage("space")
+	spaceStates := map[string]connectorState{}
+	planetStates := map[string]connectorState{}
 	space, hasSpace := spaceInstance()
 	if hasSpace {
 		state, err := rebuildOne(space, nil)
@@ -360,6 +362,9 @@ func runLedgerRebuild() {
 		}
 		planets, cargo, requests := connectorStateStats(state)
 		noteRebuild("space: read %d planet state(s), %d cargo unit(s), %d request(s).", planets, cargo, requests)
+		// The space reading, kept for the build: counts come from the least of the two sides
+		// and this is the only moment a hub is a source.
+		spaceStates = state
 		for _, planet := range ledgerExpectedPlanets() {
 			if err := ledgerApplyState(state[planet]); err != nil {
 				setRebuildError("space " + planet + ": " + err.Error())
@@ -383,6 +388,7 @@ func runLedgerRebuild() {
 			restoreLedgerBackup(backup)
 			return
 		}
+		planetStates[node.ID] = state[node.ID]
 		if err := ledgerApplyState(state[node.ID]); err != nil {
 			setRebuildError(node.ID + ": " + err.Error())
 			restoreLedgerBackup(backup)
@@ -390,6 +396,11 @@ func runLedgerRebuild() {
 		}
 		noteRebuild("%s: ledger state applied.", node.ID)
 	}
+
+	// Both sides have been read and applied; now build what the ledger actually says, from
+	// the least side per item and the highest level per technology. This is the only moment
+	// a hub is a source.
+	ledgerBuildFromStates(spaceStates, planetStates)
 
 	if err := ledgerCheckpoint(); err != nil {
 		noteRebuild("Ledger checkpoint failed: %v", err)
@@ -487,6 +498,31 @@ func rebuildOne(node nodes.Node, planets []string) (map[string]connectorState, e
 		}
 	}
 	return nil, fmt.Errorf("connector state did not answer over RCON: %v", last)
+}
+
+// ledgerBuildFromStates is the one moment a hub is a source: the ledger is being created, so
+// there is nothing yet to be authoritative. Counts come from the side that has the least of
+// each item -- a side that has shipped some away is the honest reading, and one holding a
+// surplus is the drifted one -- and a technology's level from the highest any planet reports.
+//
+// From here on the ledger is the authority and both hubs are corrected to it.
+func ledgerBuildFromStates(space map[string]connectorState, planets map[string]connectorState) {
+	built := 0
+	for planet, planetState := range planets {
+		spaceState, known := space[planet]
+		planetCargo := planetState.Cargo
+		spaceCargo := platformItemList{}
+		if known {
+			spaceCargo = spaceState.Cargo
+		}
+		if len(planetCargo) > 0 || len(spaceCargo) > 0 {
+			ledgerBuildCargoFromLeast(planet, planetCargo, spaceCargo)
+			built++
+		}
+	}
+	if built > 0 {
+		ledgerLogf("BUILT: ledger created from %d planet(s). Action: the ledger is the authority from now on", built)
+	}
 }
 
 func waitForNotRunning(node nodes.Node, timeout time.Duration) {

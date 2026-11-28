@@ -7,6 +7,7 @@ import logsResource from "../../api/resources/logs";
 
 const Logs = () => {
     const [data, setData] = useState({manager: [], servers: {}});
+    const [ledgerLines, setLedgerLines] = useState([]);
     const [selected, setSelected] = useState("manager");
     const [filter, setFilter] = useState("");
     const [wrap, setWrap] = useState(false);
@@ -22,6 +23,14 @@ const Logs = () => {
                 setError(null);
             } catch (err) {
                 setError(err?.response?.data || "Could not read the logs.");
+            }
+            // Separate call, separate failure: the ledger log must open even when the fleet is
+            // down or a node refuses, which is exactly when it is wanted.
+            try {
+                const ledger = await logsResource.ledger();
+                setLedgerLines(ledger.lines || []);
+            } catch (err) {
+                setLedgerLines(["Could not read the ledger log: " + (err?.response?.data || err.message)]);
             } finally {
                 if (!paused) {
                     timer = setTimeout(refresh, 3000);
@@ -33,11 +42,14 @@ const Logs = () => {
     }, [paused]);
 
     const sources = useMemo(() => {
-        const list = [{key: "manager", label: "Manager", lines: data.manager || []}];
+        const list = [
+            {key: "ledger", label: "Ledger", lines: ledgerLines || []},
+            {key: "manager", label: "Manager", lines: data.manager || []},
+        ];
         Object.entries(data.servers || {}).sort(([a], [b]) => a.localeCompare(b))
             .forEach(([name, lines]) => list.push({key: name, label: name, lines: lines || []}));
         return list;
-    }, [data]);
+    }, [data, ledgerLines]);
 
     const current = sources.find(source => source.key === selected) || sources[0];
 
@@ -64,7 +76,7 @@ const Logs = () => {
     }, [lines]);
 
     return (
-        <Page title="Logs" description="The manager and every server, side by side in one reading pane.">
+        <Page title="Logs" description="The ledger, the manager and every server, side by side in one reading pane.">
             {error && <p className="text-red-light">{error}</p>}
 
             <div className="grid grid-cols-1 lg:grid-cols-[16rem_1fr] gap-4 min-w-0">

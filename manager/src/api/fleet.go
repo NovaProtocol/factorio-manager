@@ -1241,7 +1241,24 @@ func FleetLogsHandler(w http.ResponseWriter, r *http.Request) {
 
 	WriteResponse(w, map[string]any{
 		"manager": ManagerLogLines(200),
+		"ledger":  LedgerLogLines(500),
 		"servers": servers,
+	})
+}
+
+// LedgerLogHandler serves the ledger's own log and reads no node: the page has to open while
+// the fleet is down, and while a profile other than the one that produced the lines is active.
+// It is diagnostic, so it is open to any authenticated account.
+func LedgerLogHandler(w http.ResponseWriter, r *http.Request) {
+	count := 500
+	if raw := r.URL.Query().Get("count"); raw != "" {
+		if parsed, err := strconv.Atoi(raw); err == nil && parsed > 0 {
+			count = parsed
+		}
+	}
+	WriteResponse(w, map[string]any{
+		"lines": LedgerLogLines(count),
+		"at":    time.Now().UTC(),
 	})
 }
 

@@ -256,6 +256,9 @@ var fleetRoutes = Routes{
 	// server pays for its own.
 	{"FleetSpeed", "POST", "/fleet/speed", RequireAdmin(FleetSpeedHandler), false},
 	{"FleetLogs", "GET", "/fleet/logs", FleetLogsHandler, false},
+	// The ledger's own log. It reads no node, so it opens with the fleet down and while
+	// another profile is active -- which is exactly when an operator needs it.
+	{"LedgerLog", "GET", "/fleet/ledger/log", LedgerLogHandler, false},
 	// The platforms, read from the one server that really runs them.
 	// The mod's call interface for one instance, so a read needs no save and no probe mod.
 	// Not raw Lua: the body names a function the connector publishes. Admin only.
