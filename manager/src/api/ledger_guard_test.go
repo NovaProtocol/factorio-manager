@@ -272,3 +272,30 @@ func TestHungStopIsAFault(t *testing.T) {
 		}
 	}
 }
+
+// A probe is judged against its own side's row, not the planet's.
+//
+// The two sides hold different amounts by design -- one has shipped some away and the other has
+// not -- so judging a space reading against the planet row and writing that number into the
+// space row makes the space row permanently wrong. Measured: the space-side vulcanus hub held
+// 31,004 calcite against a space row of 45,880, which was the planet's count copied there.
+func TestProbeJudgesItsOwnSide(t *testing.T) {
+	newLedgerProfile(t)
+
+	if err := ledgerSetItem("vulcanus", "planet", "calcite", "normal", 45880, "state"); err != nil {
+		t.Fatal(err)
+	}
+	if err := ledgerSetItem("vulcanus", "space", "calcite", "normal", 31004, "state"); err != nil {
+		t.Fatal(err)
+	}
+
+	known, recorded := ledgerCargoRow("vulcanus", "space", "calcite", "normal")
+	if known != 31004 {
+		t.Fatalf("space row = %d, want its own 31004 and not the planet's 45880", known)
+	}
+	// The space hub reports 31,004, which is its own row: agreement, nothing to write.
+	v := judgeLedgerItem("vulcanus", "space", "calcite", "normal", 31004, known, recorded)
+	if v.Correct || v.Shutdown {
+		t.Errorf("verdict = %+v: the hub matches its own row, so there is nothing to do", v)
+	}
+}
