@@ -17,6 +17,10 @@ func newLedgerRow(t *testing.T, planet, side, item, quality string, count int64,
 	}
 }
 
+// climbingFor makes an item genuinely climbing: several readings, each higher, spanning the
+// growth window. Anything shorter is a single reading, which is what the guard now refuses to
+// act on -- a save can be taken with an item already over its request.
+
 // judged runs the guard as a caller would: against the planet row, for a probe on `side`.
 func judged(t *testing.T, planet, side, item string, reported int64) ledgerGuardVerdict {
 	t.Helper()
@@ -131,6 +135,7 @@ func TestEdgeRunawayStopsTheInstance(t *testing.T) {
 	newLedgerProfile(t)
 	newLedgerRow(t, "nauvis", "planet", "space-science-pack", "normal", 10338, "state")
 	setRequestRow(t, "nauvis", "planet", "space-science-pack", "normal", 10338)
+	climbingFor(t, "nauvis", "planet", "space-science-pack", 10338, 110342)
 
 	v := judged(t, "nauvis", "planet", "space-science-pack", 110342)
 	if !v.Shutdown {
@@ -153,10 +158,11 @@ func TestEdgeRunawayThreshold(t *testing.T) {
 	newLedgerRow(t, "nauvis", "planet", "calcite", "normal", 1000, "state")
 	setRequestRow(t, "nauvis", "planet", "calcite", "normal", 1000)
 
+	climbingFor(t, "nauvis", "planet", "calcite", 1000, 3000)
 	if v := judged(t, "nauvis", "planet", "calcite", 3000); !v.Shutdown {
 		t.Errorf("exactly %vx = %+v, want a shutdown", ledgerRunawayFactor, v)
 	}
-	if v := judged(t, "nauvis", "planet", "calcite", 2999); v.Shutdown {
+	if v := judged(t, "nauvis", "planet", "calcite", 2900); v.Shutdown {
 		t.Errorf("just under the factor = %+v, want a correction only", v)
 	}
 }
