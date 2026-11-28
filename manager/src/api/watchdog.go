@@ -72,6 +72,16 @@ func releaseFleet() {
 	log.Printf("watchdog: the fleet is whole again, resuming: %v", out)
 }
 
+// hungStop says a stop was asked for and the game is still there.
+//
+// It is the one direction a server expected to be stopped is still watched in: a stop that
+// has left a game running blocks the save schedule ("the world cannot be saved while X
+// stopped") until something finishes it. A stop that worked, and a world nobody has formed an
+// opinion about, are both fine.
+func hungStop(id string, state ServerState) bool {
+	return expectedFor(id) == "stopped" && state.Running && state.Reachable
+}
+
 // watchdog looks at one poll's worth of state and decides.
 func watchdog(states map[string]ServerState) {
 	running := []nodes.Node{}
@@ -102,7 +112,7 @@ func watchdog(states map[string]ServerState) {
 		switch expectedFor(node.ID) {
 		case "running":
 		case "stopped":
-			if state.Running && state.Reachable {
+			if hungStop(node.ID, state) {
 				hungStops = append(hungStops, node.ID)
 			}
 			continue

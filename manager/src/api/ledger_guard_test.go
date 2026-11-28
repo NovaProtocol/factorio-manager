@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/OpenFactorioServerManager/factorio-server-manager/nodes"
 )
 
 // setRequestRow writes one request row, which is the limit a hub is measured against. The
@@ -240,5 +242,33 @@ func TestProbeRecordsItsOwnSide(t *testing.T) {
 	}
 	if s != 48020 {
 		t.Errorf("space row = %d, want the ledger's 48020", s)
+	}
+}
+
+// A hung stop is a fault: a stop that left games running blocks the save schedule for ever.
+// A stop that actually stopped, and a world nobody has an opinion about, are not.
+//
+// This is the shape that wedged the live fleet: five games still up under `expected=stopped`
+// while the manager reported "stopping" for eighteen minutes.
+func TestHungStopIsAFault(t *testing.T) {
+	newLedgerProfile(t)
+
+	cases := []struct {
+		expected string
+		running  bool
+		want     bool
+	}{
+		{"stopped", true, true},   // the stop never finished
+		{"stopped", false, false}, // a stop that worked
+		{"running", true, false},  // healthy
+		{"", true, false},         // nobody has formed an opinion
+	}
+	for _, c := range cases {
+		setExpected("nauvis", c.expected)
+		state := ServerState{Node: nodes.Node{ID: "nauvis", Kind: "planet"},
+			Reachable: true, Running: c.running, Expected: c.expected}
+		if got := hungStop("nauvis", state); got != c.want {
+			t.Errorf("expected=%q running=%v: hung=%v, want %v", c.expected, c.running, got, c.want)
+		}
 	}
 }

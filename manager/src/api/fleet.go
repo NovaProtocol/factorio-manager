@@ -941,6 +941,10 @@ func LoadFleetSaveHandler(w http.ResponseWriter, r *http.Request) {
 				started[id] = err.Error()
 				continue
 			}
+			// A load is a start, so the manager must expect these servers to be running. It
+			// used to start them and leave every one marked `stopped`, which read as a stop
+			// that had hung -- five games up under an expectation of stopped.
+			markExpected(id, "/start")
 
 			started[id] = "ok"
 			opened[id] = id + ".zip"
