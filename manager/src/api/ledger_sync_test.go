@@ -132,3 +132,33 @@ func TestPodDeltaIsIdempotent(t *testing.T) {
 		t.Errorf("space row = %d, want 400 after five replays of one event", got)
 	}
 }
+
+// A replayed pod must not be applied twice, and the replay is the normal case.
+//
+// A pod push carries the last ten events with it, so one event is delivered repeatedly for a
+// minute. The ledger delta used to be applied before the dedupe, so each replay added the
+// delta again: measured on vulcanus, a batch of ten 500-calcite events re-applied every ten
+// ticks left the hub 16,500 calcite over the ledger that had just corrected it.
+//
+// The event id is the idempotency key, and ledgerApplyPod honours it. This pins the arithmetic:
+// the same id, applied many times, moves the row once.
+func TestReplayedPodAppliesOnce(t *testing.T) {
+	newLedgerProfile(t)
+
+	if err := ledgerSetItem("vulcanus", "planet", "calcite", "normal", 45880, "state"); err != nil {
+		t.Fatal(err)
+	}
+	delta := platformItemList{
+		{Item: "calcite", Quality: "normal", Count: 500},
+		{Item: "calcite", Quality: "normal", Count: 500},
+	}
+	// The same event, delivered the way the replay delivers it.
+	for i := 0; i < 10; i++ {
+		if err := ledgerApplyPod("vulcanus:402861868:add:vulcanus", "vulcanus", "planet", "add", delta); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, _ := ledgerCargoRow("vulcanus", "planet", "calcite", "normal"); got != 46880 {
+		t.Errorf("calcite = %d, want 46880: one event, one application", got)
+	}
+}

@@ -891,10 +891,14 @@ func handleConnectorPod(id, planet, role, direction string, cargo []platformItem
 		return
 	}
 
-	if err := ledgerApplyPod(id, planet, role, direction, cargo); err != nil {
-		log.Printf("ledger: %s %s pod %s: %v", planet, role, id, err)
-	}
-
+	// The dedupe has to come FIRST, and it has to cover the ledger.
+	//
+	// A pod push carries the last ten events with it, so the same event is delivered over and
+	// over for a minute. Applying the ledger delta before the dedupe applied it again on every
+	// replay: measured on vulcanus, one batch of ten 500-calcite events was re-applied every
+	// ten ticks and the hub gained 16,500 calcite that the ledger had just corrected, which is
+	// what the runaway guard was eventually firing on. The event ids are the idempotency keys,
+	// so the ledger write belongs behind the same guard as the mirror write.
 	connectorPodMu.Lock()
 	if _, seen := connectorPodDone[id]; seen {
 		connectorPodMu.Unlock()
@@ -908,6 +912,10 @@ func handleConnectorPod(id, planet, role, direction string, cargo []platformItem
 		}
 	}
 	connectorPodMu.Unlock()
+
+	if err := ledgerApplyPod(id, planet, role, direction, cargo); err != nil {
+		log.Printf("ledger: %s %s pod %s: %v", planet, role, id, err)
+	}
 
 	target, known := connectorTarget(role, planet)
 	if !known {
