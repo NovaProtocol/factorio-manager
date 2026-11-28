@@ -38,6 +38,10 @@ type Research struct {
 	// Researched because an infinite research is advanced, never completed, so it is not in
 	// that list at all -- which is how one planet's levels used to stay on that planet.
 	Levels map[string]int `json:"levels,omitempty"`
+	// Which of those this server can actually have written: a technology it has not
+	// unlocked is skipped rather than forced open, and knowing that here is what stops a
+	// refused write being re-sent on every poll.
+	Ready map[string]bool `json:"levels_ready,omitempty"`
 }
 
 type Telemetry struct {
@@ -249,7 +253,7 @@ func (n *Node) readResearch() (Research, error) {
 		return research, err
 	}
 
-	levels, levelErr := n.readResearchLevels()
+	levels, ready, levelErr := n.readResearchLevels()
 	if levelErr != nil {
 		// The technology list and the level list are two reads; one failing must not
 		// discard the other, which is why the level map is reported separately.
@@ -257,6 +261,7 @@ func (n *Node) readResearch() (Research, error) {
 		return research, nil
 	}
 	research.Levels = levels
+	research.Ready = ready
 
 	return research, nil
 }
@@ -268,22 +273,23 @@ func (n *Node) readResearch() (Research, error) {
 // that list and its level was never reported anywhere. Pages are the same size as the
 // technology list for the same reason -- a hundred names with their levels is more than
 // one RCON frame carries.
-func (n *Node) readResearchLevels() (map[string]int, error) {
+func (n *Node) readResearchLevels() (map[string]int, map[string]bool, error) {
 	return readResearchLevelPages(n.modCall)
 }
 
 // readResearchLevelPages is the paging itself, with the mod call passed in so it can be
 // exercised without a running game.
-func readResearchLevelPages(call func(string, ...any) (string, error)) (map[string]int, error) {
+func readResearchLevelPages(call func(string, ...any) (string, error)) (map[string]int, map[string]bool, error) {
 	const page = 64
 
 	levels := map[string]int{}
+	ready := map[string]bool{}
 	offset := 0
 
 	for {
 		raw, err := call("research_levels", map[string]any{"offset": offset, "limit": page})
 		if err != nil {
-			return levels, err
+			return levels, ready, err
 		}
 
 		var chunk struct {
@@ -292,15 +298,16 @@ func readResearchLevelPages(call func(string, ...any) (string, error)) (map[stri
 			Total int             `json:"total"`
 		}
 		if err := decodeFirst(raw, &chunk); err != nil {
-			return levels, err
+			return levels, ready, err
 		}
 
 		entries, err := decodeLevels(chunk.Items)
 		if err != nil {
-			return levels, err
+			return levels, ready, err
 		}
-		for name, level := range entries {
-			levels[name] = level
+		for name, entry := range entries {
+			levels[name] = entry.Level
+			ready[name] = entry.Ready
 		}
 
 		// An empty page is the end even when the count disagrees, for the same reason the
@@ -311,44 +318,52 @@ func readResearchLevelPages(call func(string, ...any) (string, error)) (map[stri
 		offset += chunk.Count
 	}
 
-	return levels, nil
+	return levels, ready, nil
+}
+
+// levelEntry is one technology in a level page.
+type levelEntry struct {
+	Level int
+	Ready bool
 }
 
 // decodeLevels accepts either shape the game can produce, like decodeList: an empty page
 // arrives as {} and a populated one as an array of entries.
-func decodeLevels(raw json.RawMessage) (map[string]int, error) {
+func decodeLevels(raw json.RawMessage) (map[string]levelEntry, error) {
 	if len(raw) == 0 {
 		return nil, nil
 	}
 
-	var list []struct {
+	type wire struct {
 		Name  string `json:"name"`
 		Level int    `json:"level"`
-	}
-	if err := json.Unmarshal(raw, &list); err == nil {
-		out := make(map[string]int, len(list))
-		for _, entry := range list {
-			if entry.Name != "" {
-				out[entry.Name] = entry.Level
-			}
-		}
-		return out, nil
+		Ready bool   `json:"ready"`
 	}
 
-	var keyed map[string]struct {
-		Name  string `json:"name"`
-		Level int    `json:"level"`
+	collect := func(items []wire) map[string]levelEntry {
+		out := make(map[string]levelEntry, len(items))
+		for _, entry := range items {
+			if entry.Name != "" {
+				out[entry.Name] = levelEntry{Level: entry.Level, Ready: entry.Ready}
+			}
+		}
+		return out
 	}
+
+	var list []wire
+	if err := json.Unmarshal(raw, &list); err == nil {
+		return collect(list), nil
+	}
+
+	var keyed map[string]wire
 	if err := json.Unmarshal(raw, &keyed); err != nil {
 		return nil, err
 	}
-	out := make(map[string]int, len(keyed))
+	items := make([]wire, 0, len(keyed))
 	for _, entry := range keyed {
-		if entry.Name != "" {
-			out[entry.Name] = entry.Level
-		}
+		items = append(items, entry)
 	}
-	return out, nil
+	return collect(items), nil
 }
 
 // rememberResearch keeps the last reading that actually succeeded.

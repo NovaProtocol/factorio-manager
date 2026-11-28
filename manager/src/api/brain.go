@@ -1161,7 +1161,12 @@ func readingLevel(reading nodes.Research, name string) int {
 //
 // A technology that is not enabled and not researched is locked there, and a level write
 // sets `enabled = true` -- so writing it would force progression the game did not ask for.
+// Readiness is the mod's own answer about this server, not a guess from a level being
+// present: that is what keeps a refused write from being queued again on every poll.
 func readingReady(reading nodes.Research, name string) bool {
+	if reading.Ready != nil {
+		return reading.Ready[name]
+	}
 	return reading.Levels != nil && reading.Levels[name] > 0
 }
 

@@ -128,18 +128,49 @@ func TestLevelPushOnlyRaisesReadyTechnologies(t *testing.T) {
 	if wanted := whatTargetsWouldBeRaised(fleet, locked); len(wanted) != 0 {
 		t.Errorf("a locked server must not be written, got %v", wanted)
 	}
+
+	// The mod's own readiness answer is authoritative: a technology it reports as locked is
+	// skipped even though it comes with a level, which is what stops a refused write being
+	// re-sent on every poll.
+	reported := nodes.Research{
+		Levels: map[string]int{"asteroid-productivity": 17, "health": 1},
+		Ready:  map[string]bool{"asteroid-productivity": true, "health": false},
+	}
+	mixed := whatTargetsWouldBeRaised(fleet, reported)
+	if mixed["asteroid-productivity"] != 39 {
+		t.Errorf("a ready technology behind the bar takes the fleet level, got %d", mixed["asteroid-productivity"])
+	}
+	if _, ok := mixed["health"]; ok {
+		t.Error("a technology the mod reports as locked must not be written")
+	}
 }
 
-// A level is only ever written where the target can take it, which is what stops a level
-// write from enabling a technology whose prerequisites are unmet.
-func TestReadingReadyNeedsAReportedLevel(t *testing.T) {
-	if readingReady(nodes.Research{Levels: nil}, "health") {
+// Readiness comes from the mod's report, and only falls back to "a level was reported" when
+// an older reading carried no readiness at all.
+func TestReadingReadyPrefersTheModAnswer(t *testing.T) {
+	if readingReady(nodes.Research{Levels: nil, Ready: nil}, "health") {
 		t.Error("no reading at all is not ready")
 	}
-	if readingReady(nodes.Research{Levels: map[string]int{}}, "health") {
+	if readingReady(nodes.Research{Levels: map[string]int{}, Ready: nil}, "health") {
 		t.Error("a technology the server did not report is not ready")
 	}
-	if !readingReady(nodes.Research{Levels: map[string]int{"health": 1}}, "health") {
+	if !readingReady(nodes.Research{Levels: map[string]int{"health": 1}, Ready: nil}, "health") {
 		t.Error("a technology the server reported is ready")
+	}
+
+	locked := nodes.Research{
+		Levels: map[string]int{"artillery-shell-range-1": 1},
+		Ready:  map[string]bool{"artillery-shell-range-1": false},
+	}
+	if readingReady(locked, "artillery-shell-range-1") {
+		t.Error("the mod said the technology is locked, so it must not be written")
+	}
+
+	unlocked := nodes.Research{
+		Levels: map[string]int{"artillery-shell-range-1": 1},
+		Ready:  map[string]bool{"artillery-shell-range-1": true},
+	}
+	if !readingReady(unlocked, "artillery-shell-range-1") {
+		t.Error("the mod said the technology can take a write")
 	}
 }
