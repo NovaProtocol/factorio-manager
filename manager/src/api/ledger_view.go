@@ -31,6 +31,11 @@ type ledgerOverview struct {
 	LayoutRows int64          `json:"layout_rows"`
 	Planets    []ledgerPlanet `json:"planets"`
 	Archives   ledgerArchives `json:"archives"`
+	// The fleet's research levels: the highest any planet has reached, per level-based
+	// technology. Held here rather than derived per request because a level is work a planet
+	// really produced, and this is the ledger's copy of it.
+	Research        []ledgerResearchLevel  `json:"research"`
+	ResearchPlanets []ledgerResearchPlanet `json:"research_planets"`
 }
 
 type ledgerPlanet struct {
@@ -188,6 +193,7 @@ func LedgerOverviewHandler(w http.ResponseWriter, r *http.Request) {
 			Missing: ledgerMissingArchives(),
 		},
 	}
+	overview.Research, overview.ResearchPlanets = ledgerResearchRows()
 
 	info, statErr := os.Stat(overview.Path)
 	if statErr == nil {

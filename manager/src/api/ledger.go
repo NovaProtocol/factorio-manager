@@ -110,6 +110,23 @@ func ledgerMigrate(db *sql.DB) error {
 			revision INTEGER NOT NULL,
 			applied_at TEXT NOT NULL
 		)`,
+		// The fleet's research levels. One row per level-based technology, holding the
+		// highest level any planet has reached: a level is work a planet really produced,
+		// so it is the one thing the fleet keeps rather than re-derives. Nothing here is
+		// keyed by planet -- the value is the fleet's, and who contributed it is not kept.
+		`CREATE TABLE IF NOT EXISTS ledger_research (
+			technology TEXT PRIMARY KEY,
+			level INTEGER NOT NULL,
+			updated_at TEXT NOT NULL
+		)`,
+		// What each planet is researching right now. This is that planet's own business
+		// and it is never written to another server; the page shows it so an operator can
+		// see the fleet's spread at a glance.
+		`CREATE TABLE IF NOT EXISTS ledger_research_planets (
+			planet TEXT PRIMARY KEY,
+			current TEXT NOT NULL DEFAULT '',
+			updated_at TEXT NOT NULL
+		)`,
 	}
 	for _, statement := range statements {
 		if _, err := db.Exec(statement); err != nil {

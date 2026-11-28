@@ -34,14 +34,6 @@ type Research struct {
 	// name.
 	Level int    `json:"level"`
 	Tick  uint64 `json:"tick"`
-	// Every level-based technology this server has and the level it is at. Kept apart from
-	// Researched because an infinite research is advanced, never completed, so it is not in
-	// that list at all -- which is how one planet's levels used to stay on that planet.
-	Levels map[string]int `json:"levels,omitempty"`
-	// Which of those this server can actually have written: a technology it has not
-	// unlocked is skipped rather than forced open, and knowing that here is what stops a
-	// refused write being re-sent on every poll.
-	Ready map[string]bool `json:"levels_ready,omitempty"`
 }
 
 type Telemetry struct {
@@ -203,11 +195,6 @@ func (n *Node) housekeep() {
 		state.Research = n.cachedResearch()
 	} else {
 		research.Instance = n.instance
-		// The level read is its own pass, so a tree that read cleanly can still carry no
-		// levels; the last map that was read is better than none.
-		if research.Levels == nil {
-			research.Levels = n.cachedLevels()
-		}
 		state.Research = &research
 		n.rememberResearch(&research)
 	}
@@ -248,122 +235,7 @@ func (n *Node) housekeep() {
 // pages and assembles them here rather than depending on one oversized reply
 // surviving the trip.
 func (n *Node) readResearch() (Research, error) {
-	research, err := readResearchPages(n.modCall)
-	if err != nil {
-		return research, err
-	}
-
-	levels, ready, levelErr := n.readResearchLevels()
-	if levelErr != nil {
-		// The technology list and the level list are two reads; one failing must not
-		// discard the other, which is why the level map is reported separately.
-		log.Printf("[%s] housekeeping could not read research levels: %v", n.instance, levelErr)
-		return research, nil
-	}
-	research.Levels = levels
-	research.Ready = ready
-
-	return research, nil
-}
-
-// readResearchLevels reads every level-based technology, a page at a time.
-//
-// The levels are a separate read because the technology list only carries what is
-// *researched*: an infinite research is advanced rather than finished, so it is not in
-// that list and its level was never reported anywhere. Pages are the same size as the
-// technology list for the same reason -- a hundred names with their levels is more than
-// one RCON frame carries.
-func (n *Node) readResearchLevels() (map[string]int, map[string]bool, error) {
-	return readResearchLevelPages(n.modCall)
-}
-
-// readResearchLevelPages is the paging itself, with the mod call passed in so it can be
-// exercised without a running game.
-func readResearchLevelPages(call func(string, ...any) (string, error)) (map[string]int, map[string]bool, error) {
-	const page = 64
-
-	levels := map[string]int{}
-	ready := map[string]bool{}
-	offset := 0
-
-	for {
-		raw, err := call("research_levels", map[string]any{"offset": offset, "limit": page})
-		if err != nil {
-			return levels, ready, err
-		}
-
-		var chunk struct {
-			Items json.RawMessage `json:"items"`
-			Count int             `json:"count"`
-			Total int             `json:"total"`
-		}
-		if err := decodeFirst(raw, &chunk); err != nil {
-			return levels, ready, err
-		}
-
-		entries, err := decodeLevels(chunk.Items)
-		if err != nil {
-			return levels, ready, err
-		}
-		for name, entry := range entries {
-			levels[name] = entry.Level
-			ready[name] = entry.Ready
-		}
-
-		// An empty page is the end even when the count disagrees, for the same reason the
-		// technology list trusts the page: a mismatch must not loop forever.
-		if chunk.Total == 0 || offset+chunk.Count >= chunk.Total || len(entries) == 0 {
-			break
-		}
-		offset += chunk.Count
-	}
-
-	return levels, ready, nil
-}
-
-// levelEntry is one technology in a level page.
-type levelEntry struct {
-	Level int
-	Ready bool
-}
-
-// decodeLevels accepts either shape the game can produce, like decodeList: an empty page
-// arrives as {} and a populated one as an array of entries.
-func decodeLevels(raw json.RawMessage) (map[string]levelEntry, error) {
-	if len(raw) == 0 {
-		return nil, nil
-	}
-
-	type wire struct {
-		Name  string `json:"name"`
-		Level int    `json:"level"`
-		Ready bool   `json:"ready"`
-	}
-
-	collect := func(items []wire) map[string]levelEntry {
-		out := make(map[string]levelEntry, len(items))
-		for _, entry := range items {
-			if entry.Name != "" {
-				out[entry.Name] = levelEntry{Level: entry.Level, Ready: entry.Ready}
-			}
-		}
-		return out
-	}
-
-	var list []wire
-	if err := json.Unmarshal(raw, &list); err == nil {
-		return collect(list), nil
-	}
-
-	var keyed map[string]wire
-	if err := json.Unmarshal(raw, &keyed); err != nil {
-		return nil, err
-	}
-	items := make([]wire, 0, len(keyed))
-	for _, entry := range keyed {
-		items = append(items, entry)
-	}
-	return collect(items), nil
+	return readResearchPages(n.modCall)
 }
 
 // rememberResearch keeps the last reading that actually succeeded.
@@ -378,17 +250,6 @@ func (n *Node) cachedResearch() *Research {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	return n.lastResearch
-}
-
-// cachedLevels is the last level map that was read successfully, so a failed read in the
-// same window leaves the levels a server already reported intact.
-func (n *Node) cachedLevels() map[string]int {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	if n.lastResearch == nil {
-		return nil
-	}
-	return n.lastResearch.Levels
 }
 
 // readResearchPages is the paging itself, with the mod call passed in so it can be

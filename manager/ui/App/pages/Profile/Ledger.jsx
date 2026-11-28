@@ -146,6 +146,55 @@ const Ledger = () => {
             />
 
             <Panel
+                title="Research levels"
+                description="The highest level any planet has reached, per level-based technology. A planet behind it is raised to it; the ledger never lowers one."
+                content={
+                    <>
+                        {(data.research || []).length === 0 &&
+                            <p className="text-gray-light">No research levels recorded yet.</p>}
+                        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                            {(data.research || []).map(row => (
+                                <div key={row.technology}
+                                     className="flex items-center justify-between gap-3 border border-gray-medium p-3">
+                                    <p className="min-w-0 flex-1 truncate text-dirty-white" title={row.technology}>
+                                        {row.technology}
+                                    </p>
+                                    <p className="text-lg text-orange">L{row.level}</p>
+                                </div>
+                            ))}
+                        </div>
+                    </>
+                }
+            />
+
+            <Panel
+                title="Research in progress"
+                description="What each planet is researching now. This is its own choice and is never written to another planet."
+                content={
+                    <>
+                        {(data.research_planets || []).length === 0 &&
+                            <p className="text-gray-light">No planet has reported its current research yet.</p>}
+                        <table className="w-full text-left">
+                            <thead>
+                            <tr className="text-gray-light">
+                                <th className="pr-4">Planet</th>
+                                <th className="pr-4">Researching</th>
+                            </tr>
+                            </thead>
+                            <tbody>
+                            {(data.research_planets || []).map(row => (
+                                <tr key={row.planet}>
+                                    <td className="pr-4 py-1 text-dirty-white">{row.planet}</td>
+                                    <td className="pr-4 py-1">{row.current || <span className="text-gray-light">idle</span>}</td>
+                                </tr>
+                            ))}
+                            </tbody>
+                        </table>
+                    </>
+                }
+            />
+
+            <Panel
                 title="Connector cargo"
                 description="The canonical ledger cargo for this connector, with the requested amount beside it. A red card means the ledger is below its request."
                 actions={<Button size="sm" onClick={() => loadItems()} isLoading={itemsLoading}>Refresh items</Button>}

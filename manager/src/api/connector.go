@@ -557,6 +557,55 @@ func handleConnectorUDP(kind string, raw []byte) {
 		}
 		handleConnectorReady(event.Instance, event.Role, event.Version, event.Protocol, event.OriginEpoch)
 
+	// Research levels, the same shape as cargo: a push from one planet, applied to the
+	// ledger's canonical value, with the planets behind it raised to it.
+	case "research_level":
+		var event struct {
+			Instance string `json:"instance"`
+			Tech     string `json:"tech"`
+			Level    int    `json:"level"`
+			Current  string `json:"current"`
+		}
+		if err := json.Unmarshal(raw, &event); err != nil {
+			return
+		}
+		ledgerApplyResearchLevel(event.Instance, event.Tech, event.Level, true)
+		if event.Current != "" {
+			ledgerNoteResearchCurrent(event.Instance, event.Current)
+		}
+
+	case "research_event":
+		// A finished research, a level-up, a cancel: the fast path. A cancel or a queue
+		// edit is not a level, so only the kinds that raise one are applied.
+		var event struct {
+			Instance string `json:"instance"`
+			Event    string `json:"event"`
+			Tech     string `json:"tech"`
+			Level    int    `json:"level"`
+		}
+		if err := json.Unmarshal(raw, &event); err != nil {
+			return
+		}
+		if event.Event == "researched" || event.Event == "research-started" {
+			ledgerApplyResearchLevel(event.Instance, event.Tech, event.Level, true)
+		}
+
+	case "research":
+		// The once-a-second progress push. It carries which research this planet is on and
+		// at what level, which is what the page shows; progress itself is not synced.
+		var event struct {
+			Instance string `json:"instance"`
+			Tech     string `json:"tech"`
+			Level    int    `json:"level"`
+		}
+		if err := json.Unmarshal(raw, &event); err != nil {
+			return
+		}
+		if event.Tech != "" {
+			ledgerNoteResearchCurrent(event.Instance, event.Tech)
+			ledgerApplyResearchLevel(event.Instance, event.Tech, event.Level, true)
+		}
+
 	case "sync_probe":
 		var event struct {
 			Instance string `json:"instance"`

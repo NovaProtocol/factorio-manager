@@ -444,6 +444,12 @@ func handlePlatformUDP(raw []byte) {
 		// the counterpart and verified by the hub weight.
 		handleConnectorUDP(head.Kind, raw)
 
+	case "research", "research_event", "research_level":
+		// Research levels belong to the ledger, exactly like cargo: a push from one planet
+		// is applied to the fleet's canonical value and the planets behind it are raised to
+		// it. Handled next to the connector because the ledger is the writer for both.
+		handleConnectorUDP(head.Kind, raw)
+
 	case "platform_pod":
 		handlePlatformPod(raw, instance)
 
