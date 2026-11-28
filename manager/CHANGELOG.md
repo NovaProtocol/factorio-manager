@@ -5,6 +5,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [0.14.0] - TBD
 ### Added
+- **Shared research levels.** A level-based technology is raised across the whole fleet: the manager reads each server's level map, takes the highest as the fleet's level, and lifts every server below it. It never lowers one — a level is work a planet really produced — and it never forces a technology open, because a level write enables it. The Research page gains a Shared levels table.
 - **Built-in Mods panel.** The Mods page ends with a read-only table of the manager-pinned connector, UDP and Server Manager Debug mods: name, mod version and Factorio version, with no compatibility, enable or delete controls.
 - **Ledger page for Multi Server profiles.** `/profile/<name>/ledger` shows the active ledger's database path, size, validity, per-planet cargo/request/layout counts, and fleet archive coverage. Solo profiles do not expose it.
 - **Optional Debug page for both profile types.** `/profile/<name>/debug` now has a debug-mode switch, available only while the profile is stopped. Turning it off disables the debug mod in the actual server; turning it on enables it. Multi profiles also keep the Ledger tools and gain a manager-owned Full connector sync action.
@@ -13,6 +14,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - **One-click Solo→Multi conversion.** The active, stopped Single Server profile gets a Convert to Multi Server action. It creates a new profile named `<solo>_converted`, then `_converted1`, `_converted2`, and so on; the source Solo profile is left untouched. The new profile is active and already has six live saves
 - The conversion test seeded distinct chests on Nauvis, Vulcanus, Fulgora, Gleba and Aquilo; all five chests and their item stacks survived the Solo→Multi conversion
 ### Changed
+- **A failed research read no longer wipes a node's cache.** One UDP timeout used to report no research at all, which made the manager skip that server on that poll and the fleet view flicker to zero. The last reading that succeeded is kept instead.
 - Profile names allow underscores so the generated `_converted` suffix is valid. Existing names are unchanged
 - **The profile dropdown now opens what it selects.** Changing the active profile navigates to that profile's status page; previously the page stayed on the old profile's URL until it was opened from `/profile`
 - **Ledger rebuilds report progress.** The Debug page now shows a timestamped event list with the temporary server it launches, retry notices, connector answers, and cargo/request counts, instead of only a static "starting" message

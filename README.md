@@ -65,7 +65,8 @@ Ledger page. The uploaded file is kept as `original_save.zip`.
   admin), advanced and debug (admin). The header selector activates a profile and navigates to
   its status page.
 - **Logs** — manager and every server log in one reader.
-- **Runtime** — live research, planets, platforms and players; unavailable for Solo and while the
+- **Runtime** — live research (the shared bar, the fleet's levels per technology, and each
+  planet's own bar), planets, platforms and players; unavailable for Solo and while the
   fleet is stopped.
 
 ### Built-in Mods
