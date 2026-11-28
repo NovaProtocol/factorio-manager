@@ -50,11 +50,22 @@ func TestJudgeCorrectsAHubToTheLedger(t *testing.T) {
 		t.Errorf("corrected to %d, want the ledger's 10", verdict.Count)
 	}
 
-	// 100 against 10 is the operator's own example, and it is a shutdown rather than a write:
-	// a hub ten times past the ledger is not a disagreement, it is a bug.
+	// 100 against 10 with no request row is corrected, not stopped: the runaway guard needs a
+	// request to be a multiple of, and this item was never requested. Without a request the
+	// ledger's own count is a poor proxy -- a row of 100 against 100,000 would read as 1000x.
+	unrequested := judgeLedgerItem("nauvis", "planet", "spidertron", "normal", 100, known, recorded)
+	if unrequested.Shutdown {
+		t.Fatalf("verdict = %+v: with no request there is nothing to be a multiple of", unrequested)
+	}
+	if !unrequested.Correct {
+		t.Error("it is still corrected to the ledger")
+	}
+
+	// The same disagreement on an item with a request IS a shutdown.
+	setRequestRow(t, "nauvis", "planet", "spidertron", "normal", 10)
 	runaway := judgeLedgerItem("nauvis", "planet", "spidertron", "normal", 100, known, recorded)
 	if !runaway.Shutdown {
-		t.Fatalf("verdict = %+v, want a shutdown for 10x", runaway)
+		t.Fatalf("verdict = %+v, want a shutdown for 10x over a request of 10", runaway)
 	}
 }
 
