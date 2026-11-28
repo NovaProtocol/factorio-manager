@@ -84,3 +84,51 @@ func TestRecordCargoAggregatesStacks(t *testing.T) {
 		t.Errorf("uncommon iron-plate = %d, want 50 (quality is part of the key)", got)
 	}
 }
+
+// A pod delta belongs to the side that emitted it, and to that side alone.
+//
+// It used to be applied to both sides, which is the root of the over-supply: a delta and an
+// absolute write describe different things. The delta moves the row it came from; the
+// counterpart's row is that hub's own measurement. Applying one hub's change to the other's
+// row as well made the pair drift with every pod, without bound.
+func TestPodDeltaMovesOnlyItsOwnSide(t *testing.T) {
+	newLedgerProfile(t)
+
+	if err := ledgerSetItem("nauvis", "planet", "biter-egg", "normal", 500, "state"); err != nil {
+		t.Fatal(err)
+	}
+	if err := ledgerSetItem("nauvis", "space", "biter-egg", "normal", 500, "state"); err != nil {
+		t.Fatal(err)
+	}
+
+	// The space hub ships 100 away.
+	if err := ledgerApplyPod("pod-1", "nauvis", "space", "remove",
+		platformItemList{{Item: "biter-egg", Quality: "normal", Count: 100}}); err != nil {
+		t.Fatal(err)
+	}
+
+	if got, _ := ledgerCargoRow("nauvis", "space", "biter-egg", "normal"); got != 400 {
+		t.Errorf("space row = %d, want 400: the delta is its own change", got)
+	}
+	if got, _ := ledgerCargoRow("nauvis", "planet", "biter-egg", "normal"); got != 500 {
+		t.Errorf("planet row = %d, want 500 untouched: the other hub did not move", got)
+	}
+}
+
+// A delta replayed is applied once. The event id is the key, and the mod replays for 60s.
+func TestPodDeltaIsIdempotent(t *testing.T) {
+	newLedgerProfile(t)
+
+	if err := ledgerSetItem("nauvis", "space", "biter-egg", "normal", 500, "state"); err != nil {
+		t.Fatal(err)
+	}
+	delta := platformItemList{{Item: "biter-egg", Quality: "normal", Count: 100}}
+	for i := 0; i < 5; i++ {
+		if err := ledgerApplyPod("pod-1", "nauvis", "space", "remove", delta); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, _ := ledgerCargoRow("nauvis", "space", "biter-egg", "normal"); got != 400 {
+		t.Errorf("space row = %d, want 400 after five replays of one event", got)
+	}
+}
