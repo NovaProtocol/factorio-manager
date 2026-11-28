@@ -38,6 +38,10 @@ COPY --from=gobuild /build/factorio-server-manager /opt/fsm/factorio-server-mana
 COPY --from=ui /build/app /opt/fsm/app
 COPY conf.json.example /opt/fsm/conf.json
 COPY assets/converter-mod/server-connector-converter_0.1.2.zip /opt/fsm/assets/server-connector-converter_0.1.2.zip
+# The connector build this manager pins, kept in the image as the fallback for a host that
+# cannot reach its release. Without it a fleet on such a host comes up without the mod that
+# routes players, which looks exactly like a broken manager.
+COPY assets/server-connector-mod_0.41.3.zip /opt/fsm/assets/server-connector-mod_0.41.3.zip
 COPY docker-entrypoint.sh /opt/docker-entrypoint.sh
 COPY src/node/docker/fetch.sh /opt/fetch.sh
 

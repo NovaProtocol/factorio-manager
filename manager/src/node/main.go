@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -491,9 +492,10 @@ func registerModInterface(mux *http.ServeMux, node *Node) {
 	// what it is told.
 	mux.HandleFunc("POST /research", func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
-			Researched []string `json:"researched"`
-			Current    string   `json:"current"`
-			Progress   float64  `json:"progress"`
+			Researched []string       `json:"researched"`
+			Current    string         `json:"current"`
+			Progress   float64        `json:"progress"`
+			Levels     map[string]int `json:"levels"`
 		}
 		if err := decode(r, &body); err != nil {
 			errorJSON(w, http.StatusBadRequest, err)
@@ -521,6 +523,33 @@ func registerModInterface(mux *http.ServeMux, node *Node) {
 				applied += end - start
 			}
 
+			// Levels are a map, so they are batched by their own count and sent as a
+			// slice of it per call. The mod raises a level and never lowers one, so a
+			// batch that is only partly behind is still a safe write.
+			names := make([]string, 0, len(body.Levels))
+			for name := range body.Levels {
+				names = append(names, name)
+			}
+			sort.Strings(names)
+
+			levels := 0
+			for start := 0; start < len(names); start += batch {
+				end := start + batch
+				if end > len(names) {
+					end = len(names)
+				}
+
+				slice := map[string]int{}
+				for _, name := range names[start:end] {
+					slice[name] = body.Levels[name]
+				}
+
+				if _, err := node.modCall("apply_research", map[string]any{"levels": slice}); err != nil {
+					return nil, err
+				}
+				levels += len(slice)
+			}
+
 			// Where the research in progress stands, sent on its own so it cannot
 			// push a batch over the cap.
 			if body.Current != "" {
@@ -536,7 +565,7 @@ func registerModInterface(mux *http.ServeMux, node *Node) {
 			// than the manager reading back what it just wrote.
 			node.expireCache()
 
-			return map[string]any{"applied": applied, "current": body.Current}, nil
+			return map[string]any{"applied": applied, "levels": levels, "current": body.Current}, nil
 		})
 		if err != nil {
 			errorJSON(w, http.StatusBadGateway, err)
