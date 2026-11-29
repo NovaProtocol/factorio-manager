@@ -405,7 +405,7 @@ func ledgerApplyPod(id, planet, role, direction string, cargo platformItemList) 
 				(side,item,quality,count,revision,source,event_id,updated_at)
 				VALUES(?,?,?,?,?,?,?,?)
 				ON CONFLICT(side,item,quality) DO UPDATE SET
-					count=MAX(0, %s.count + CAST(excluded.count AS INTEGER)),
+					count=MAX(0, %s.count + excluded.count),
 					revision=excluded.revision, source=excluded.source,
 					event_id=excluded.event_id, updated_at=excluded.updated_at`, table, table),
 				side, item.Item, ledgerQuality(item.Quality), sign*item.Count, revision, "pod", id, now); err != nil {
