@@ -5,7 +5,7 @@
 # and the games' stdout/UDP is local to this process tree.
 
 # Web UI bundle (webpack + tailwind), output lands in app/.
-FROM node:20-alpine AS ui
+FROM node:22-alpine AS ui
 WORKDIR /build
 COPY package.json package-lock.json ./
 RUN npm ci
