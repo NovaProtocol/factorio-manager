@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/OpenFactorioServerManager/factorio-server-manager/safego"
 )
 
 // A node: the API for one Factorio server, in its own container.
@@ -162,7 +164,7 @@ func newNodeServer(cfg Config) (*Node, *http.Server) {
 	node.loadDesired()
 
 	// The loop must be running before anything is submitted to it.
-	safeGo("the game loop", node.loop)
+	safego.Go("the game loop", node.loop)
 
 	server := &http.Server{
 		Addr:              cfg.APIAddr,
@@ -181,7 +183,7 @@ func serveNode(cfg Config) error {
 		cfg.Instance, cfg.APIAddr, cfg.GamePort, cfg.RCONPort, cfg.Version)
 
 	if cfg.Autostart {
-		safeGo("autostart", func() {
+		safego.Go("autostart", func() {
 			// Retried rather than tried once. A node whose first start fails -- a mod set
 			// that has not arrived yet, a build still being fetched -- otherwise sits
 			// stopped for good, and the fleet with it.

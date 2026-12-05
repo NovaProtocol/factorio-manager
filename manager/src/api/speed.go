@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/OpenFactorioServerManager/factorio-server-manager/nodes"
+	"github.com/OpenFactorioServerManager/factorio-server-manager/safego"
 )
 
 // The world's speed, one server at a time.
@@ -259,6 +260,6 @@ func enforceStoredSpeed(id string) {
 func enforceStoredSpeeds() {
 	for _, node := range registry.Hosted() {
 		node := node
-		safeGo("a stored speed", func() { enforceStoredSpeed(node.ID) })
+		safego.Go("a stored speed", func() { enforceStoredSpeed(node.ID) })
 	}
 }

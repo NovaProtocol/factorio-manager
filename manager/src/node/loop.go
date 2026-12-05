@@ -5,6 +5,8 @@ import (
 	"log"
 	"runtime/debug"
 	"time"
+
+	"github.com/OpenFactorioServerManager/factorio-server-manager/safego"
 )
 
 // One loop owns the game.
@@ -77,7 +79,7 @@ func (n *Node) loop() {
 		// after a write from answering with the value that was being replaced.
 		case <-n.wake:
 			if n.idle(len(n.jobs)) {
-				safeDo("housekeeping", n.housekeep)
+				safego.Do("housekeeping", n.housekeep)
 			}
 			timer.Reset(n.interval)
 
@@ -87,7 +89,7 @@ func (n *Node) loop() {
 			// than likely: with work waiting, the loop goes straight back to it and
 			// the timer fires again on the next pass.
 			if n.idle(len(n.jobs)) {
-				safeDo("housekeeping", n.housekeep)
+				safego.Do("housekeeping", n.housekeep)
 			} else {
 				log.Printf("[%s] %d job(s) waiting, skipping housekeeping", n.instance, len(n.jobs))
 			}

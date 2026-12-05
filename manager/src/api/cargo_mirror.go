@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/OpenFactorioServerManager/factorio-server-manager/nodes"
+	"github.com/OpenFactorioServerManager/factorio-server-manager/safego"
 )
 
 // The cargo mirror: the two connector hubs of a planet are compared five items at a time,
@@ -36,7 +37,7 @@ var (
 )
 
 func startCargoMirror() {
-	safeGo("the cargo mirror", func() {
+	safego.Go("the cargo mirror", func() {
 		ticker := time.NewTicker(time.Minute)
 		defer ticker.Stop()
 		for range ticker.C {

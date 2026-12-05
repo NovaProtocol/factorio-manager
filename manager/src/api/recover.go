@@ -30,24 +30,5 @@ func RecoverMiddleware(next http.Handler) http.Handler {
 
 // safeGo starts a goroutine whose panic is a log line. Every background task goes through
 // this: one bad push, one unreadable answer, must not take the process down.
-func safeGo(what string, fn func()) {
-	go func() {
-		defer func() {
-			if recovered := recover(); recovered != nil {
-				log.Printf("%s panicked: %v\n%s", what, recovered, debug.Stack())
-			}
-		}()
-		fn()
-	}()
-}
-
 // safeDo runs fn inline with the same containment. It is for a loop body that has to survive
 // one bad pass rather than ending the loop that drives it.
-func safeDo(what string, fn func()) {
-	defer func() {
-		if recovered := recover(); recovered != nil {
-			log.Printf("%s panicked: %v\n%s", what, recovered, debug.Stack())
-		}
-	}()
-	fn()
-}

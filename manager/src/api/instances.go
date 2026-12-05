@@ -16,6 +16,7 @@ import (
 
 	"github.com/OpenFactorioServerManager/factorio-server-manager/bootstrap"
 	"github.com/OpenFactorioServerManager/factorio-server-manager/nodes"
+	"github.com/OpenFactorioServerManager/factorio-server-manager/safego"
 	"github.com/gorilla/mux"
 )
 
@@ -128,7 +129,7 @@ func pushTopologySoon() {
 	topologyMu.Lock()
 	topologySeen = map[string]string{}
 	topologyMu.Unlock()
-	safeGo("a topology push", pushTopology)
+	safego.Go("a topology push", pushTopology)
 }
 
 var nonSlug = regexp.MustCompile(`[^a-z0-9]+`)

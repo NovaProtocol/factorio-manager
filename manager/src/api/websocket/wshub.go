@@ -4,6 +4,7 @@ import (
 	"reflect"
 
 	"github.com/OpenFactorioServerManager/factorio-server-manager/bootstrap"
+	"github.com/OpenFactorioServerManager/factorio-server-manager/safego"
 )
 
 // the hub, that is exported and can be used anywhere to work with the websocket
@@ -99,7 +100,7 @@ func init() {
 		UnregisterControlHandler: make(chan controlHandler),
 	}
 
-	safeGo("the websocket hub", WebsocketHub.run)
+	safego.Go("the websocket hub", WebsocketHub.run)
 }
 
 // remove a client from this hub and all of its rooms
@@ -116,7 +117,7 @@ func (hub *wsHub) run() {
 	for {
 		// One event per pass, contained: a closed client channel or a bad message must not
 		// end the hub and take every page's live updates with it.
-		safeDo("the websocket hub", hub.step)
+		safego.Do("the websocket hub", hub.step)
 	}
 }
 
@@ -165,7 +166,7 @@ func (hub *wsHub) GetRoom(name string) *wsRoom {
 			send:       make(chan wsMessage),
 		}
 		hub.rooms[name] = room
-		safeGo("a websocket room", room.run)
+		safego.Go("a websocket room", room.run)
 		return room
 	}
 }
@@ -174,7 +175,7 @@ func (hub *wsHub) GetRoom(name string) *wsRoom {
 func (room *wsRoom) run() {
 	for {
 		// One event per pass, contained: one bad message must not end the room.
-		safeDo("websocket room "+room.name, room.step)
+		safego.Do("websocket room "+room.name, room.step)
 	}
 }
 

@@ -5,6 +5,8 @@ import (
 	"log"
 	"sync"
 	"time"
+
+	"github.com/OpenFactorioServerManager/factorio-server-manager/safego"
 )
 
 // Carrying a player's platform request to the space server.
@@ -72,7 +74,7 @@ func queuePlatformCreate(p platformCreate) {
 	platformCreateName[p.Name] = true
 	platformCreateMu.Unlock()
 
-	safeGo("a platform create", func() {
+	safego.Go("a platform create", func() {
 		deliverPlatformCreate(key, p)
 	})
 }

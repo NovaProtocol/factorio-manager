@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/OpenFactorioServerManager/factorio-server-manager/nodes"
+	"github.com/OpenFactorioServerManager/factorio-server-manager/safego"
 )
 
 // Applying a real hub's logistic request list to every planet copy.
@@ -37,7 +38,7 @@ func queueRequestRecalc(reason string) {
 	requestRecalcAt = time.Now()
 	requestRecalcMu.Unlock()
 
-	safeGo("request recalc", func() {
+	safego.Go("request recalc", func() {
 		log.Printf("platform requests: recalculating from sources (%s)", reason)
 		syncRequestGroups(reason)
 	})
@@ -236,7 +237,7 @@ var (
 // created with a starter pack keeps those items for ever. This closes that gap.
 func startCargoSweep() {
 	log.Printf("cargo sweep: starting, one platform every 10s")
-	safeGo("cargo sweep", func() {
+	safego.Go("cargo sweep", func() {
 		ticker := time.NewTicker(10 * time.Second)
 		defer ticker.Stop()
 		for range ticker.C {
@@ -468,7 +469,7 @@ func queueCargoSync(name string, index uint32) {
 	cargoSyncAt[key] = time.Now()
 	cargoSyncMu.Unlock()
 
-	safeGo("cargo sync", func() {
+	safego.Go("cargo sync", func() {
 		space, known := spaceInstance()
 		if !known {
 			return

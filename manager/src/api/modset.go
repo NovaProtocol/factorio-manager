@@ -16,6 +16,7 @@ import (
 
 	"github.com/OpenFactorioServerManager/factorio-server-manager/nodes"
 	"github.com/OpenFactorioServerManager/factorio-server-manager/profile"
+	"github.com/OpenFactorioServerManager/factorio-server-manager/safego"
 	"github.com/gorilla/mux"
 )
 
@@ -634,7 +635,7 @@ func ModToggleHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	safeGo("a mod push", pushFleetMods)
+	safego.Go("a mod push", pushFleetMods)
 	resp = fmt.Sprintf("Toggled mod: %s", request.Name)
 }
 
@@ -773,7 +774,7 @@ func ModUpdateHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	safeGo("a mod push", pushFleetMods)
+	safego.Go("a mod push", pushFleetMods)
 	resp = fmt.Sprintf("Updated mod %s to %s", name, version)
 }
 
@@ -876,7 +877,7 @@ func ModUploadHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	safeGo("a mod push", pushFleetMods)
+	safego.Go("a mod push", pushFleetMods)
 	resp = fmt.Sprintf("Uploaded: %s", strings.Join(added, ", "))
 }
 

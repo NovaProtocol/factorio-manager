@@ -20,6 +20,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/OpenFactorioServerManager/factorio-server-manager/meminfo"
 )
 
 const (
@@ -503,9 +505,9 @@ func measure(pid int, rcon *rconConn, cfg Config) Result {
 		for _, line := range strings.Split(string(raw), "\n") {
 			switch {
 			case strings.HasPrefix(line, "VmRSS:"):
-				result.RSSMiB = kilobytes(line)
+				result.RSSMiB = meminfo.KiloBytes(line)
 			case strings.HasPrefix(line, "VmHWM:"):
-				result.PeakMiB = kilobytes(line)
+				result.PeakMiB = meminfo.KiloBytes(line)
 			}
 		}
 	}
@@ -655,18 +657,6 @@ func verify(rcon *rconConn, cfg Config) error {
 		return fmt.Errorf("the converted world is not clean: %s", strings.Join(leftovers, "; "))
 	}
 	return nil
-}
-
-func kilobytes(line string) float64 {
-	fields := strings.Fields(line)
-	if len(fields) < 2 {
-		return 0
-	}
-	value, err := strconv.ParseFloat(fields[1], 64)
-	if err != nil {
-		return 0
-	}
-	return value / 1024
 }
 
 func waitExit(exited <-chan struct{}, timeout time.Duration) bool {
