@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/OpenFactorioServerManager/factorio-server-manager/nodes"
+	"github.com/OpenFactorioServerManager/factorio-server-manager/safego"
 )
 
 // Manager side of the derived hub groups.
@@ -355,11 +356,11 @@ func logConnectorSync(kind, planet, target string, err error) {
 // Once a minute it counts the cargo bays on both copies; a difference is repaired from the
 // side with the higher count, so a missed build does not leave one side a phantom apart.
 func StartConnectorLayoutAudit() {
-	safeGo("the connector layout audit", func() {
+	safego.Go("the connector layout audit", func() {
 		ticker := time.NewTicker(time.Minute)
 		defer ticker.Stop()
 		for range ticker.C {
-			safeDo("the connector layout audit", auditConnectorLayouts)
+			safego.Do("the connector layout audit", auditConnectorLayouts)
 		}
 	})
 }
@@ -419,6 +420,6 @@ func auditConnectorLayouts() {
 		log.Printf("connector: %s bay audit planet_bays=%s space_bays=%s planet_seq=%d space_seq=%d; reconciling from %s",
 			node.ID, bayCountLabel(planetBays, planetCounted), bayCountLabel(spaceBays, spaceCounted),
 			planetLayout.BaySeq, spaceLayout.BaySeq, source)
-		safeDo("connector layout resync for "+node.ID, func() { reconcileConnector(node.ID, false) })
+		safego.Do("connector layout resync for "+node.ID, func() { reconcileConnector(node.ID, false) })
 	}
 }

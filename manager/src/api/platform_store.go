@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+
+	"github.com/OpenFactorioServerManager/factorio-server-manager/safego"
 )
 
 type platformInstanceRow struct {
@@ -299,11 +301,11 @@ func startPlatformStore() {
 		platformState.db = auth.db
 	}
 	platformState.load()
-	safeGo("the platform store saver", func() {
+	safego.Go("the platform store saver", func() {
 		ticker := time.NewTicker(5 * time.Second)
 		defer ticker.Stop()
 		for range ticker.C {
-			safeDo("saving the platform store", platformState.save)
+			safego.Do("saving the platform store", platformState.save)
 		}
 	})
 }

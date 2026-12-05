@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/OpenFactorioServerManager/factorio-server-manager/nodes"
+	"github.com/OpenFactorioServerManager/factorio-server-manager/safego"
 	"gorm.io/gorm"
 )
 
@@ -468,7 +469,7 @@ func handlePlatformUDP(raw []byte) {
 			return
 		}
 		if payload.Requests != nil {
-			safeGo("platform requests", func() {
+			safego.Go("platform requests", func() {
 				applyRequestsToCopies(instance, payload.Name, payload.Index, payload.Requests, payload.Bays)
 				// The copy write is only half the contract. Recalculate the connector
 				// groups from the real sources so every planet receives the edit even when

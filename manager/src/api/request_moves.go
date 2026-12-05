@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/OpenFactorioServerManager/factorio-server-manager/nodes"
+	"github.com/OpenFactorioServerManager/factorio-server-manager/safego"
 )
 
 // Moving a pending platform request to the server that owns its planet.
@@ -66,7 +67,7 @@ func queueRequestMove(move requestMove) {
 	requestMoves[move.ID] = &move
 	requestMoveMu.Unlock()
 
-	safeGo("a request move", func() {
+	safego.Go("a request move", func() {
 		deliverRequestMove(move)
 	})
 }

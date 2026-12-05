@@ -16,6 +16,7 @@ import (
 
 	"github.com/OpenFactorioServerManager/factorio-server-manager/bootstrap"
 	"github.com/OpenFactorioServerManager/factorio-server-manager/nodes"
+	"github.com/OpenFactorioServerManager/factorio-server-manager/safego"
 )
 
 // The brain: everything that is true of the fleet rather than of one server.
@@ -101,16 +102,16 @@ func SetRegistry(list *nodes.Registry) {
 // StartPoller runs the fleet's own loop: refresh the board, push what changed, and
 // merge the research. The manager polls; it never makes a game do work on demand.
 func StartPoller() {
-	safeGo("the fleet poll", func() {
+	safego.Go("the fleet poll", func() {
 		// One pass before the first sleep, so the interface has rows the moment it
 		// is opened rather than a table of "not polled yet".
-		safeDo("a fleet poll", runPoll)
+		safego.Do("a fleet poll", runPoll)
 
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
 		for range ticker.C {
 			// One bad poll is a log line; it must not end the loop that drives the fleet.
-			safeDo("a fleet poll", runPoll)
+			safego.Do("a fleet poll", runPoll)
 		}
 	})
 }
@@ -209,7 +210,7 @@ func runPoll() {
 		// and it notices on the server after the one that restarted too.
 		if state.Running && state.Speed != nil && !state.Paused {
 			if stored, has := storedSpeedOf(node.ID); has && !sameSpeed(*state.Speed, stored) {
-				safeGo("a stored speed", func() { applyStoredSpeed(node.ID, stored) })
+				safego.Go("a stored speed", func() { applyStoredSpeed(node.ID, stored) })
 			}
 		}
 

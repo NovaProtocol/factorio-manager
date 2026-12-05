@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/OpenFactorioServerManager/factorio-server-manager/profile"
+	"github.com/OpenFactorioServerManager/factorio-server-manager/safego"
 )
 
 // One Factorio server, as this node's own business.
@@ -368,8 +369,8 @@ func (n *Node) start(version, save string) error {
 		return err
 	}
 
-	safeGo("the game's stdout reader", func() { n.tee(stdout) })
-	safeGo("the game's stderr reader", func() { n.tee(stderr) })
+	safego.Go("the game's stdout reader", func() { n.tee(stdout) })
+	safego.Go("the game's stderr reader", func() { n.tee(stderr) })
 
 	n.mu.Lock()
 	n.cmd = cmd
@@ -384,7 +385,7 @@ func (n *Node) start(version, save string) error {
 
 	// Reaped in the background so a crashed server is noticed rather than silently
 	// leaving the node believing it is Running.
-	safeGo("the process reaper", func() {
+	safego.Go("the process reaper", func() {
 		err := cmd.Wait()
 
 		n.mu.Lock()

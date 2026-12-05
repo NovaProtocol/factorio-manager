@@ -15,6 +15,7 @@ import (
 
 	"github.com/OpenFactorioServerManager/factorio-server-manager/factorio"
 	"github.com/OpenFactorioServerManager/factorio-server-manager/nodes"
+	"github.com/OpenFactorioServerManager/factorio-server-manager/safego"
 	"github.com/gorilla/mux"
 )
 
@@ -406,7 +407,7 @@ func StartServer(w http.ResponseWriter, r *http.Request) {
 	}
 	setExpected(node.ID, "running")
 
-	safeGo("a stored speed", func() { enforceStoredSpeed(node.ID) })
+	safego.Go("a stored speed", func() { enforceStoredSpeed(node.ID) })
 
 	resp = fmt.Sprintf("Factorio server with save: %s started on %s", save, node.Name)
 	log.Println(resp)

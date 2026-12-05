@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/OpenFactorioServerManager/factorio-server-manager/nodes"
+	"github.com/OpenFactorioServerManager/factorio-server-manager/safego"
 )
 
 // Server heartbeats and the status pushed back to every server.
@@ -231,7 +232,7 @@ func pushStatuses(force bool) {
 }
 
 func startStatusPush() {
-	safeGo("server status push", func() {
+	safego.Go("server status push", func() {
 		ticker := time.NewTicker(2 * time.Second)
 		for {
 			select {

@@ -26,27 +26,3 @@ func recoverMiddleware(next http.Handler) http.Handler {
 		next.ServeHTTP(w, r)
 	})
 }
-
-// safeGo starts a goroutine whose panic is a log line. The output readers, the process
-// reaper and autostart all run this way: none of them may take the node down.
-func safeGo(what string, fn func()) {
-	go func() {
-		defer func() {
-			if recovered := recover(); recovered != nil {
-				log.Printf("%s panicked: %v\n%s", what, recovered, debug.Stack())
-			}
-		}()
-		fn()
-	}()
-}
-
-// safeDo runs fn inline with the same containment, for a loop body that has to survive one
-// bad pass.
-func safeDo(what string, fn func()) {
-	defer func() {
-		if recovered := recover(); recovered != nil {
-			log.Printf("%s panicked: %v\n%s", what, recovered, debug.Stack())
-		}
-	}()
-	fn()
-}

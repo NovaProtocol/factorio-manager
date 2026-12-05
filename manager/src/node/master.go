@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/OpenFactorioServerManager/factorio-server-manager/safego"
 )
 
 // The node master: one process, many Factorio instances.
@@ -200,7 +202,7 @@ func (m *Master) startInstance(record *instanceRecord) {
 	m.nodes[record.ID] = node
 	m.servers[record.ID] = server
 
-	safeGo("instance "+record.ID, func() {
+	safego.Go("instance "+record.ID, func() {
 		if err := server.Serve(listener); err != nil && err != http.ErrServerClosed {
 			log.Printf("[%s] API stopped: %v", record.ID, err)
 		}
@@ -230,7 +232,7 @@ func (m *Master) Start() error {
 	}
 
 	log.Printf("master: %d instance(s), API on %s", len(m.records), m.base.MasterAddr)
-	safeGo("master API", func() {
+	safego.Go("master API", func() {
 		if err := server.Serve(listener); err != nil && err != http.ErrServerClosed {
 			log.Printf("master: API stopped: %v", err)
 		}

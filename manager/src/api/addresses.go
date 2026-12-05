@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/OpenFactorioServerManager/factorio-server-manager/nodes"
+	"github.com/OpenFactorioServerManager/factorio-server-manager/safego"
 )
 
 // Where each server tells players to look for it.
@@ -80,7 +81,7 @@ func FleetAddressHandler(w http.ResponseWriter, r *http.Request) {
 
 	// Sent out at once rather than on the next poll: the point of changing it is that the
 	// fleet starts using it, and waiting for a signature to expire is waiting for nothing.
-	safeGo("a topology push", func() {
+	safego.Go("a topology push", func() {
 		topologyMu.Lock()
 		topologySeen = map[string]string{}
 		topologyMu.Unlock()

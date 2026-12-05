@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/OpenFactorioServerManager/factorio-server-manager/nodes"
+	"github.com/OpenFactorioServerManager/factorio-server-manager/safego"
 )
 
 // Saving the world, which is the manager's job and not the game's.
@@ -433,12 +434,12 @@ func waitForSaves(started time.Time, servers []nodes.Node) error {
 // and one that cannot run -- the fleet is stopped, a save is already running -- is skipped rather
 // than queued: the next check will find the world where it is.
 func StartSaveSchedule() {
-	safeGo("the save schedule", func() {
+	safego.Go("the save schedule", func() {
 		for {
 			time.Sleep(30 * time.Second)
 
 			// One bad check is a log line; the schedule carries on.
-			safeDo("a scheduled save", checkSaveSchedule)
+			safego.Do("a scheduled save", checkSaveSchedule)
 		}
 	})
 }

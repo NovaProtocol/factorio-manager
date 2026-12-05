@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/OpenFactorioServerManager/factorio-server-manager/nodes"
+	"github.com/OpenFactorioServerManager/factorio-server-manager/safego"
 )
 
 // Connector platforms: one per planet, present in the planet save and the space save.
@@ -210,7 +211,7 @@ func handleConnectorReady(instance, role, version string, protocol int, epoch st
 	if !s.active {
 		s.mu.Unlock()
 		// A restart (or a late first boot) runs the same sync scoped to its planet.
-		safeGo("connector ready resync", func() { runStartupSync(scopeForInstance(instance), true, "") })
+		safego.Go("connector ready resync", func() { runStartupSync(scopeForInstance(instance), true, "") })
 		return
 	}
 	if protocol != 2 {
@@ -679,13 +680,13 @@ func handleConnectorUDP(kind string, raw []byte) {
 		knownCount, recorded := ledgerCargoRow(event.Planet, side, event.Item, event.Quality)
 		verdict := judgeLedgerItem(event.Planet, event.Side, event.Item, event.Quality, event.Count, knownCount, recorded)
 		if verdict.Shutdown {
-			safeGo("ledger shutdown", func() { ledgerShutdownInstance(instance, verdict.Reason) })
+			safego.Go("ledger shutdown", func() { ledgerShutdownInstance(instance, verdict.Reason) })
 			return
 		}
 		if !verdict.Correct {
 			return
 		}
-		safeGo("ledger correction", func() {
+		safego.Go("ledger correction", func() {
 			var reply struct {
 				OK bool `json:"ok"`
 			}
@@ -722,7 +723,7 @@ func handleConnectorBay(planet, role, action, offset string, clock, seq uint64) 
 		return
 	}
 
-	safeGo("connector bay", func() {
+	safego.Go("connector bay", func() {
 		lock := connectorLock(planet)
 		lock.Lock()
 		defer lock.Unlock()
@@ -741,7 +742,7 @@ func handleConnectorBay(planet, role, action, offset string, clock, seq uint64) 
 
 		if noteConnectorBaySeq(planet, role, seq) {
 			log.Printf("connector: %s %s bay seq jumped to %d; reconciling", planet, role, seq)
-			safeGo("connector bay resync", func() { reconcileConnector(planet, false) })
+			safego.Go("connector bay resync", func() { reconcileConnector(planet, false) })
 		}
 
 		fn := "connector_build_bay"
@@ -825,7 +826,7 @@ func handleConnectorState(state connectorState) {
 	// mirrorConnectorState sends only the owner's list to the counterpart and corrects drift
 	// on the owner's own side, without letting either side overwrite the other's list.
 	stored := state
-	safeGo("connector state mirror", func() {
+	safego.Go("connector state mirror", func() {
 		lock := connectorLock(stored.Planet)
 		lock.Lock()
 		defer lock.Unlock()
@@ -872,7 +873,7 @@ func applyConnector(target nodes.Node, state connectorState, preferPlanet bool) 
 				state.Planet, target.ID, *state.Weight, *reply.Weight)
 			// Off this goroutine: the resync takes the planet lock, and this apply holds it.
 			if connectorResyncEnabled {
-				safeGo("connector resync", func() { reconcileConnector(state.Planet, preferPlanet) })
+				safego.Go("connector resync", func() { reconcileConnector(state.Planet, preferPlanet) })
 			}
 		}
 	}
@@ -941,7 +942,7 @@ func handleConnectorPod(id, planet, role, direction string, cargo []platformItem
 		return
 	}
 
-	safeGo("connector pod apply", func() {
+	safego.Go("connector pod apply", func() {
 		lock := connectorLock(planet)
 		lock.Lock()
 		defer lock.Unlock()
@@ -1021,7 +1022,7 @@ func handleConnectorDeleted(planet, role, reason string) {
 
 	log.Printf("connector: %s deleted on %s (%s); mirroring the deletion", planet, role, reason)
 
-	safeGo("connector delete", func() {
+	safego.Go("connector delete", func() {
 		if target, known := connectorTarget(role, planet); known {
 			if _, err := callMod(target, "connector_delete", planet); err != nil {
 				log.Printf("[%s]: connector delete failed for %s: %v", target.ID, planet, err)

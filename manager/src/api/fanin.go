@@ -9,6 +9,7 @@ import (
 
 	"github.com/OpenFactorioServerManager/factorio-server-manager/api/websocket"
 	"github.com/OpenFactorioServerManager/factorio-server-manager/nodes"
+	"github.com/OpenFactorioServerManager/factorio-server-manager/safego"
 )
 
 // One websocket for the whole fleet.
@@ -26,10 +27,10 @@ type fleetLog struct {
 func StartFanIn() {
 	for _, node := range registry.Hosted() {
 		node := node
-		safeGo("fan-in for "+node.ID, func() { followNodeLogs(node) })
+		safego.Go("fan-in for "+node.ID, func() { followNodeLogs(node) })
 	}
 
-	safeGo("the board broadcast", broadcastBoard)
+	safego.Go("the board broadcast", broadcastBoard)
 }
 
 // followNodeLogs keeps a stream open on one node's game log, reconnecting for as
@@ -41,7 +42,7 @@ func followNodeLogs(node nodes.Node) {
 	for {
 		// One attempt per pass: a stream that fails is reconnected, and a panic in one
 		// attempt does not end the goroutine that keeps the console page fed.
-		safeDo("fan-in for "+node.ID, func() { followNodeOnce(node) })
+		safego.Do("fan-in for "+node.ID, func() { followNodeOnce(node) })
 		time.Sleep(2 * time.Second)
 	}
 }
@@ -84,7 +85,7 @@ func broadcastBoard() {
 	defer ticker.Stop()
 
 	for range ticker.C {
-		safeDo("the board broadcast", broadcastBoardOnce)
+		safego.Do("the board broadcast", broadcastBoardOnce)
 	}
 }
 

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/OpenFactorioServerManager/factorio-server-manager/nodes"
+	"github.com/OpenFactorioServerManager/factorio-server-manager/safego"
 )
 
 // Ledger rebuild.
@@ -285,7 +286,7 @@ func startLedgerRebuild(w http.ResponseWriter, r *http.Request) {
 	ledgerRebuild.Unlock()
 
 	noteRebuild("Rebuild requested.")
-	safeGo("ledger rebuild", runLedgerRebuild)
+	safego.Go("ledger rebuild", runLedgerRebuild)
 	WriteResponse(w, ledgerRebuildReply{
 		Status:  "warn",
 		Summary: "Ledger rebuild started; the profile is stopped and no temporary save will be kept.",

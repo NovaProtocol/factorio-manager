@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/OpenFactorioServerManager/factorio-server-manager/factorio"
+	"github.com/OpenFactorioServerManager/factorio-server-manager/safego"
 	"github.com/gorilla/mux"
 )
 
@@ -173,7 +174,7 @@ func ModPortalInstallHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	safeGo("a mod push", pushFleetMods)
+	safego.Go("a mod push", pushFleetMods)
 	resp = fmt.Sprintf("Installed %s into the fleet's mod set", data.ModName)
 }
 
@@ -409,6 +410,6 @@ func ModPortalInstallMultipleHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	safeGo("a mod push", pushFleetMods)
+	safego.Go("a mod push", pushFleetMods)
 	resp = fmt.Sprintf("Installed %d mods into the fleet's mod set", len(wanted))
 }

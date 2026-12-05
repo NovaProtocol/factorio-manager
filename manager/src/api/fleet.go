@@ -17,6 +17,7 @@ import (
 
 	"github.com/OpenFactorioServerManager/factorio-server-manager/factorio"
 	"github.com/OpenFactorioServerManager/factorio-server-manager/nodes"
+	"github.com/OpenFactorioServerManager/factorio-server-manager/safego"
 )
 
 // The fleet as one thing.
@@ -336,7 +337,7 @@ func FleetStartHandler(w http.ResponseWriter, r *http.Request) {
 	// A start with an empty registry has nothing to wait for. Indexing it inside a goroutine
 	// would be a panic, and a panic outside an HTTP handler takes the whole manager down.
 	if list := registry.Hosted(); len(list) > 0 {
-		safeGo("the fleet start follow-up", func() {
+		safego.Go("the fleet start follow-up", func() {
 			defer endConnectorStartup()
 			for _, node := range list {
 				waitForRunning(node, 10)
@@ -952,12 +953,12 @@ func LoadFleetSaveHandler(w http.ResponseWriter, r *http.Request) {
 			markStarted(id)
 
 			// The world's speeds go back on with it.
-			safeGo("a stored speed", func() { enforceStoredSpeed(id) })
+			safego.Go("a stored speed", func() { enforceStoredSpeed(id) })
 		}
 	}
 
 	if len(restored) > 0 {
-		safeGo("the load follow-up", func() {
+		safego.Go("the load follow-up", func() {
 			defer endConnectorStartup()
 			// The archive's saves were taken paused. Without this the loaded world runs no
 			// ticks and every player sees a frozen map at 60 UPS. The mod's first tick,

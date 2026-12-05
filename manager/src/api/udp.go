@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/OpenFactorioServerManager/factorio-server-manager/safego"
 )
 
 // Server-side events from the mod, over localhost UDP.
@@ -79,13 +81,13 @@ func StartLuaUDP() {
 	}
 
 	queue := make(chan []byte, 8192)
-	safeGo("lua udp worker", func() {
+	safego.Go("lua udp worker", func() {
 		for raw := range queue {
 			handleLuaUDP(raw)
 		}
 	})
 
-	safeGo("lua udp reader", func() {
+	safego.Go("lua udp reader", func() {
 		buf := make([]byte, 64*1024)
 		lastDrop := time.Time{}
 		for {

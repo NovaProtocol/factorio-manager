@@ -4,6 +4,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/OpenFactorioServerManager/factorio-server-manager/safego"
 )
 
 // These tests would take the whole test binary down if the containment were missing: a
@@ -12,7 +14,7 @@ import (
 func TestSafeDoContainsAPanic(t *testing.T) {
 	returned := false
 
-	safeDo("the test", func() { panic("boom") })
+	safego.Do("the test", func() { panic("boom") })
 
 	returned = true
 	if !returned {
@@ -24,7 +26,7 @@ func TestSafeGoContainsAPanic(t *testing.T) {
 	var done sync.WaitGroup
 	done.Add(1)
 
-	safeGo("the test", func() {
+	safego.Go("the test", func() {
 		defer done.Done()
 		panic("boom")
 	})

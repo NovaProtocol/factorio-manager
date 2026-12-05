@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/OpenFactorioServerManager/factorio-server-manager/meminfo"
 )
 
 // What the loop last saw inside the game.
@@ -129,24 +131,12 @@ func (n *Node) gameMemory() (rss, peak float64) {
 	for _, line := range strings.Split(string(raw), "\n") {
 		switch {
 		case strings.HasPrefix(line, "VmRSS:"):
-			rss = kilobytes(line)
+			rss = meminfo.KiloBytes(line)
 		case strings.HasPrefix(line, "VmHWM:"):
-			peak = kilobytes(line)
+			peak = meminfo.KiloBytes(line)
 		}
 	}
 	return rss, peak
-}
-
-func kilobytes(line string) float64 {
-	fields := strings.Fields(line)
-	if len(fields) < 2 {
-		return 0
-	}
-	value, err := strconv.ParseFloat(fields[1], 64)
-	if err != nil {
-		return 0
-	}
-	return value / 1024
 }
 
 // housekeep is the loop's own work: one refresh of everything the game can tell

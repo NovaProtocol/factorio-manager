@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+
+	"github.com/OpenFactorioServerManager/factorio-server-manager/safego"
 )
 
 const (
@@ -88,7 +90,7 @@ func (client *wsClient) readPump() {
 					for _, controlHandler := range client.hub.controlHandlers {
 						controlHandler := controlHandler
 						controls := message.Controls
-						safeGo("a websocket control", func() { controlHandler(controls) })
+						safego.Go("a websocket control", func() { controlHandler(controls) })
 					}
 				}
 			} else {
@@ -168,6 +170,6 @@ func ServeWs(w http.ResponseWriter, r *http.Request) {
 	client.hub.register <- client
 
 	// start the pipes for the new client in goroutines
-	safeGo("a websocket writer", client.writePump)
-	safeGo("a websocket reader", client.readPump)
+	safego.Go("a websocket writer", client.writePump)
+	safego.Go("a websocket reader", client.readPump)
 }
