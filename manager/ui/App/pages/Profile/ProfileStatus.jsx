@@ -11,7 +11,7 @@ import {useAuth} from "../../context/AuthContext";
 import {useProfile} from "../../context/ProfileContext";
 
 const size = bytes => {
-    if (!bytes) return "—";
+    if (!bytes) return "n/a";
     if (bytes > 1 << 30) return `${(bytes / (1 << 30)).toFixed(1)} GB`;
     if (bytes > 1 << 20) return `${(bytes / (1 << 20)).toFixed(1)} MB`;
     return `${Math.round(bytes / 1024)} KB`;
@@ -97,16 +97,16 @@ const ProfileStatus = () => {
                             <div>
                                 <p className="text-sm text-gray-light">Last played</p>
                                 <p className="text-dirty-white">
-                                    {profile?.last_played_at ? new Date(profile.last_played_at).toLocaleString() : "—"}
+                                    {profile?.last_played_at ? new Date(profile.last_played_at).toLocaleString() : "n/a"}
                                 </p>
                             </div>
                             <div>
                                 <p className="text-sm text-gray-light">Mods</p>
-                                <p className="text-dirty-white">{profile?.mods ?? "—"}</p>
+                                <p className="text-dirty-white">{profile?.mods ?? "n/a"}</p>
                             </div>
                             <div>
                                 <p className="text-sm text-gray-light">Live saves</p>
-                                <p className="text-dirty-white">{profile?.live_saves ?? "—"}</p>
+                                <p className="text-dirty-white">{profile?.live_saves ?? "n/a"}</p>
                             </div>
                             <div>
                                 <p className="text-sm text-gray-light">Size</p>
@@ -190,21 +190,21 @@ const ProfileStatus = () => {
                                     <StatusBadge tone={toneFor(server.state)}>{server.state}</StatusBadge>
                                 ),
                             },
-                            {key: "expected", label: "Expected", className: "w-[12%]", render: server => server.expected || "—"},
+                            {key: "expected", label: "Expected", className: "w-[12%]", render: server => server.expected || "n/a"},
                             {
                                 key: "ram_mib", label: "RAM", align: "right", className: "w-[10%]",
-                                render: server => server.ram_mib ? `${Math.round(server.ram_mib)} MiB` : "—",
+                                render: server => server.ram_mib ? `${Math.round(server.ram_mib)} MiB` : "n/a",
                             },
                             {
                                 key: "ups", label: "UPS", align: "right", className: "w-[8%]",
-                                render: server => server.ups == null ? "—" : Math.round(server.ups),
+                                render: server => server.ups == null ? "n/a" : Math.round(server.ups),
                             },
                             {
                                 key: "players", label: "Players", align: "right", className: "w-[10%]",
-                                render: server => (server.players || []).length || "—",
+                                render: server => (server.players || []).length || "n/a",
                             },
-                            {key: "tick", label: "Tick", align: "right", className: "w-[12%]", render: server => server.tick ?? "—"},
-                            {key: "address", label: "Address", className: "w-[22%]", render: server => server.address || "—"},
+                            {key: "tick", label: "Tick", align: "right", className: "w-[12%]", render: server => server.tick ?? "n/a"},
+                            {key: "address", label: "Address", className: "w-[22%]", render: server => server.address || "n/a"},
                         ]}
                         rows={rows}
                         rowKey={server => server.id}

@@ -110,7 +110,7 @@ const Autosaves = () => {
         {key: "kind", label: "Kind", render: save => kindOf(save.name)},
         {
             key: "created_at", label: "Taken",
-            render: save => save.created_at ? new Date(save.created_at).toLocaleString() : "—",
+            render: save => save.created_at ? new Date(save.created_at).toLocaleString() : "n/a",
         },
         {key: "size", label: "Size", align: "right", render: save => size(save.size)},
         {
@@ -165,7 +165,7 @@ const Autosaves = () => {
             {error && <p className="text-red-light">{error}</p>}
 
             {selected && (
-                <Panel title={`${selected} — what it holds`} content={
+                <Panel title={`${selected}: what it holds`} content={
                     !detail ? <Loading label={`Reading ${selected}…`}/> : (
                         <>
                             <p className="mb-3 text-sm text-gray-light">
@@ -186,9 +186,9 @@ const Autosaves = () => {
                             <DataTable
                                 columns={[
                                     {key: "server", label: "Server"},
-                                    {key: "kind", label: "Kind", render: entry => entry.kind || "—"},
+                                    {key: "kind", label: "Kind", render: entry => entry.kind || "n/a"},
                                     {key: "size", label: "Size", align: "right", render: entry => size(entry.size)},
-                                    {key: "state", label: "State", render: entry => entry.state || "—"},
+                                    {key: "state", label: "State", render: entry => entry.state || "n/a"},
                                 ]}
                                 rows={detail.entries || []}
                                 rowKey={entry => entry.server}

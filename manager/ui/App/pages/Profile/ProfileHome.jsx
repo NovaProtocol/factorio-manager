@@ -12,7 +12,7 @@ import {useProfile} from "../../context/ProfileContext";
 import {useAuth} from "../../context/AuthContext";
 
 const size = bytes => {
-    if (!bytes) return "—";
+    if (!bytes) return "n/a";
     if (bytes > 1 << 30) return `${(bytes / (1 << 30)).toFixed(1)} GB`;
     if (bytes > 1 << 20) return `${(bytes / (1 << 20)).toFixed(1)} MB`;
     return `${Math.round(bytes / 1024)} KB`;

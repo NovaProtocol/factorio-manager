@@ -12,7 +12,7 @@ const statusClass = status => {
 };
 
 const size = bytes => {
-    if (!bytes) return "—";
+    if (!bytes) return "n/a";
     if (bytes > 1 << 30) return `${(bytes / (1 << 30)).toFixed(1)} GB`;
     if (bytes > 1 << 20) return `${(bytes / (1 << 20)).toFixed(1)} MB`;
     return `${Math.round(bytes / 1024)} KB`;
@@ -125,7 +125,7 @@ const Ledger = () => {
                             <div>
                                 <p className="text-sm text-gray-light">Schema / updated</p>
                                 <p className="text-dirty-white">
-                                    {data.schema || "—"} · {data.updated_at ? new Date(data.updated_at).toLocaleString() : "—"}
+                                    {data.schema || "n/a"} · {data.updated_at ? new Date(data.updated_at).toLocaleString() : "n/a"}
                                 </p>
                             </div>
                             <div className="md:col-span-3">
@@ -216,8 +216,8 @@ const Ledger = () => {
                         </div>
                         {itemsError && <p className="mt-3 text-red-light">{itemsError}</p>}
                         <p className="hint mt-3">
-                            {filteredItems.length} item type(s) on {planet || "—"}
-                            {shortCount > 0 ? ` — ${shortCount} below request` : " — no shortages"}.
+                            {filteredItems.length} item type(s) on {planet || "n/a"}
+                            {shortCount > 0 ? `: ${shortCount} below request` : ": no shortages"}.
                         </p>
                         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
                             {filteredItems.map(row => {

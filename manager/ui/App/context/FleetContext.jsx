@@ -25,6 +25,7 @@ export const FleetProvider = ({children}) => {
                 }
             } catch (error) {
                 // A malformed broadcast is ignored; the poll below still refreshes.
+                void error;
             }
         };
 

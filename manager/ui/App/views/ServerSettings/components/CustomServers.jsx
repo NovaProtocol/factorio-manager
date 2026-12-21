@@ -259,7 +259,7 @@ const CustomServers = ({instances, planets, reload}) => {
             />
 
             <Modal
-                title={surfaceOwner ? `Surfaces — ${instanceName(surfaceOwner)}` : "Surfaces"}
+                title={surfaceOwner ? `Surfaces: ${instanceName(surfaceOwner)}` : "Surfaces"}
                 isOpen={surfaceOwner !== null}
                 content={
                     <>

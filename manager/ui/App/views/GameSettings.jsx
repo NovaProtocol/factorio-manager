@@ -294,8 +294,8 @@ const GameSettings = ({serverStatus}) => {
     const isRunning = Boolean(serverStatus && serverStatus.running);
     const sections = modSettings ? modSettings.sections : null;
 
-    // The manager runs this in a workspace of its own -- its own copy of the mods and its own
-    // game process -- so it does not touch the fleet's game, need it stopped, or need a node.
+    // The manager runs this in a workspace of its own (its own copy of the mods and its own
+    // game process), so it does not touch the fleet's game, need it stopped, or need a node.
     const generate = async () => {
         setIsDumping(true);
         setSaveError(null);
@@ -420,7 +420,7 @@ const GameSettings = ({serverStatus}) => {
                             : !referenceStatus.present
                                 ? <p className="text-gray-light">
                                     No settings reference yet, so settings cannot be checked against the mod
-                                    that declares them. Generate one from the fleet's mod set — it runs in
+                                    that declares them. Generate one from the fleet's mod set: it runs in
                                     the manager's own game and needs no server.
                                 </p>
                                 : <>

@@ -71,7 +71,7 @@ const Platforms = () => {
         item: entry.item || entry.name,
         quality: entry.quality || "normal",
         count: entry.count ?? entry.min,
-        from: entry.import_from || entry.request_from || "—",
+        from: entry.import_from || entry.request_from || "n/a",
     })), entry => `${entry.item}|${entry.quality}|${entry.from}`);
     const cargo = aggregate(detail?.cargo || [], entry => `${entry.item}|${entry.quality}`);
     const schedule = detail?.schedule || {available: false, stops: []};
@@ -88,14 +88,14 @@ const Platforms = () => {
                                 value={selected} onChange={event => setSelected(event.target.value)}>
                             {(list.platforms || []).map(platform => (
                                 <option key={platform.index} value={platform.index}>
-                                    {platform.name} {platform.location ? `— ${platform.location}` : ""}
+                                    {platform.name} {platform.location ? `(${platform.location})` : ""}
                                 </option>
                             ))}
                         </select>
                         {detail && (
                             <p className="hint mt-3">
                                 {detail.location || "in transit"} · {detail.paused ? "paused" : "active"} ·{" "}
-                                {detail.bays ?? "—"} bays
+                                {detail.bays ?? "n/a"} bays
                             </p>
                         )}
                     </>

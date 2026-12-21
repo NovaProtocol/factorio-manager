@@ -46,18 +46,18 @@ const Planets = () => {
                     },
                     {
                         key: "ups", label: "UPS", align: "right",
-                        render: server => server.ups == null ? "—" : Math.round(server.ups),
+                        render: server => server.ups == null ? "n/a" : Math.round(server.ups),
                     },
-                    {key: "speed", label: "Speed", align: "right", render: server => server.speed ?? "—"},
-                    {key: "tick", label: "Tick", align: "right", render: server => server.tick ?? "—"},
+                    {key: "speed", label: "Speed", align: "right", render: server => server.speed ?? "n/a"},
+                    {key: "tick", label: "Tick", align: "right", render: server => server.tick ?? "n/a"},
                     {key: "paused", label: "Paused", render: server => server.paused ? "yes" : "no"},
                     {
                         key: "players", label: "Players",
-                        render: server => (server.players || []).length ? server.players.join(", ") : "—",
+                        render: server => (server.players || []).length ? server.players.join(", ") : "n/a",
                     },
                     {
                         key: "ram_mib", label: "RAM", align: "right",
-                        render: server => server.ram_mib ? `${Math.round(server.ram_mib)} MiB` : "—",
+                        render: server => server.ram_mib ? `${Math.round(server.ram_mib)} MiB` : "n/a",
                     },
                 ]}
                 rows={state.servers || []}

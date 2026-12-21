@@ -34,7 +34,7 @@ export default {
         }
     },
     // The fleet's reference. It belongs to the mod set, which is the manager's, and the run
-    // that takes it is the manager's own game -- so this is not node-scoped and works with
+    // that takes it is the manager's own game, so this is not node-scoped and works with
     // no server at all.
     reference: {
         status: async () => {

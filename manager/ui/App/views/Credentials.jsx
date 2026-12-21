@@ -134,6 +134,7 @@ const Credentials = () => {
             setStatus(await credentials.status());
         } catch (e) {
             // the panel below reports the state; a failed read is not fatal
+            void e;
         } finally {
             setIsLoading(false);
         }
@@ -150,6 +151,8 @@ const Credentials = () => {
             window.flash("Signed out of the Factorio mod portal.", "green");
             setStatus({loggedIn: false, username: "", bookmarks: [], error: ""});
         } catch (e) {
+            // Signing out locally still proceeds when the request fails.
+            void e;
         } finally {
             setIsLoggingOut(false);
         }

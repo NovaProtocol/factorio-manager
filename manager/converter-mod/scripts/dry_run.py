@@ -3,10 +3,10 @@
 
 From the real save it builds:
 
-    nauvisless  -- nauvis stripped; the other planets (and their factories) kept. Slow, once.
-    nauvis      -- from the original: keep nauvis, reset the others. Instant.
+    nauvisless: nauvis stripped; the other planets (and their factories) kept. Slow, once.
+    nauvis: from the original: keep nauvis, reset the others. Instant.
     vulcanus / fulgora / gleba / aquilo / space
-                -- from the nauvisless base: keep one planet, reset the rest. Instant.
+                from the nauvisless base: keep one planet, reset the rest. Instant.
 
 Every save is produced with the private converter installed, so it records that mod. Each
 one is then loaded again WITHOUT the converter (that is the production mod set), measured,

@@ -15,7 +15,7 @@ const Input = ({
                    disabled = false
                }) => {
     // react-hook-form hands its own onChange/onBlur in through `register`, and a
-    // plain attribute after the spread would replace them — which silently broke
+    // plain attribute after the spread would replace them, which silently broke
     // every form in the app, because the library then never saw what was typed.
     // Both are called instead: `register` first, then whatever the caller passed.
     const handleChange = event => {

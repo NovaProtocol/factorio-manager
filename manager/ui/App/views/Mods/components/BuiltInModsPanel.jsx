@@ -36,8 +36,8 @@ const BuiltInModsPanel = ({installedMods}) => {
                                         <td className="table-cell">
                                             <span className="text-dirty-white">{mod?.title || item.title}</span>
                                         </td>
-                                        <td className="table-cell">{mod?.version || "—"}</td>
-                                        <td className="table-cell">{mod?.factorio_version || "—"}</td>
+                                        <td className="table-cell">{mod?.version || "n/a"}</td>
+                                        <td className="table-cell">{mod?.factorio_version || "n/a"}</td>
                                     </tr>
                                 );
                             })}

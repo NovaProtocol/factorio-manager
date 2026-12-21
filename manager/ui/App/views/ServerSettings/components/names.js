@@ -2,7 +2,7 @@
 //
 // A planet does not have an IP; the instance does. So the core servers read as
 // "<Planet> Server" (and "Space Server"), while a custom server keeps the name its owner
-// gave it -- that name is the label of its button on the in-game map.
+// gave it: that name is the label of its button on the in-game map.
 const title = value => (value ? value.charAt(0).toUpperCase() + value.slice(1) : value);
 
 export const instanceName = instance => {
