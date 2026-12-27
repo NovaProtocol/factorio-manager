@@ -1,0 +1,75 @@
+site_name: FactorioMultiServer
+site_description: Documentation for the Factorio fleet manager.
+site_url: https://novaprotocol.github.io/factorio-manager/
+repo_url: https://github.com/NovaProtocol/factorio-manager
+repo_name: NovaProtocol/factorio-manager
+edit_uri: edit/main/documentation/docs/
+docs_dir: docs
+site_dir: site
+
+theme:
+  name: material
+  language: en
+  font: false
+  palette:
+    - scheme: slate
+      primary: deep orange
+      accent: amber
+      toggle:
+        icon: material/weather-sunny
+        name: Switch to light mode
+    - scheme: default
+      primary: deep orange
+      accent: amber
+      toggle:
+        icon: material/weather-night
+        name: Switch to dark mode
+  features:
+    - navigation.tabs
+    - navigation.sections
+    - navigation.top
+    - navigation.indexes
+    - search.highlight
+    - search.share
+    - content.code.copy
+    - content.code.annotate
+    - content.tabs.link
+
+extra:
+  generator: false
+
+markdown_extensions:
+  - admonition
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.details
+  - pymdownx.superfences
+  - pymdownx.tabbed:
+      alternate_style: true
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.inlinehilite
+  - pymdownx.keys
+  - pymdownx.snippets
+  - pymdownx.emoji
+
+plugins:
+  - search
+
+nav:
+  - Home: index.md
+  - Quick start: quickstart.md
+  - Architecture: architecture.md
+  - Configuration: configuration.md
+  - Profiles: profiles.md
+  - Interface: interface.md
+  - Mods: mods.md
+  - Saves: saves.md
+  - Debug and Ledger: debug-ledger.md
+  - Transport and platforms: transport.md
+  - Manager API: manager-api.md
+  - Node API: node-api.md
+  - Operations: operations.md
+  - Development: development.md
+  - Glossary: glossary.md
