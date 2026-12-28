@@ -9,21 +9,13 @@ site_dir: site
 
 theme:
   name: material
-  language: en
-  font: false
   palette:
-    - scheme: slate
-      primary: deep orange
-      accent: amber
-      toggle:
-        icon: material/weather-sunny
-        name: Switch to light mode
-    - scheme: default
-      primary: deep orange
-      accent: amber
-      toggle:
-        icon: material/weather-night
-        name: Switch to dark mode
+    primary: custom
+    accent: custom
+  font: false
+  favicon: assets/favicon.png
+  icon:
+    repo: fontawesome/brands/github
   features:
     - navigation.tabs
     - navigation.sections
@@ -37,6 +29,9 @@ theme:
 
 extra:
   generator: false
+
+extra_css:
+  - assets/extra.css
 
 markdown_extensions:
   - admonition
